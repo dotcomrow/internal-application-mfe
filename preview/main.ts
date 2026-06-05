@@ -1,6 +1,8 @@
 // Internal operations shell for the internal-application-mfe workspace.
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
+import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+
 type ViewId = "overview" | "auth-gateways" | "mfe-management" | "settings";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
@@ -156,6 +158,7 @@ const AUTH_APP_FILTERS: AuthAppFilter[] = ["all", "enabled", "disabled"];
 const MFE_LIST_LIMIT = 250;
 const AUTH_APP_LIST_LIMIT = 500;
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
+const INTERNAL_OPERATION_STYLES_ID = "internal-operations-mfe-styles";
 
 const nowStamp = () => new Date().toISOString();
 const formatStamp = (value: string): string => {
@@ -600,10 +603,54 @@ let toastState: { message: string; tone: "info" | "error" | "success" } = {
   message: "Loading operations workspace...",
   tone: "info",
 };
+let injectedStyleElement: HTMLStyleElement | null = null;
+let styleInstanceCount = 0;
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
+}
+
+function ensureStylesInjected(): void {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ensureStylesInjected, { once: true });
+    return;
+  }
+
+  const head = document.head;
+  if (!head) {
+    return;
+  }
+
+  if (injectedStyleElement && injectedStyleElement.isConnected) {
+    styleInstanceCount += 1;
+    return;
+  }
+
+  const existing = document.getElementById(INTERNAL_OPERATION_STYLES_ID);
+  if (existing instanceof HTMLStyleElement) {
+    injectedStyleElement = existing;
+    styleInstanceCount += 1;
+    return;
+  }
+
+  const styleNode = document.createElement("style");
+  styleNode.id = INTERNAL_OPERATION_STYLES_ID;
+  styleNode.textContent = INTERNAL_OPERATIONS_UI_STYLES;
+  head.appendChild(styleNode);
+  injectedStyleElement = styleNode;
+  styleInstanceCount = 1;
+}
+
+function removeStylesIfUnused(): void {
+  if (styleInstanceCount > 0) {
+    styleInstanceCount -= 1;
+  }
+  if (styleInstanceCount !== 0 || !injectedStyleElement) {
+    return;
+  }
+  injectedStyleElement.remove();
+  injectedStyleElement = null;
 }
 
 export type InternalOperationsAppHandle = {
@@ -2525,6 +2572,7 @@ export function mountInternalOperationsMfe(
     appRoot.id = "app";
   }
 
+  ensureStylesInjected();
   setModuleRegistryConfigFromProps(rawProps);
   render();
   void loadMfeCatalog(true);
@@ -2537,6 +2585,7 @@ export function mountInternalOperationsMfe(
       }
       mfeListLoading = false;
       authGatewayAppsLoading = false;
+      removeStylesIfUnused();
       if (appRoot) {
         appRoot.innerHTML = "";
       }
