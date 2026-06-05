@@ -51,7 +51,7 @@ Session lifecycle ownership:
 
 Build metadata debug helper (devtools):
 
-- `window.__SUNCOAST_GET_MFE_BUILD_INFO__("mfe-example-chat")`
+- `window.__SUNCOAST_GET_MFE_BUILD_INFO__("mfe-internal-operations")`
 - Returns compile-time metadata for the loaded bundle (module version, build version, commit, timestamp, mode).
 - `window.__SUNCOAST_GET_MFE_BUILD_INFO__()` returns all loaded MFE build entries by module key.
 - Lookup is exact-key first, then case-insensitive.
@@ -92,7 +92,7 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
 
 ## What This MFE Does
 
-- Module key: `mfe-example-chat`
+- Module key: `mfe-internal-operations`
 - Renders a simple textbox + submit button chat UI
 - Submits prompts using GraphQL mutation `publish_async_request`
 - Listens for response row updates from `graphql.client_async_messages` over GraphQL subscription
@@ -102,7 +102,7 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
 
 1. Host `dist/example-mfe.js` at a URL reachable by your shell runtime.
 2. Create/update a `cms_modules` record using `directus/cms-module.seed.json`.
-3. In a `cms_block_module` block, choose module key `mfe-example-chat`.
+3. In a `cms_block_module` block, choose module key `mfe-internal-operations`.
 4. Use `directus/cms-block-module.props.example.json` as your `props_json` baseline.
 5. Set:
    - optional module access controls:
@@ -188,7 +188,7 @@ If your shell currently only mounts modules from an internal registry, wire this
 
 The bundle also self-registers at:
 
-- `globalThis.SuncoastMfeRegistry["mfe-example-chat"]`
+- `globalThis.SuncoastMfeRegistry["mfe-internal-operations"]`
 
 ## Scripts
 

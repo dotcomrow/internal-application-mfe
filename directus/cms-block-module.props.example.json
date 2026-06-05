@@ -4,7 +4,7 @@
   "submitLabel": "Send",
   "assistantLabel": "AI",
   "maxMessages": 40,
-  "requestCommand": "mfe.example.chat.send",
+  "requestCommand": "mfe.internal.operations.send",
   "secured": false,
   "requiredRole": "",
   "unauthorizedMessage": "",

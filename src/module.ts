@@ -1285,11 +1285,11 @@ function normalizeSecurityConfig(rawProps: Record<string, unknown>): ChatSecurit
 
 export function resolveChatProps(rawProps: unknown, inheritedAsync?: ModuleAsyncConfig): ChatProps {
   const props = asRecord(rawProps);
-  const defaultTitle = "Example Chat MFE";
+  const defaultTitle = "Internal Operations MFE";
   const defaultInput = "Ask AI...";
   const defaultSubmit = "Submit";
   const defaultAssistant = "Assistant";
-  const defaultCommand = "mfe.example.chat.send";
+  const defaultCommand = "mfe.internal.operations.send";
   const normalizedAsync = normalizeAsyncConfig(props.async, inheritedAsync);
 
   return {
@@ -1942,7 +1942,7 @@ export const createModule: ModuleFactory = (ctx): ModuleRuntime => {
     }
 
     appendLine("user", text);
-    emitEvent(ctx, "mfe.example.chat.submitted", {
+    emitEvent(ctx, "mfe.internal.operations.submitted", {
       text,
       mode: asString(props.async.mode) || defaultAsyncConfig.mode,
       requestChannel: props.async.requestChannel || "",
@@ -2020,7 +2020,7 @@ export const createModule: ModuleFactory = (ctx): ModuleRuntime => {
       );
       await subscribeForStream(requestId, assistantBody, graphql);
       setStatus("Response stream completed.");
-      emitEvent(ctx, "mfe.example.chat.responded", {
+      emitEvent(ctx, "mfe.internal.operations.responded", {
         requestId,
         source: asString(props.async.mode) || defaultAsyncConfig.mode,
         requestChannel: props.async.requestChannel || "",

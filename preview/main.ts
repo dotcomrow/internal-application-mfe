@@ -1,560 +1,2417 @@
-import { buildEnvDefaults } from "../src/build-env";
-import { MODULE_KEY } from "../src/constants";
-import { createCmsModuleDefinition } from "../src/host-adapter";
+// Internal operations shell for the internal-application-mfe workspace.
+// Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
-type Cleanup = (() => void) | undefined;
-type AuthStatusState = "idle" | "ok" | "error";
-type ThemeMode = "auto" | "light" | "dark";
+type ViewId = "overview" | "auth-gateways" | "mfe-management" | "settings";
+type GatewayKind = "internal" | "external";
+type AccountStatus = "active" | "disabled" | "pending";
+type RegistryChannel = "all" | "preview" | "prod";
+type PublishChannel = "preview" | "prod";
+type AuthAppFilter = "all" | "enabled" | "disabled";
 
-type AuthFormState = {
-  gatewayUrl: string;
-  appSlug: string;
-  codeParam: string;
+type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+interface AuthGatewayAccount {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  role: string;
+  status: AccountStatus;
+  lastActive: string;
+  notes: string;
+  updatedAt: string;
+}
+
+interface RegistryModuleSummary {
+  module_key: string;
+  provider: string | null;
+  component_type: string | null;
+  latest_version_preview: string | null;
+  latest_version_prod: string | null;
+  latest_published_at_preview: string | null;
+  latest_published_at_prod: string | null;
+  versions_total: number;
+  updated_at: string;
+}
+
+interface RegistryModuleVersion {
+  module_key: string;
+  module_version: string;
+  channel: PublishChannel;
+  bundle_url: string;
+  manifest_url: string;
+  published_at: string | null;
+  provider: string | null;
+  component_type: string | null;
+  release: Record<string, unknown>;
+  definition_ref: Record<string, unknown>;
+  seed_ref: Record<string, unknown>;
+  definition: Record<string, unknown>;
+  seed: Record<string, unknown>;
+  checksums: Record<string, unknown>;
+  screenshots: unknown[];
+  integrations: unknown;
+  parameters: unknown;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RegistryModuleDetails {
+  module: RegistryModuleSummary;
+  versions: RegistryModuleVersion[];
+  latest_preview: RegistryModuleVersion | null;
+  latest_prod: RegistryModuleVersion | null;
+}
+
+interface RegistryModuleResponse {
+  module: RegistryModuleSummary;
+  versions: RegistryModuleVersion[];
+  latest_preview: RegistryModuleVersion | null;
+  latest_prod: RegistryModuleVersion | null;
+}
+
+interface RegistryModuleListResponse {
+  items: RegistryModuleSummary[];
+  total: number;
+  channel: RegistryChannel;
+  query: string;
+  limit: number;
+  offset: number;
+}
+
+interface RegistryAuthGatewayApp {
+  slug: string;
+  display_name: string;
+  base_url: string;
+  base_urls: string[];
+  enabled: boolean;
+  module_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RegistryAuthGatewayAppListResponse {
+  items: RegistryAuthGatewayApp[];
+  total: number;
+  enabled: AuthAppFilter;
+  limit: number;
+  offset: number;
+}
+
+interface RegistryAuthGatewayAppUpsertPayload {
+  slug: string;
+  display_name: string;
+  base_url: string;
+  base_urls: string[];
+  enabled: boolean;
+  module_key?: string;
+}
+
+interface RegistryAuthGatewayAppUpsertResponse {
+  ok: boolean;
+  app: RegistryAuthGatewayApp;
+}
+
+interface MfeRegistryConfig {
+  baseUrl: string;
+  query: string;
+  channel: RegistryChannel;
+  selectedModuleKey: string | null;
+}
+
+interface OperationsState {
+  activeView: ViewId;
+  activeGateway: GatewayKind;
+  authGatewayAccounts: Record<GatewayKind, AuthGatewayAccount[]>;
+  mfeCatalog: RegistryModuleSummary[];
+}
+
+type StorageState = {
+  activeView?: ViewId;
+  activeGateway?: GatewayKind;
+  authGatewayAccounts?: Partial<Record<GatewayKind, unknown[]>>;
+  mfeCatalog?: unknown[];
 };
 
-const AUTH_TOKEN_STORAGE_KEY = "mfe.preview.authToken";
-const AUTH_FORM_STORAGE_KEY = "mfe.preview.authFormState";
-const THEME_STORAGE_KEY = "suncoast:cms:theme-mode";
-const DEFAULT_PREVIEW_GRAPHQL_HTTP_URLS = {
-  dev: "https://cf-suncoast-graphql-proxy.dev.suncoast.systems/graphql",
-  prod: "https://cf-suncoast-graphql-proxy.prod.suncoast.systems/graphql",
-} as const;
+const STORAGE_KEY = "internal-application-mfe-state-v1";
+const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
-function inferPreviewEnvironment(): "dev" | "prod" {
-  const hostname = window.location.hostname.trim().toLowerCase();
-  if (
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname.endsWith(".dev.suncoast.systems") ||
-    hostname.includes("preview")
-  ) {
-    return "dev";
+const NAV_ITEMS: Array<{ id: ViewId; label: string; summary: string }> = [
+  { id: "overview", label: "Overview", summary: "System status" },
+  { id: "auth-gateways", label: "Auth Gateways", summary: "Accounts CRUD" },
+  { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions" },
+];
+
+const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
+const MODULE_CHANNELS: RegistryChannel[] = ["all", "preview", "prod"];
+const PUBLISH_CHANNELS: PublishChannel[] = ["preview", "prod"];
+const AUTH_APP_FILTERS: AuthAppFilter[] = ["all", "enabled", "disabled"];
+const MFE_LIST_LIMIT = 250;
+const AUTH_APP_LIST_LIMIT = 500;
+const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
+
+const nowStamp = () => new Date().toISOString();
+const formatStamp = (value: string): string => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "Unknown";
   }
-  return "prod";
+  return TIMESTAMP_FORMAT.format(date);
+};
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value.trim() : fallback;
 }
 
-function toWebSocketUrl(httpUrl: string): string {
-  const normalized = httpUrl.trim();
-  if (!normalized) {
-    return "";
-  }
-  try {
-    const parsed = new URL(normalized);
-    parsed.protocol = parsed.protocol === "http:" ? "ws:" : "wss:";
-    return parsed.toString();
-  } catch {
-    if (normalized.startsWith("https://")) {
-      return `wss://${normalized.slice("https://".length)}`;
-    }
-    if (normalized.startsWith("http://")) {
-      return `ws://${normalized.slice("http://".length)}`;
-    }
-    return normalized;
-  }
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
-function inferDefaultGraphqlHttpUrl(): string {
-  const environment = inferPreviewEnvironment();
-  return environment === "dev"
-    ? DEFAULT_PREVIEW_GRAPHQL_HTTP_URLS.dev
-    : DEFAULT_PREVIEW_GRAPHQL_HTTP_URLS.prod;
-}
-
-function getInput(id: string): HTMLInputElement {
-  const element = document.getElementById(id);
-  if (!(element instanceof HTMLInputElement)) {
-    throw new Error(`Missing input element #${id}`);
-  }
-  return element;
-}
-
-function getHost(): HTMLElement {
-  const element = document.getElementById("host");
-  if (!(element instanceof HTMLElement)) {
-    throw new Error("Missing host element #host");
-  }
-  return element;
-}
-
-function getButton(id: string): HTMLButtonElement {
-  const element = document.getElementById(id);
-  if (!(element instanceof HTMLButtonElement)) {
-    throw new Error(`Missing button element #${id}`);
-  }
-  return element;
-}
-
-function getAuthStatusElement(): HTMLElement {
-  const element = document.getElementById("authStatus");
-  if (!(element instanceof HTMLElement)) {
-    throw new Error("Missing auth status element #authStatus");
-  }
-  return element;
-}
-
-const httpUrlInput = getInput("httpUrl");
-const wsUrlInput = getInput("wsUrl");
-const authTokenInput = getInput("authToken");
-const authGatewayInput = getInput("authGateway");
-const authAppSlugInput = getInput("authAppSlug");
-const authCodeParamInput = getInput("authCodeParam");
-const conversationIdInput = getInput("conversationId");
-const applyButton = getButton("applyButton");
-const loginButton = getButton("loginButton");
-const clearTokenButton = getButton("clearTokenButton");
-const themeToggleButton = getButton("themeToggle");
-const authStatus = getAuthStatusElement();
-const host = getHost();
-
-httpUrlInput.value = inferDefaultGraphqlHttpUrl();
-wsUrlInput.value = toWebSocketUrl(httpUrlInput.value);
-authGatewayInput.value = buildEnvDefaults.previewAuthGatewayUrl || "https://login.suncoast.systems";
-authAppSlugInput.value = buildEnvDefaults.previewAuthAppSlug || "example-mfe-dev";
-authCodeParamInput.value = buildEnvDefaults.previewAuthCodeParam || "gateway_code";
-conversationIdInput.value = "";
-
-let currentAbort: AbortController | null = null;
-let currentCleanup: Cleanup;
-
-loadSavedAuthForm();
-authTokenInput.value = getSavedToken();
-
-function toErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return "Unexpected error";
-}
-
-function parseJsonObject<T>(value: string | null): T | null {
-  if (!value) {
+function parseStatePayload(raw: string | null): StorageState | null {
+  if (!raw) {
     return null;
   }
   try {
-    return JSON.parse(value) as T;
+    return JSON.parse(raw) as StorageState;
   } catch {
     return null;
   }
 }
 
-function getSavedToken(): string {
-  try {
-    return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)?.trim() || "";
-  } catch {
-    return "";
-  }
+function isView(value: unknown): value is ViewId {
+  return value === "overview" || value === "auth-gateways" || value === "mfe-management" || value === "settings";
 }
 
-function getSavedTheme(): ThemeMode | null {
-  try {
-    const raw = localStorage.getItem(THEME_STORAGE_KEY)?.trim();
-    if (raw === "auto" || raw === "light" || raw === "dark") {
-      return raw;
-    }
+function isGateway(value: unknown): value is GatewayKind {
+  return value === "internal" || value === "external";
+}
+
+function isAccountStatus(value: unknown): value is AccountStatus {
+  return value === "active" || value === "pending" || value === "disabled";
+}
+
+function isRegistryChannel(value: unknown): value is RegistryChannel {
+  return value === "all" || value === "preview" || value === "prod";
+}
+
+function isPublishChannel(value: unknown): value is PublishChannel {
+  return value === "preview" || value === "prod";
+}
+
+function isAuthAppFilter(value: unknown): value is AuthAppFilter {
+  return value === "all" || value === "enabled" || value === "disabled";
+}
+
+function createId(prefix: "acct"): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+function parseMfeManagerState(raw: string | null): MfeRegistryConfig | null {
+  if (!raw) {
     return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<MfeRegistryConfig>;
+    const channel = parsed.channel;
+    return {
+      baseUrl: asString(parsed.baseUrl, "").replace(/\/+$/, ""),
+      query: asString(parsed.query, ""),
+      channel: isRegistryChannel(channel) ? channel : "all",
+      selectedModuleKey: typeof parsed.selectedModuleKey === "string" ? parsed.selectedModuleKey : null,
+    };
   } catch {
     return null;
   }
 }
 
-function saveTheme(theme: ThemeMode): void {
+function readStorageState(key: string): string | null {
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    return localStorage.getItem(key);
   } catch {
-    // Ignore storage write errors in preview harness.
+    return null;
   }
 }
 
-function inferSystemTheme(): ThemeMode {
+function writeStorageState(key: string, value: string): void {
   try {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    localStorage.setItem(key, value);
   } catch {
-    return "light";
+    // localStorage is optional at runtime.
   }
 }
 
-function resolveThemeForRender(theme: ThemeMode): "light" | "dark" {
-  if (theme === "auto") {
-    const system = inferSystemTheme();
-    return system === "dark" ? "dark" : "light";
-  }
-  return theme;
-}
-
-function applyTheme(theme: ThemeMode): void {
-  const resolvedTheme = resolveThemeForRender(theme);
-  document.documentElement.setAttribute("data-theme-mode", theme);
-  document.documentElement.setAttribute("data-theme-mode-resolved", resolvedTheme);
-  const label =
-    theme === "auto"
-      ? "Theme: Auto"
-      : theme === "light"
-      ? "Theme: Light"
-      : "Theme: Dark";
-  themeToggleButton.textContent = label;
-}
-
-function initializeTheme(): ThemeMode {
-  const initial = getSavedTheme() ?? "auto";
-  applyTheme(initial);
-  return initial;
-}
-
-function saveToken(value: string): void {
-  const token = value.trim();
+function readStorage(): string | null {
   try {
-    if (token) {
-      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    }
+    return localStorage.getItem(STORAGE_KEY);
   } catch {
-    // Ignore storage write errors in preview harness.
+    return null;
   }
 }
 
-function saveAuthForm(): void {
-  const state: AuthFormState = {
-    gatewayUrl: authGatewayInput.value.trim(),
-    appSlug: authAppSlugInput.value.trim(),
-    codeParam: authCodeParamInput.value.trim(),
+function writeStorage(value: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, value);
+  } catch {
+    // localStorage is optional at runtime.
+  }
+}
+
+function normalizeAuthGatewayAccount(raw: unknown): AuthGatewayAccount {
+  if (!raw || typeof raw !== "object") {
+    return {
+      id: createId("acct"),
+      username: "",
+      email: "",
+      displayName: "",
+      role: "member",
+      status: "pending",
+      lastActive: "Never",
+      notes: "",
+      updatedAt: nowStamp(),
+    };
+  }
+
+  const source = raw as Record<string, unknown>;
+  return {
+    id: asString(source.id, createId("acct")),
+    username: asString(source.username, ""),
+    email: asString(source.email, ""),
+    displayName: asString(source.displayName, asString(source.name, "")),
+    role: asString(source.role, "member"),
+    status: isAccountStatus(source.status) ? source.status : "pending",
+    lastActive: asString(source.lastActive, "Never"),
+    notes: asString(source.notes, ""),
+    updatedAt: asString(source.updatedAt, nowStamp()),
   };
-  try {
-    localStorage.setItem(AUTH_FORM_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage write errors in preview harness.
-  }
 }
 
-function loadSavedAuthForm(): void {
-  const state = parseJsonObject<AuthFormState>(
-    (() => {
-      try {
-        return localStorage.getItem(AUTH_FORM_STORAGE_KEY);
-      } catch {
-        return null;
-      }
-    })(),
-  );
-  if (!state) {
-    return;
+function normalizeMfeEntry(raw: unknown): RegistryModuleSummary {
+  if (!raw || typeof raw !== "object") {
+    return {
+      module_key: "",
+      provider: null,
+      component_type: null,
+      latest_version_preview: null,
+      latest_version_prod: null,
+      latest_published_at_preview: null,
+      latest_published_at_prod: null,
+      versions_total: 0,
+      updated_at: nowStamp(),
+    };
   }
 
-  if (state.gatewayUrl) authGatewayInput.value = state.gatewayUrl;
-  if (state.appSlug) authAppSlugInput.value = state.appSlug;
-  if (state.codeParam) authCodeParamInput.value = state.codeParam;
-}
+  const source = raw as Record<string, unknown>;
+  const versionsTotalRaw = typeof source.versions_total === "number" ? source.versions_total : Number(source.versions_total);
 
-function setAuthStatus(message: string, state: AuthStatusState = "idle"): void {
-  authStatus.textContent = message;
-  if (state === "idle") {
-    authStatus.removeAttribute("data-state");
-    return;
-  }
-  authStatus.setAttribute("data-state", state);
-}
-
-function normalizeCodeParam(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return "gateway_code";
-  }
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) {
-    throw new Error("Auth code param must be a valid query key");
-  }
-  return trimmed;
-}
-
-function clearAuthParamsFromUrl(codeParam: string, clearHash = false): void {
-  const url = new URL(window.location.href);
-  url.searchParams.delete(codeParam);
-  url.searchParams.delete("code");
-  url.searchParams.delete("state");
-  url.searchParams.delete("error");
-  url.searchParams.delete("error_description");
-  if (clearHash) {
-    url.hash = "";
-  }
-
-  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-  window.history.replaceState({}, document.title, nextUrl);
-}
-
-function normalizeGatewayUrl(value: string): string {
-  const trimmed = value.trim().replace(/\/+$/g, "");
-  if (!trimmed) {
-    throw new Error("Auth Gateway URL is required before logging in");
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      throw new Error("gateway must use https or http");
-    }
-    return parsed.toString().replace(/\/+$/g, "");
-  } catch {
-    throw new Error("Auth Gateway URL must be a valid URL");
-  }
-}
-
-function getRedirectUri(): string {
-  return `${window.location.origin}${window.location.pathname}`;
-}
-
-async function startLoginRedirect(): Promise<void> {
-  try {
-    const gatewayUrl = normalizeGatewayUrl(authGatewayInput.value);
-    const appSlug = authAppSlugInput.value.trim();
-    if (!appSlug) {
-      throw new Error("Auth App Slug is required before logging in");
-    }
-
-    saveAuthForm();
-    setAuthStatus("Redirecting to auth gateway...");
-
-    const startUrl = new URL(`${gatewayUrl}/start`);
-    startUrl.searchParams.set("app", appSlug);
-    startUrl.searchParams.set("return_to", getRedirectUri());
-    window.location.assign(startUrl.toString());
-  } catch (error) {
-    setAuthStatus(`Login setup failed: ${toErrorMessage(error)}`, "error");
-  }
-}
-
-async function exchangeGatewayCode(
-  gatewayUrl: string,
-  appSlug: string,
-  gatewayCode: string,
-): Promise<string> {
-  const requestBody = {
-    code: gatewayCode,
-    app_slug: appSlug,
-    request_hasura_claims: true,
+  return {
+    module_key: asString(source.module_key, ""),
+    provider: asString(source.provider, "") || null,
+    component_type: asString(source.component_type, "") || null,
+    latest_version_preview: asString(source.latest_version_preview, "") || null,
+    latest_version_prod: asString(source.latest_version_prod, "") || null,
+    latest_published_at_preview: asString(source.latest_published_at_preview, "") || null,
+    latest_published_at_prod: asString(source.latest_published_at_prod, "") || null,
+    versions_total: Number.isFinite(versionsTotalRaw) && versionsTotalRaw >= 0 ? Math.trunc(versionsTotalRaw) : 0,
+    updated_at: asString(source.updated_at, nowStamp()),
   };
-
-  const response = await fetch(`${gatewayUrl}/v1/auth/exchange`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const body = (await response.text()).slice(0, 250);
-    throw new Error(`Gateway exchange failed (${response.status}) ${body}`);
-  }
-
-  const payload = (await response.json()) as Record<string, unknown>;
-  const accessToken =
-    typeof payload.access_token === "string" ? payload.access_token.trim() : "";
-
-  if (!accessToken) {
-    throw new Error("Gateway response missing access_token");
-  }
-  return accessToken;
 }
 
-async function tryHandleAuthRedirect(): Promise<void> {
-  const codeParam = normalizeCodeParam(authCodeParamInput.value);
-  const hash = window.location.hash.startsWith("#")
-    ? window.location.hash.slice(1)
-    : "";
-  if (hash) {
-    const hashParams = new URLSearchParams(hash);
-    const implicitToken = hashParams.get("access_token")?.trim() || "";
-    if (implicitToken) {
-      authTokenInput.value = implicitToken;
-      saveToken(implicitToken);
-      setAuthStatus("Login complete. Access token loaded.", "ok");
-      clearAuthParamsFromUrl(codeParam, true);
-      return;
-    }
+function normalizeMfeVersion(raw: unknown): RegistryModuleVersion {
+  if (!raw || typeof raw !== "object") {
+    return {
+      module_key: "",
+      module_version: "",
+      channel: "preview",
+      bundle_url: "",
+      manifest_url: "",
+      published_at: null,
+      provider: null,
+      component_type: null,
+      release: {},
+      definition_ref: {},
+      seed_ref: {},
+      definition: {},
+      seed: {},
+      checksums: {},
+      screenshots: [],
+      integrations: {},
+      parameters: [],
+      updated_by: null,
+      created_at: nowStamp(),
+      updated_at: nowStamp(),
+    };
   }
 
-  const callbackUrl = new URL(window.location.href);
-  const gatewayCode = callbackUrl.searchParams.get(codeParam)?.trim() || "";
-  const authError = callbackUrl.searchParams.get("error")?.trim() || "";
-  const authErrorDescription =
-    callbackUrl.searchParams.get("error_description")?.trim() || "";
+  const source = raw as Record<string, unknown>;
+  const channel = isPublishChannel(source.channel) ? source.channel : "preview";
 
-  if (authError) {
-    setAuthStatus(
-      authErrorDescription || `Login failed: ${authError}`,
-      "error",
-    );
-    clearAuthParamsFromUrl(codeParam, true);
-    return;
-  }
-
-  if (!gatewayCode) {
-    return;
-  }
-
-  try {
-    const gatewayUrl = normalizeGatewayUrl(authGatewayInput.value);
-    const appSlug = authAppSlugInput.value.trim();
-    if (!appSlug) {
-      throw new Error("Auth App Slug is required for login callback");
-    }
-
-    setAuthStatus("Exchanging login code for access token (requesting Hasura claims)...");
-    const accessToken = await exchangeGatewayCode(gatewayUrl, appSlug, gatewayCode);
-
-    authTokenInput.value = accessToken;
-    saveToken(accessToken);
-    setAuthStatus("Login complete. Access token loaded.", "ok");
-  } catch (error) {
-    setAuthStatus(`Login callback failed: ${toErrorMessage(error)}`, "error");
-  } finally {
-    clearAuthParamsFromUrl(codeParam, true);
-  }
+  return {
+    module_key: asString(source.module_key, ""),
+    module_version: asString(source.module_version, ""),
+    channel,
+    bundle_url: asString(source.bundle_url, ""),
+    manifest_url: asString(source.manifest_url, ""),
+    published_at:
+      typeof source.published_at === "string" && source.published_at.trim() ? source.published_at.trim() : null,
+    provider: asString(source.provider, "") || null,
+    component_type: asString(source.component_type, "") || null,
+    release: asRecord(source.release) ?? {},
+    definition_ref: asRecord(source.definition_ref) ?? {},
+    seed_ref: asRecord(source.seed_ref) ?? {},
+    definition: asRecord(source.definition) ?? {},
+    seed: asRecord(source.seed) ?? {},
+    checksums: asRecord(source.checksums) ?? {},
+    screenshots: Array.isArray(source.screenshots) ? source.screenshots : [],
+    integrations: asRecord(source.integrations) ?? {},
+    parameters: (Array.isArray(source.parameters) || typeof source.parameters === "object" || source.parameters === null)
+      ? source.parameters ?? []
+      : [],
+    updated_by: asString(source.updated_by, "") || null,
+    created_at: asString(source.created_at, nowStamp()),
+    updated_at: asString(source.updated_at, nowStamp()),
+  };
 }
 
-async function mountFromForm() {
-  if (currentAbort) {
-    currentAbort.abort();
-    currentAbort = null;
+function normalizeMfeDetails(raw: unknown): RegistryModuleResponse {
+  if (!raw || typeof raw !== "object") {
+    return {
+      module: normalizeMfeEntry(null),
+      versions: [],
+      latest_preview: null,
+      latest_prod: null,
+    };
   }
-  if (typeof currentCleanup === "function") {
-    currentCleanup();
-    currentCleanup = undefined;
-  }
 
-  const abortController = new AbortController();
-  currentAbort = abortController;
+  const source = raw as Record<string, unknown>;
+  const module = normalizeMfeEntry(source.module);
+  const versions = asArray(source.versions).map(normalizeMfeVersion);
 
-  const moduleDefinition = createCmsModuleDefinition(MODULE_KEY);
+  return {
+    module,
+    versions,
+    latest_preview:
+      typeof source.latest_preview === "object" && source.latest_preview !== null
+        ? normalizeMfeVersion(source.latest_preview)
+        : versions.find((entry) => entry.channel === "preview" && entry.module_version === module.latest_version_preview) ?? null,
+    latest_prod:
+      typeof source.latest_prod === "object" && source.latest_prod !== null
+        ? normalizeMfeVersion(source.latest_prod)
+        : versions.find((entry) => entry.channel === "prod" && entry.module_version === module.latest_version_prod) ?? null,
+  };
+}
 
-  const props = {
-    title: "AI Assistant MFE (Local)",
-    inputPlaceholder: "Ask a question...",
-    submitLabel: "Send",
-    assistantLabel: "AI",
-    maxMessages: 50,
-    requestCommand: "mfe.example.chat.send",
-    async: {
+function normalizeAuthGatewayApp(raw: unknown): RegistryAuthGatewayApp {
+  if (!raw || typeof raw !== "object") {
+    return {
+      slug: "",
+      display_name: "",
+      base_url: "",
+      base_urls: [],
       enabled: true,
-      mode: "kafka-graphql-bridge",
-      requestChannel: "graphql.async.requests.v1",
-      responseChannel: "graphql.async.responses.v1",
-      correlationIdPath: "publish_async_request.request_id",
-    },
-    graphql: {
-      httpUrl: httpUrlInput.value.trim(),
-      wsUrl: wsUrlInput.value.trim(),
-      authToken: authTokenInput.value.trim(),
-      hasuraRole: "ai_user",
-      submitMutation:
-        "mutation PublishAsyncRequest($input: json!) { publish_async_request(input: $input) }",
-      submitVariables: {
-        input: {
-          handler: "ai-service",
-          operation: "chat.completion",
-          payload: {
-            prompt: "{{prompt}}",
-            conversationId: "{{conversationId}}",
-          },
-          metadata: {
-            moduleKey: "{{moduleKey}}",
-            instanceId: "{{instanceId}}",
-            source: "{{source}}",
-            asyncMode: "{{asyncMode}}",
-            requestChannel: "{{requestChannel}}",
-            responseChannel: "{{responseChannel}}",
-            correlationIdPath: "{{correlationIdPath}}",
-          },
-          expires_in_seconds: 86400,
-        },
-      },
-      submitRequestIdPath: "publish_async_request.request_id",
-      streamSubscription:
-        "subscription StreamClientAsyncMessage($requestId: String!, $responseChannel: String!) { graphql_client_async_messages(where: { _and: [{ request_id: { _eq: $requestId } }, { kafka_topic: { _eq: $responseChannel } }] }, order_by: { updated_at: desc }, limit: 1) { request_id status response_payload error_payload completed_at updated_at } }",
-      streamVariables: {
-        requestId: "{{requestId}}",
-        responseChannel: "{{responseChannel}}",
-      },
-      streamTextPath: "graphql_client_async_messages.0.response_payload",
-      streamDonePath: "graphql_client_async_messages.0.status",
-      streamErrorPath: "graphql_client_async_messages.0.error_payload",
-      streamChunkMode: "replace",
-      conversationId: conversationIdInput.value.trim(),
-    },
-  };
-
-  const maybeCleanup = await moduleDefinition.mount({
-    element: host,
-    moduleKey: MODULE_KEY,
-    props,
-    signal: abortController.signal,
-    environment: {
-      source: "local-preview",
-      cacheKey: "local-preview",
-      contentHash: "",
-    },
-  });
-
-  saveToken(authTokenInput.value.trim());
-  currentCleanup = typeof maybeCleanup === "function" ? maybeCleanup : undefined;
-}
-
-for (const input of [
-  authGatewayInput,
-  authAppSlugInput,
-  authCodeParamInput,
-]) {
-  input.addEventListener("change", () => {
-    saveAuthForm();
-  });
-}
-
-authTokenInput.addEventListener("change", () => {
-  saveToken(authTokenInput.value.trim());
-});
-
-applyButton.addEventListener("click", () => {
-  void mountFromForm();
-});
-
-let activeTheme: ThemeMode = initializeTheme();
-
-themeToggleButton.addEventListener("click", () => {
-  activeTheme = activeTheme === "auto" ? "light" : activeTheme === "light" ? "dark" : "auto";
-  saveTheme(activeTheme);
-  applyTheme(activeTheme);
-});
-
-try {
-  const media = window.matchMedia("(prefers-color-scheme: dark)");
-  const handleSystemThemeChange = () => {
-    if (activeTheme === "auto") {
-      applyTheme("auto");
-    }
-  };
-  if (typeof media.addEventListener === "function") {
-    media.addEventListener("change", handleSystemThemeChange);
-  } else if (typeof media.addListener === "function") {
-    media.addListener(handleSystemThemeChange);
+      module_key: null,
+      created_at: nowStamp(),
+      updated_at: nowStamp(),
+    };
   }
-} catch {
-  // Ignore unavailable matchMedia support in preview harness.
+
+  const source = raw as Record<string, unknown>;
+  const baseUrl = asString(source.base_url, "");
+  const baseUrls = asArray(source.base_urls).map((entry) => asString(entry, ""));
+  const normalizedBaseUrls = Array.from(new Set(baseUrls.filter((entry) => entry.length > 0)));
+  if (baseUrl && !normalizedBaseUrls.includes(baseUrl)) {
+    normalizedBaseUrls.unshift(baseUrl);
+  }
+
+  return {
+    slug: asString(source.slug, ""),
+    display_name: asString(source.display_name, ""),
+    base_url: baseUrl,
+    base_urls: normalizedBaseUrls,
+    enabled: source.enabled === true,
+    module_key: asString(source.module_key, "") || null,
+    created_at: asString(source.created_at, nowStamp()),
+    updated_at: asString(source.updated_at, nowStamp()),
+  };
 }
 
-loginButton.addEventListener("click", () => {
-  void startLoginRedirect();
-});
+function parseAuthGatewayBaseUrls(baseUrl: string, raw: string): string[] {
+  const normalizedBaseUrl = asString(baseUrl, "");
+  const normalizedList = asString(raw, "")
+    .split(/[,\n]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
 
-clearTokenButton.addEventListener("click", () => {
-  authTokenInput.value = "";
-  saveToken("");
-  setAuthStatus("Token cleared", "ok");
-  void mountFromForm();
-});
+  if (normalizedList.length > 0) {
+    const deduped = Array.from(new Set(normalizedList));
+    if (normalizedBaseUrl && !deduped.includes(normalizedBaseUrl)) {
+      deduped.unshift(normalizedBaseUrl);
+    }
+    return deduped;
+  }
 
-async function bootstrap() {
-  await tryHandleAuthRedirect();
-  await mountFromForm();
+  return normalizedBaseUrl ? [normalizedBaseUrl] : [];
 }
 
-void bootstrap();
+function normalizeState(raw: StorageState | null | undefined): OperationsState {
+  const defaults = buildDefaultState();
+  const activeView = isView(raw?.activeView) ? raw.activeView : defaults.activeView;
+  const activeGateway = isGateway(raw?.activeGateway) ? raw.activeGateway : defaults.activeGateway;
+
+  const internalAccounts = asArray(raw?.authGatewayAccounts?.internal).map(normalizeAuthGatewayAccount);
+  const externalAccounts = asArray(raw?.authGatewayAccounts?.external).map(normalizeAuthGatewayAccount);
+
+  const normalizedMfes = asArray(raw?.mfeCatalog).map(normalizeMfeEntry);
+
+  const authGatewayAccounts: Record<GatewayKind, AuthGatewayAccount[]> = {
+    internal: internalAccounts.length > 0 ? internalAccounts : defaults.authGatewayAccounts.internal,
+    external: externalAccounts.length > 0 ? externalAccounts : defaults.authGatewayAccounts.external,
+  };
+
+  return {
+    activeView,
+    activeGateway,
+    authGatewayAccounts,
+    mfeCatalog: normalizedMfes.length > 0 ? normalizedMfes : defaults.mfeCatalog,
+  };
+}
+
+function buildDefaultState(): OperationsState {
+  const now = nowStamp();
+  return {
+    activeView: "overview",
+    activeGateway: "internal",
+    authGatewayAccounts: {
+      internal: [
+        {
+          id: createId("acct"),
+          username: "internal-admin",
+          email: "ops-internal@suncoast.internal",
+          displayName: "Internal Platform",
+          role: "Administrator",
+          status: "active",
+          lastActive: "Just now",
+          notes: "Seed account for internal directory login management.",
+          updatedAt: now,
+        },
+      ],
+      external: [
+        {
+          id: createId("acct"),
+          username: "external-admin",
+          email: "ops-external@suncoast.internal",
+          displayName: "External Identity",
+          role: "Operator",
+          status: "active",
+          lastActive: "1h ago",
+          notes: "Seed account for external identity provider synchronization.",
+          updatedAt: now,
+        },
+      ],
+    },
+    mfeCatalog: [],
+  };
+}
+
+const persisted = parseStatePayload(readStorage());
+const state: OperationsState = normalizeState(persisted ?? undefined);
+
+const defaultMfeRegistryConfig: MfeRegistryConfig = {
+  baseUrl: "",
+  query: "",
+  channel: "all",
+  selectedModuleKey: null,
+};
+
+let mfeRegistryConfig = parseMfeManagerState(readStorageState(MFE_REGISTRY_STATE_KEY)) ?? defaultMfeRegistryConfig;
+let mfeListLoading = false;
+let mfeRegistryDetails: RegistryModuleDetails | null = null;
+let authGatewayAppsLoading = false;
+let authGatewayApps: RegistryAuthGatewayApp[] = [];
+let authGatewayAppsTotal = 0;
+let authGatewayAppsFilter: AuthAppFilter = "all";
+let editingAuthGatewayAppSlug: string | null = null;
+
+function persistMfeRegistryConfig(): void {
+  writeStorageState(
+    MFE_REGISTRY_STATE_KEY,
+    JSON.stringify({
+      baseUrl: mfeRegistryConfig.baseUrl,
+      query: mfeRegistryConfig.query,
+      channel: mfeRegistryConfig.channel,
+      selectedModuleKey: mfeRegistryConfig.selectedModuleKey,
+    }),
+  );
+}
+
+function getRegistryBaseUrl(): string {
+  const trimmed = mfeRegistryConfig.baseUrl.trim();
+  if (!trimmed) {
+    return window.location.origin;
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+let editingAuthAccountId: string | null = null;
+let mfeSearchDebounceHandle: number | null = null;
+let toastState: { message: string; tone: "info" | "error" | "success" } = {
+  message: "Local-only prototype mode: data is persisted in browser storage.",
+  tone: "info",
+};
+
+let appRoot = document.getElementById("app") as HTMLElement | null;
+if (!appRoot) {
+  appRoot = document.createElement("div");
+  appRoot.id = "app";
+  const appHost = document.body ?? document.documentElement;
+  if (!appHost) {
+    throw new Error("Unable to initialize app root");
+  }
+  appHost.appendChild(appRoot);
+} else if (!(appRoot instanceof HTMLElement)) {
+  throw new Error("Unable to initialize app root");
+}
+
+function createElement<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  init?: (element: HTMLElementTagNameMap[K]) => void,
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  if (init) {
+    init(element);
+  }
+  return element;
+}
+
+function saveState(): void {
+  writeStorage(JSON.stringify(state));
+}
+
+function setToast(message: string, tone: "info" | "error" | "success" = "info"): void {
+  toastState = { message, tone };
+  render();
+}
+
+function setView(view: ViewId): void {
+  state.activeView = view;
+  editingAuthAccountId = null;
+  saveState();
+  render();
+
+  if (view === "mfe-management") {
+    void loadMfeCatalog();
+  }
+  if (view === "auth-gateways") {
+    void loadAuthGatewayApps();
+  }
+}
+
+function setActiveGateway(scope: GatewayKind): void {
+  state.activeGateway = scope;
+  editingAuthAccountId = null;
+  saveState();
+  render();
+}
+
+function getActiveAuthAccounts(): AuthGatewayAccount[] {
+  return [...state.authGatewayAccounts[state.activeGateway]].sort((lhs, rhs) => {
+    if (lhs.updatedAt === rhs.updatedAt) {
+      return lhs.username.localeCompare(rhs.username);
+    }
+    return lhs.updatedAt < rhs.updatedAt ? 1 : -1;
+  });
+}
+
+function getActiveFormAccount(): AuthGatewayAccount | null {
+  if (!editingAuthAccountId) {
+    return null;
+  }
+
+  return (
+    state.authGatewayAccounts.internal.find((entry) => entry.id === editingAuthAccountId) ??
+    state.authGatewayAccounts.external.find((entry) => entry.id === editingAuthAccountId) ??
+    null
+  );
+}
+
+function getEditingAuthGatewayApp(): RegistryAuthGatewayApp | null {
+  if (!editingAuthGatewayAppSlug) {
+    return null;
+  }
+  return findAuthGatewayApp(editingAuthGatewayAppSlug);
+}
+
+function getControl(form: HTMLFormElement, name: string): FormControl {
+  const control = form.elements.namedItem(name);
+  if (
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLTextAreaElement ||
+    control instanceof HTMLSelectElement
+  ) {
+    return control;
+  }
+  throw new Error(`Missing form control: ${name}`);
+}
+
+function getOptionalControl(form: HTMLFormElement, name: string): FormControl | HTMLInputElement | null {
+  const control = form.elements.namedItem(name);
+  if (
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLTextAreaElement ||
+    control instanceof HTMLSelectElement
+  ) {
+    return control;
+  }
+  return null;
+}
+
+function getFile(form: HTMLFormElement, name: string): File | null {
+  const control = getOptionalControl(form, name);
+  if (!(control instanceof HTMLInputElement)) {
+    return null;
+  }
+  return control.files?.[0] ?? null;
+}
+
+function setConfigValue(name: keyof MfeRegistryConfig, value: string): void {
+  if (name === "query") {
+    mfeRegistryConfig = {
+      ...mfeRegistryConfig,
+      [name]: value,
+    };
+    return;
+  }
+
+  if (name === "selectedModuleKey") {
+    mfeRegistryConfig = {
+      ...mfeRegistryConfig,
+      selectedModuleKey: value || null,
+    };
+    return;
+  }
+
+  if (name === "channel" && isRegistryChannel(value)) {
+    mfeRegistryConfig = {
+      ...mfeRegistryConfig,
+      channel: value,
+    };
+    return;
+  }
+
+  if (name === "baseUrl") {
+    mfeRegistryConfig = {
+      ...mfeRegistryConfig,
+      baseUrl: value,
+    };
+    return;
+  }
+}
+
+function persistRegistryFilters(): void {
+  persistMfeRegistryConfig();
+}
+
+function buildRegistryUrl(path: string, params?: URLSearchParams): string {
+  const base = getRegistryBaseUrl();
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const query = params ? `?${params.toString()}` : "";
+  return new URL(normalizedPath + query, base).toString();
+}
+
+function buildAuthHeaders(): HeadersInit {
+  return { accept: "application/json" };
+}
+
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === "object" && "error" in payload) {
+    const value = payload.error;
+    if (typeof value === "string" && value.trim()) {
+      return value;
+    }
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+function parseJsonPayload(text: string): unknown | null {
+  if (!text.trim()) {
+    return {};
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(buildRegistryUrl(path), {
+    credentials: "include",
+    headers: buildAuthHeaders(),
+    ...init,
+  });
+
+  const text = await response.text();
+  const payload = parseJsonPayload(text);
+  if (payload === null) {
+    throw new Error(`Request failed with non-JSON response (${response.status}).`);
+  }
+  if (!response.ok) {
+    throw new Error(extractErrorMessage(payload, `Request failed (${response.status}).`));
+  }
+  return payload as T;
+}
+
+function parseJsonField(raw: string, field: string): Record<string, unknown> | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed === null || typeof parsed !== "object") {
+      throw new Error();
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new Error(`${field} must be valid JSON object text.`);
+  }
+}
+
+function toRefUrl(value: Record<string, unknown>): string {
+  const candidate = value.url;
+  return asString(candidate, "");
+}
+
+function parseBooleanInput(raw: string): boolean {
+  const normalized = asString(raw, "").toLowerCase();
+  return normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "on";
+}
+
+function findAuthGatewayApp(slug: string): RegistryAuthGatewayApp | null {
+  for (const app of authGatewayApps) {
+    if (app.slug === slug) {
+      return app;
+    }
+  }
+  return null;
+}
+
+function isBusy(): boolean {
+  return mfeListLoading || authGatewayAppsLoading;
+}
+
+function createIdempotencyKey(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+  async function loadMfeCatalog(keepSelection = false): Promise<void> {
+  if (mfeListLoading) {
+    return;
+  }
+  mfeListLoading = true;
+  persistRegistryFilters();
+  setToast("Loading module list from registry...", "info");
+
+  try {
+    const params = new URLSearchParams();
+    params.set("channel", mfeRegistryConfig.channel);
+    params.set("limit", String(MFE_LIST_LIMIT));
+    if (mfeRegistryConfig.query.trim()) {
+      params.set("q", mfeRegistryConfig.query.trim());
+    }
+
+    const response = await requestMfeRegistryJson<RegistryModuleListResponse>(
+      `/api/modules?${params.toString()}`,
+      {
+        method: "GET",
+      },
+    );
+
+    const normalizedItems = asArray(response.items).map(normalizeMfeEntry);
+    state.mfeCatalog = normalizedItems;
+    if (!keepSelection && !mfeRegistryConfig.selectedModuleKey) {
+      mfeRegistryConfig.selectedModuleKey = response.items[0]?.module_key ?? null;
+    }
+
+    if (mfeRegistryConfig.selectedModuleKey) {
+      const exists = normalizedItems.some((entry) => entry.module_key === mfeRegistryConfig.selectedModuleKey);
+      if (!exists) {
+        mfeRegistryConfig.selectedModuleKey = normalizedItems[0]?.module_key ?? null;
+      }
+      if (mfeRegistryConfig.selectedModuleKey) {
+        await loadMfeDetails(mfeRegistryConfig.selectedModuleKey, true);
+      } else {
+        mfeRegistryDetails = null;
+      }
+    } else {
+      mfeRegistryDetails = null;
+      }
+
+    persistMfeRegistryConfig();
+    setToast(`Loaded ${response.items.length} module(s).`, "success");
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to load module catalog.", "error");
+  } finally {
+    mfeListLoading = false;
+    render();
+  }
+}
+
+  async function loadMfeDetails(moduleKey: string, keepSelection = false): Promise<void> {
+  try {
+    const data = await requestMfeRegistryJson<RegistryModuleResponse>(
+      `/api/modules/${encodeURIComponent(moduleKey)}`,
+      { method: "GET" },
+    );
+    mfeRegistryDetails = normalizeMfeDetails(data);
+    if (!keepSelection) {
+      setToast(`Loaded details for ${moduleKey}.`, "success");
+    }
+    if (mfeRegistryConfig.selectedModuleKey !== moduleKey) {
+      setConfigValue("selectedModuleKey", moduleKey);
+    }
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to load module details.", "error");
+    mfeRegistryDetails = null;
+  } finally {
+    render();
+  }
+}
+
+async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
+  try {
+    const moduleKey = getValue(form, "module_key");
+    if (!moduleKey) {
+      throw new Error("No module selected. Pick a module from the list before publishing.");
+    }
+
+    const moduleVersion = getValue(form, "module_version");
+    if (!moduleVersion) {
+      throw new Error("module_version is required.");
+    }
+
+    const channelRaw = getValue(form, "channel");
+    if (!isPublishChannel(channelRaw)) {
+      throw new Error("channel must be preview or prod.");
+    }
+
+    const publishedAtRaw = getValue(form, "published_at");
+    const provider = getValue(form, "provider");
+    const componentType = getValue(form, "component_type");
+    const bundleUrl = getValue(form, "bundle_url");
+    const manifestUrl = getValue(form, "manifest_url");
+    const releaseText = getValue(form, "release");
+    const definitionText = getValue(form, "definition");
+    const seedText = getValue(form, "seed");
+    const checksumsText = getValue(form, "checksums");
+    const idempotencyKey = getValue(form, "idempotency_key");
+
+    const bundleFile = getFile(form, "bundle_file");
+    const manifestFile = getFile(form, "manifest_file");
+    const useMultipart = Boolean(bundleFile || manifestFile);
+
+    const release = parseJsonField(releaseText, "release");
+    const definition = parseJsonField(definitionText, "definition");
+    const seed = parseJsonField(seedText, "seed");
+    const checksums = parseJsonField(checksumsText, "checksums");
+
+    if (!bundleUrl && !bundleFile) {
+      throw new Error("bundle_url or bundle_file is required.");
+    }
+    if (!manifestUrl && !manifestFile) {
+      throw new Error("manifest_url or manifest_file is required.");
+    }
+
+    let response: unknown;
+    const headers = buildAuthHeaders();
+    const requestId = idempotencyKey.trim() || createIdempotencyKey("publish");
+
+    if (useMultipart) {
+      const payload = new FormData();
+      payload.append("module_key", moduleKey);
+      payload.append("module_version", moduleVersion);
+      payload.append("channel", channelRaw);
+      payload.append("published_at", publishedAtRaw);
+      if (provider) payload.append("provider", provider);
+      if (componentType) payload.append("component_type", componentType);
+      if (bundleUrl) payload.append("bundle_url", bundleUrl);
+      if (manifestUrl) payload.append("manifest_url", manifestUrl);
+      if (release) payload.append("release", JSON.stringify(release));
+      if (definition) payload.append("definition", JSON.stringify(definition));
+      if (seed) payload.append("seed", JSON.stringify(seed));
+      if (checksums) payload.append("checksums", JSON.stringify(checksums));
+      if (bundleFile) payload.append("bundle_file", bundleFile);
+      if (manifestFile) payload.append("manifest_file", manifestFile);
+
+      const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          ...headers,
+          "x-idempotency-key": requestId,
+        },
+        body: payload,
+      });
+
+      const rawText = await responsePayload.text();
+      const parsed = rawText.trim() ? JSON.parse(rawText) : {};
+      if (!responsePayload.ok) {
+        throw new Error(extractErrorMessage(parsed, `Publish failed (${responsePayload.status}).`));
+      }
+      response = parsed;
+    } else {
+      const payloadBody = {
+        module_key: moduleKey,
+        module_version: moduleVersion,
+        channel: channelRaw,
+        published_at: publishedAtRaw || undefined,
+        provider: provider || undefined,
+        component_type: componentType || undefined,
+        bundle_url: bundleUrl,
+        manifest_url: manifestUrl,
+        release,
+        definition,
+        seed,
+        checksums,
+      };
+
+      const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+          accept: "application/json",
+          "x-idempotency-key": requestId,
+        },
+        body: JSON.stringify(payloadBody),
+      });
+
+      const rawText = await responsePayload.text();
+      const parsed = rawText.trim() ? JSON.parse(rawText) : {};
+      if (!responsePayload.ok) {
+        throw new Error(extractErrorMessage(parsed, `Publish failed (${responsePayload.status}).`));
+      }
+      response = parsed;
+    }
+
+    if (!response) {
+      throw new Error("Publish returned no response payload.");
+    }
+
+    setToast("Module published successfully.", "success");
+    await loadMfeCatalog(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Publish failed.", "error");
+  }
+}
+
+async function promoteMfeVersion(
+  moduleKey: string,
+  moduleVersion: string,
+  sourceChannel: PublishChannel,
+  targetChannel: PublishChannel,
+): Promise<void> {
+  if (!moduleKey || !moduleVersion) {
+    setToast("Missing promotion identifiers.", "error");
+    return;
+  }
+
+  try {
+    const response = await requestMfeRegistryJson<Record<string, unknown>>(
+      "/v1/modules/promote",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          "x-idempotency-key": createIdempotencyKey("promote"),
+        },
+        body: JSON.stringify({
+          module_key: moduleKey,
+          module_version: moduleVersion,
+          source_channel: sourceChannel,
+          target_channel: targetChannel,
+        }),
+      },
+    );
+
+    setToast(`Promoted ${moduleKey}@${moduleVersion} (${sourceChannel} -> ${targetChannel}).`, "success");
+    await loadMfeCatalog(true);
+    if (response && typeof response === "object" && "module_key" in response) {
+      void loadMfeDetails(moduleKey, true);
+    }
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to promote version.", "error");
+  }
+}
+
+async function loadAuthGatewayApps(keepSelection = false): Promise<void> {
+  if (authGatewayAppsLoading) {
+    return;
+  }
+  authGatewayAppsLoading = true;
+  persistRegistryFilters();
+  setToast("Loading auth gateway apps from registry...", "info");
+
+  try {
+    const params = new URLSearchParams();
+    params.set("enabled", authGatewayAppsFilter);
+    params.set("limit", String(AUTH_APP_LIST_LIMIT));
+    const response = await requestMfeRegistryJson<RegistryAuthGatewayAppListResponse>(
+      `/api/auth/apps?${params.toString()}`,
+      { method: "GET" },
+    );
+
+    authGatewayApps = asArray(response.items).map(normalizeAuthGatewayApp);
+    authGatewayAppsTotal = typeof response.total === "number" && Number.isFinite(response.total) && response.total >= 0
+      ? Math.floor(response.total)
+      : authGatewayApps.length;
+
+    const available = authGatewayApps;
+    if (!keepSelection) {
+      editingAuthGatewayAppSlug = available[0]?.slug ?? null;
+    }
+    if (editingAuthGatewayAppSlug && !available.some((entry) => entry.slug === editingAuthGatewayAppSlug)) {
+      editingAuthGatewayAppSlug = available[0]?.slug ?? null;
+    }
+    if (available.length === 0) {
+      editingAuthGatewayAppSlug = null;
+    }
+    setToast(`Loaded ${available.length} auth app(s).`, "success");
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to load auth gateway apps.", "error");
+  } finally {
+    authGatewayAppsLoading = false;
+    render();
+  }
+}
+
+async function loadAuthGatewayApp(slug: string): Promise<void> {
+  try {
+    const response = await requestMfeRegistryJson<unknown>(`/api/auth/apps/${encodeURIComponent(slug)}`, {
+      method: "GET",
+    });
+    const normalized = normalizeAuthGatewayApp(response);
+    const next = authGatewayApps.findIndex((entry) => entry.slug === normalized.slug);
+    if (next >= 0) {
+      authGatewayApps[next] = normalized;
+    } else {
+      authGatewayApps = [normalized, ...authGatewayApps];
+    }
+    editingAuthGatewayAppSlug = normalized.slug;
+    setToast(`Loaded auth app ${normalized.slug}.`, "success");
+    render();
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to load auth gateway app.", "error");
+  }
+}
+
+async function upsertAuthGatewayApp(payload: RegistryAuthGatewayAppUpsertPayload): Promise<RegistryAuthGatewayApp> {
+  const response = await requestMfeRegistryJson<RegistryAuthGatewayAppUpsertResponse>(
+    "/v1/auth/apps/upsert",
+    {
+      method: "POST",
+      headers: {
+        ...buildAuthHeaders(),
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.ok || !response.app) {
+    throw new Error("Auth app upsert failed: missing app response.");
+  }
+
+  return normalizeAuthGatewayApp(response.app);
+}
+
+async function upsertAuthGatewayAppFromForm(form: HTMLFormElement): Promise<void> {
+  try {
+    const slug = getValue(form, "auth_app_slug");
+    if (!slug) {
+      throw new Error("auth app slug is required.");
+    }
+
+    const displayName = getValue(form, "auth_app_display_name");
+    if (!displayName) {
+      throw new Error("display_name is required.");
+    }
+
+    const baseUrl = getValue(form, "auth_app_base_url");
+    if (!baseUrl) {
+      throw new Error("base_url is required.");
+    }
+
+    const enabledRaw = getValue(form, "auth_app_enabled");
+    const enabled = parseBooleanInput(enabledRaw);
+    const moduleKey = getValue(form, "auth_app_module_key");
+    const baseUrlsRaw = getValue(form, "auth_app_base_urls");
+    const baseUrls = parseAuthGatewayBaseUrls(baseUrl, baseUrlsRaw);
+    if (baseUrls.length === 0) {
+      throw new Error("At least one base URL is required.");
+    }
+
+    const payload: RegistryAuthGatewayAppUpsertPayload = {
+      slug,
+      display_name: displayName,
+      base_url: baseUrl,
+      base_urls: baseUrls,
+      enabled,
+    };
+    if (moduleKey) {
+      payload.module_key = moduleKey;
+    }
+
+    const result = await upsertAuthGatewayApp(payload);
+    setToast(`Auth app ${result.slug} upserted successfully.`, "success");
+    editingAuthGatewayAppSlug = result.slug;
+    await loadAuthGatewayApps(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to upsert auth app.", "error");
+  }
+}
+
+async function setAuthGatewayAppEnabled(app: RegistryAuthGatewayApp, nextEnabled: boolean): Promise<void> {
+  try {
+    const baseUrls = app.base_urls.length > 0 ? app.base_urls : [app.base_url];
+    const payload: RegistryAuthGatewayAppUpsertPayload = {
+      slug: app.slug,
+      display_name: app.display_name,
+      base_url: app.base_url,
+      base_urls: baseUrls,
+      enabled: nextEnabled,
+    };
+    if (app.module_key) {
+      payload.module_key = app.module_key;
+    }
+
+    const result = await upsertAuthGatewayApp(payload);
+    editingAuthGatewayAppSlug = result.slug;
+    setToast(`Auth app ${result.slug} ${nextEnabled ? "enabled" : "disabled"}.`, "success");
+    await loadAuthGatewayApps(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to update auth app status.", "error");
+  }
+}
+
+function getValue(form: HTMLFormElement, name: string): string {
+  const control = getControl(form, name);
+  return control.value.trim();
+}
+
+function setValue(form: HTMLFormElement, name: string, value: string): void {
+  const control = getControl(form, name);
+  control.value = value;
+}
+
+function upsertAuthAccount(form: HTMLFormElement): void {
+  try {
+    const username = getValue(form, "username");
+    const email = getValue(form, "email");
+    const displayName = getValue(form, "displayName");
+    const role = getValue(form, "role");
+    const status = getValue(form, "status") as AccountStatus;
+    const notes = getValue(form, "notes");
+    const now = nowStamp();
+
+    const normalizedStatus: AccountStatus = isAccountStatus(status) ? status : "pending";
+    const lastActive = getValue(form, "lastActive") || "Never";
+
+    const existing = getActiveFormAccount();
+
+    if (editingAuthAccountId && existing) {
+      const list = state.authGatewayAccounts[state.activeGateway];
+      const index = list.findIndex((entry) => entry.id === editingAuthAccountId);
+      if (index >= 0) {
+        list[index] = {
+          ...existing,
+          username,
+          email,
+          displayName,
+          role,
+          status: normalizedStatus,
+          notes,
+          lastActive,
+          updatedAt: now,
+        };
+      }
+      setToast("Auth account updated.", "success");
+    } else {
+      state.authGatewayAccounts[state.activeGateway] = [
+        {
+          id: createId("acct"),
+          username,
+          email,
+          displayName,
+          role,
+          status: normalizedStatus,
+          lastActive,
+          notes,
+          updatedAt: now,
+        },
+        ...state.authGatewayAccounts[state.activeGateway],
+      ];
+      setToast("Auth account created.", "success");
+    }
+
+    editingAuthAccountId = null;
+    saveState();
+    render();
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Could not save account.", "error");
+  }
+}
+
+function deleteAuthAccount(id: string): void {
+  const list = state.authGatewayAccounts[state.activeGateway];
+  const next = list.filter((entry) => entry.id !== id);
+  if (next.length === list.length) {
+    setToast("Account not found.", "error");
+    return;
+  }
+
+  state.authGatewayAccounts[state.activeGateway] = next;
+  if (editingAuthAccountId === id) {
+    editingAuthAccountId = null;
+  }
+  saveState();
+  setToast("Auth account deleted.", "success");
+  render();
+}
+
+function exportState(): string {
+  return JSON.stringify(
+    {
+      ...state,
+      _exportedAt: nowStamp(),
+    },
+    null,
+    2,
+  );
+}
+
+function copyState(): void {
+  const content = exportState();
+  if (!navigator.clipboard) {
+    setToast("Clipboard unavailable in this browser.", "error");
+    return;
+  }
+
+  navigator.clipboard
+    .writeText(content)
+    .then(() => {
+      setToast("State copied to clipboard.", "success");
+    })
+    .catch(() => {
+      setToast("Failed to copy state.", "error");
+    });
+}
+
+function resetState(): void {
+  Object.assign(state, buildDefaultState());
+  editingAuthAccountId = null;
+  saveState();
+  setToast("State reset to starter seed.", "success");
+  render();
+}
+
+function buildStatusTag(value: "info" | "error" | "success"): string {
+  return `toast toast--${value}`;
+}
+
+function createHeader(): HTMLElement {
+  return createElement("header", (element) => {
+    element.className = "app-header";
+    element.append(
+      createElement("p", (p) => {
+        p.className = "eyebrow";
+        p.textContent = "Internal Operations MFE";
+      }),
+      createElement("h1", (h1) => {
+        h1.textContent = "Application Internal Console";
+      }),
+      createElement("p", (p) => {
+        p.className = "subtitle";
+        p.textContent =
+          "Mobile-first management surface for auth gateways and internal MFE registrations.";
+      }),
+    );
+  });
+}
+
+function createNav(): HTMLElement {
+  return createElement("nav", (nav) => {
+    nav.className = "app-nav";
+    for (const item of NAV_ITEMS) {
+      const active = item.id === state.activeView;
+      nav.append(
+        createElement("button", (button) => {
+          button.type = "button";
+          button.className = `nav-button${active ? " nav-button--active" : ""}`;
+          button.setAttribute("aria-pressed", String(active));
+          button.textContent = item.label;
+          if (active) {
+            button.setAttribute("data-active", "true");
+          }
+          button.title = item.summary;
+          button.addEventListener("click", () => {
+            setView(item.id);
+          });
+          if (active) {
+            const caption = createElement("span", (node) => {
+              node.className = "nav-caption";
+              node.textContent = item.summary;
+            });
+            button.append(caption);
+          }
+        }),
+      );
+    }
+  });
+}
+
+function createCountBadge(value: number): HTMLElement {
+  return createElement("span", (badge) => {
+    badge.className = "count-badge";
+    badge.textContent = String(value);
+  });
+}
+
+function createOverviewPage(): HTMLElement {
+  const internalAccounts = state.authGatewayAccounts.internal;
+  const externalAccounts = state.authGatewayAccounts.external;
+  const totalAccounts = internalAccounts.length + externalAccounts.length;
+  const publishedToProd = state.mfeCatalog.filter((entry) => Boolean(entry.latest_version_prod)).length;
+  const publishedToPreview = state.mfeCatalog.filter((entry) => Boolean(entry.latest_version_preview)).length;
+
+  return createElement("section", (section) => {
+    section.className = "section-card section-card--compact";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap";
+        const heading = createElement("h2", (h2) => {
+          h2.textContent = "Overview";
+        });
+        const desc = createElement("p", (p) => {
+          p.className = "section-muted";
+          p.textContent = "Quick glance at internal accounts and deployed MFEs.";
+        });
+        titleWrap.append(heading, desc);
+      }),
+      createElement("div", (grid) => {
+        grid.className = "metrics-grid";
+
+        grid.append(
+          createElement("article", (card) => {
+            card.className = "metric-card";
+            card.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Total auth accounts";
+              }),
+              createElement("p", (p) => {
+                p.textContent = String(totalAccounts);
+              }),
+            );
+            card.append(createElement("p", (p) => {
+              p.className = "section-muted";
+              p.textContent = `Internal ${internalAccounts.length} · External ${externalAccounts.length}`;
+            }));
+          }),
+          createElement("article", (card) => {
+            card.className = "metric-card";
+            card.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "MFEs managed";
+              }),
+              createElement("p", (p) => {
+                p.textContent = String(state.mfeCatalog.length);
+              }),
+            );
+            card.append(createElement("p", (p) => {
+              p.className = "section-muted";
+              p.textContent = `${publishedToProd} prod, ${publishedToPreview} preview`;
+            }));
+          }),
+          createElement("article", (card) => {
+            card.className = "metric-card";
+            card.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Quick nav";
+              }),
+              createElement("p", (p) => {
+                p.textContent = "Auth + MFE control available";
+              }),
+            );
+            const actions = createElement("div", (actionWrap) => {
+              actionWrap.className = "inline-actions";
+              actionWrap.append(
+                createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary";
+                  button.textContent = "Auth Gateways";
+                  button.addEventListener("click", () => {
+                    setView("auth-gateways");
+                  });
+                }),
+                createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary";
+                  button.textContent = "MFE Management";
+                  button.addEventListener("click", () => {
+                    setView("mfe-management");
+                  });
+                }),
+              );
+            });
+            card.append(actions);
+          }),
+        );
+      }),
+      createElement("p", (p) => {
+        p.className = "section-muted";
+        p.textContent = `Cloudflare app migration target: ${internalAccounts.length + externalAccounts.length} accounts + ${state.mfeCatalog.length} MFE entries.`;
+      }),
+    );
+
+    const listPanel = createElement("section", (listWrap) => {
+      listWrap.className = "section-card section-card--compact";
+      listWrap.append(
+        createElement("h2", (h2) => {
+          h2.textContent = "Recent activity";
+        }),
+        createElement("div", (activity) => {
+          activity.className = "activity-list";
+          const snapshot = [...state.mfeCatalog, ...state.authGatewayAccounts.internal, ...state.authGatewayAccounts.external]
+            .slice(0, 8)
+            .map((entry) => {
+              const maybeDate = "updated_at" in entry
+                ? entry.updated_at
+                : "updatedAt" in entry
+                  ? entry.updatedAt
+                  : nowStamp();
+              return createElement("article", (item) => {
+                item.className = "activity-item";
+                item.append(
+                  createElement("span", (name) => {
+                    if ("module_key" in entry) {
+                      name.textContent = entry.module_key;
+                    } else {
+                      name.textContent = entry.username;
+                    }
+                  }),
+                  createElement("time", (time) => {
+                    time.textContent = formatStamp(maybeDate);
+                  }),
+                );
+              });
+            });
+          for (const node of snapshot) {
+            activity.append(node);
+          }
+          if (snapshot.length === 0) {
+            activity.append(
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = "No recent activity yet.";
+              }),
+            );
+          }
+        }),
+      );
+    });
+
+    section.append(listPanel);
+  });
+}
+
+
+function createAuthGatewayPage(): HTMLElement {
+  const accounts = getActiveAuthAccounts();
+  const activeRecord = getActiveFormAccount();
+  const activeAuthGatewayApp = getEditingAuthGatewayApp();
+  const authGatewayAppsSorted = [...authGatewayApps].sort((lhs, rhs) => lhs.slug.localeCompare(rhs.slug));
+
+  const scopeLabel = state.activeGateway === "internal" ? "Internal" : "External";
+
+  const section = createElement("section", (root) => {
+    root.className = "section-card";
+    root.append(
+      createElement("div", (sectionHead) => {
+        sectionHead.className = "section-title-wrap";
+        sectionHead.append(
+          createElement("h2", (h2) => {
+            h2.textContent = "Auth Gateway Accounts";
+            h2.append(createCountBadge(accounts.length));
+          }),
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = `Manage accounts for ${scopeLabel} and External auth gateways separately.`;
+          }),
+        );
+      }),
+      createElement("div", (scopePicker) => {
+        scopePicker.className = "inline-actions";
+        scopePicker.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className =
+              state.activeGateway === "internal" ? "secondary" : "";
+            button.textContent = "Internal";
+            button.addEventListener("click", () => {
+              setActiveGateway("internal");
+            });
+          }),
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className =
+              state.activeGateway === "external" ? "secondary" : "";
+            button.textContent = "External";
+            button.addEventListener("click", () => {
+              setActiveGateway("external");
+            });
+          }),
+        );
+      }),
+    );
+
+    const accountListTitleRow = createElement("div", (row) => {
+      row.className = "section-title-wrap";
+      row.append(
+        createElement("h3", (h3) => {
+          h3.textContent = "Accounts";
+        }),
+        createElement("button", (button) => {
+          button.type = "button";
+          button.className = "secondary";
+          button.textContent = "New account";
+          button.addEventListener("click", () => {
+            editingAuthAccountId = null;
+            render();
+          });
+        }),
+      );
+    });
+
+    const accountsList = createElement("div", (grid) => {
+      grid.className = "records-grid";
+      for (const account of accounts) {
+        grid.append(createAuthCard(account));
+      }
+      if (accounts.length === 0) {
+        grid.append(
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = "No accounts yet. Use New account to seed the list.";
+          }),
+        );
+      }
+    });
+
+    const accountForm = createElement("form", (formElement) => {
+      formElement.className = "form-card";
+      formElement.innerHTML = `
+        <div class="grid-two">
+          <label>
+            Username
+            <input name="username" required placeholder="operator-1" />
+          </label>
+          <label>
+            Display Name
+            <input name="displayName" required placeholder="Operator One" />
+          </label>
+          <label>
+            Email
+            <input name="email" required type="email" placeholder="operator@internal" />
+          </label>
+          <label>
+            Role
+            <input name="role" required placeholder="Administrator" />
+          </label>
+          <label>
+            Status
+            <select name="status"></select>
+          </label>
+          <label>
+            Last active
+            <input name="lastActive" placeholder="2026-06-03T00:00:00Z" />
+          </label>
+        </div>
+        <label>
+          Notes
+          <textarea name="notes" rows="3" placeholder="Team, scope, owner notes"></textarea>
+        </label>
+        <div class="inline-actions form-actions">
+          <button type="submit">Save account</button>
+          <button class="secondary" type="button" data-reset-form>Cancel</button>
+        </div>
+      `;
+
+      const statusSelect = formElement.querySelector<HTMLSelectElement>("select[name='status']");
+      if (statusSelect) {
+        for (const option of ACCOUNT_STATUSES) {
+          statusSelect.append(
+            createElement("option", (node) => {
+              node.value = option;
+              node.textContent = option;
+            }),
+          );
+        }
+      }
+
+      const data = activeRecord || {
+        id: "",
+        username: "",
+        displayName: "",
+        email: "",
+        role: "",
+        status: "pending",
+        lastActive: "",
+        notes: "",
+        updatedAt: nowStamp(),
+      };
+      setValue(formElement, "username", data.username);
+      setValue(formElement, "displayName", data.displayName);
+      setValue(formElement, "email", data.email);
+      setValue(formElement, "role", data.role);
+      setValue(formElement, "status", data.status);
+      setValue(formElement, "lastActive", data.lastActive);
+      setValue(formElement, "notes", data.notes);
+
+      const title = createElement("h3", (h3) => {
+        h3.textContent = activeRecord ? "Update account" : "Create account";
+      });
+      formElement.prepend(title);
+
+      formElement.addEventListener("submit", (event) => {
+        event.preventDefault();
+        upsertAuthAccount(formElement);
+      });
+
+      const resetButton = formElement.querySelector<HTMLButtonElement>("[data-reset-form]");
+      if (resetButton) {
+        resetButton.addEventListener("click", () => {
+          editingAuthAccountId = null;
+          render();
+        });
+      }
+
+      if (activeRecord) {
+        const submitButton = formElement.querySelector<HTMLButtonElement>("button[type='submit']");
+        if (submitButton) {
+          submitButton.textContent = "Update account";
+        }
+      }
+    });
+
+    const appSection = createElement("article", (appContainer) => {
+      appContainer.className = "record-card";
+      appContainer.append(
+        createElement("div", (header) => {
+          header.className = "section-title-wrap";
+          header.append(
+            createElement("h3", (h3) => {
+              h3.textContent = "Auth Gateway App Registry";
+            }),
+            createElement("span", (meta) => {
+              meta.className = "section-muted";
+              meta.textContent = `${authGatewayApps.length} of ${authGatewayAppsTotal} entries`;
+            }),
+          );
+        }),
+        createElement("div", (toolbar) => {
+          toolbar.className = "inline-actions";
+          toolbar.append(
+            createElement("label", (label) => {
+              label.className = "inline-actions";
+              label.textContent = "Filter:";
+              const select = createElement("select", (node) => {
+                for (const filter of AUTH_APP_FILTERS) {
+                  node.append(
+                    createElement("option", (option) => {
+                      option.value = filter;
+                      option.textContent = filter;
+                      option.selected = filter === authGatewayAppsFilter;
+                    }),
+                  );
+                }
+              });
+              select.addEventListener("change", () => {
+                const nextFilter = select.value;
+                if (isAuthAppFilter(nextFilter)) {
+                  authGatewayAppsFilter = nextFilter;
+                }
+                void loadAuthGatewayApps(true);
+              });
+              label.append(select);
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.textContent = "Reload apps";
+              button.addEventListener("click", () => {
+                void loadAuthGatewayApps(true);
+              });
+            }),
+          );
+        }),
+      );
+
+      if (authGatewayAppsSorted.length === 0) {
+        appContainer.append(
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = authGatewayAppsLoading
+              ? "Loading auth gateway apps..."
+              : "No auth gateway apps found. Use the form to add one.";
+          }),
+        );
+      }
+
+      for (const app of authGatewayAppsSorted) {
+        appContainer.append(
+          createElement("article", (entryCard) => {
+            entryCard.className = `record-card${app.slug === editingAuthGatewayAppSlug ? " module-card--active" : ""}`;
+            entryCard.append(
+              createElement("header", (header) => {
+                header.className = "record-card__top";
+                header.append(
+                  createElement("h4", (h4) => {
+                    h4.textContent = app.slug;
+                  }),
+                  createElement("span", (chip) => {
+                    chip.className = `chip chip--${app.enabled ? "success" : "error"}`;
+                    chip.textContent = app.enabled ? "enabled" : "disabled";
+                  }),
+                );
+              }),
+              createElement("div", (meta) => {
+                meta.className = "record-meta";
+                meta.append(
+                  createElement("p", (p) => {
+                    p.textContent = app.display_name || "-";
+                  }),
+                  createElement("p", (p) => {
+                    p.textContent = `Primary URL: ${app.base_url || "-"}`;
+                  }),
+                  createElement("p", (p) => {
+                    p.textContent = `Module key: ${app.module_key || "-"}`;
+                  }),
+                  createElement("p", (p) => {
+                    p.textContent = `Updated ${formatStamp(app.updated_at)}`;
+                  }),
+                );
+              }),
+              createElement("div", (actions) => {
+                actions.className = "inline-actions";
+                actions.append(
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.textContent = "Edit";
+                    button.addEventListener("click", () => {
+                      editingAuthGatewayAppSlug = app.slug;
+                      render();
+                    });
+                  }),
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.textContent = "Reload";
+                    button.addEventListener("click", () => {
+                      void loadAuthGatewayApp(app.slug);
+                    });
+                  }),
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.textContent = app.enabled ? "Disable" : "Enable";
+                    button.addEventListener("click", () => {
+                      void setAuthGatewayAppEnabled(app, !app.enabled);
+                    });
+                  }),
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.textContent = "Copy slug";
+                    button.addEventListener("click", () => {
+                      void navigator.clipboard?.writeText(app.slug);
+                      setToast(`Copied ${app.slug}`, "success");
+                    });
+                  }),
+                );
+              }),
+            );
+          }),
+        );
+      }
+    });
+
+    const appForm = createElement("form", (formElement) => {
+      formElement.className = "form-card";
+      formElement.innerHTML = `
+        <div class="section-title-wrap">
+          <h3>${activeAuthGatewayApp ? "Update auth app" : "Create auth app"}</h3>
+        </div>
+        <div class="grid-two">
+          <label>
+            Slug
+            <input name="auth_app_slug" required placeholder="mfe-internal-app" />
+          </label>
+          <label>
+            Display name
+            <input name="auth_app_display_name" required placeholder="Internal Application" />
+          </label>
+          <label>
+            Base URL
+            <input name="auth_app_base_url" required placeholder="https://internal.example" />
+          </label>
+          <label>
+            Enabled
+            <select name="auth_app_enabled"></select>
+          </label>
+          <label>
+            Module key
+            <input name="auth_app_module_key" placeholder="mfe-internal-app" />
+          </label>
+        </div>
+        <label>
+          Base URLs (one per line or comma-separated)
+          <textarea name="auth_app_base_urls" rows="4" placeholder="https://internal.example
+https://internal.example.backup"></textarea>
+        </label>
+        <div class="inline-actions form-actions">
+          <button type="submit">Save auth app</button>
+          <button class="secondary" type="button" data-reset-auth-form>Clear</button>
+        </div>
+      `;
+
+      const enabledSelect = formElement.querySelector<HTMLSelectElement>("select[name='auth_app_enabled']");
+      if (enabledSelect) {
+        enabledSelect.append(
+          createElement("option", (node) => {
+            node.value = "true";
+            node.textContent = "enabled";
+            node.selected = !activeAuthGatewayApp || activeAuthGatewayApp.enabled;
+          }),
+          createElement("option", (node) => {
+            node.value = "false";
+            node.textContent = "disabled";
+            node.selected = Boolean(activeAuthGatewayApp && !activeAuthGatewayApp.enabled);
+          }),
+        );
+      }
+
+      const slugInput = formElement.querySelector<HTMLInputElement>("input[name='auth_app_slug']");
+      if (slugInput) {
+        slugInput.readOnly = Boolean(activeAuthGatewayApp);
+      }
+
+      if (activeAuthGatewayApp) {
+        setValue(formElement, "auth_app_slug", activeAuthGatewayApp.slug);
+        setValue(formElement, "auth_app_display_name", activeAuthGatewayApp.display_name);
+        setValue(formElement, "auth_app_base_url", activeAuthGatewayApp.base_url);
+        setValue(formElement, "auth_app_module_key", activeAuthGatewayApp.module_key ?? "");
+        setValue(formElement, "auth_app_base_urls", activeAuthGatewayApp.base_urls.join("\n"));
+        if (enabledSelect) {
+          enabledSelect.value = activeAuthGatewayApp.enabled ? "true" : "false";
+        }
+      }
+
+      formElement.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void upsertAuthGatewayAppFromForm(formElement);
+      });
+
+      const resetButton = formElement.querySelector<HTMLButtonElement>("[data-reset-auth-form]");
+      if (resetButton) {
+        resetButton.addEventListener("click", () => {
+          editingAuthGatewayAppSlug = null;
+          render();
+        });
+      }
+    });
+
+    root.append(
+      accountListTitleRow,
+      accountsList,
+      accountForm,
+      createElement("article", (appWrap) => {
+        appWrap.className = "record-card";
+        appWrap.append(
+          createElement("div", (appHeading) => {
+            appHeading.className = "section-title-wrap";
+            appHeading.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Auth Gateway App Registry";
+              }),
+              createElement("span", (meta) => {
+                meta.className = "section-muted";
+                meta.textContent = `${authGatewayApps.length} of ${authGatewayAppsTotal} entries`;
+              }),
+            );
+          }),
+          createElement("div", (layout) => {
+            layout.className = "module-management-grid";
+            layout.append(appSection, appForm);
+          }),
+        );
+      }),
+    );
+  });
+
+  return section;
+
+  function createAuthCard(account: AuthGatewayAccount): HTMLElement {
+    return createElement("article", (card) => {
+      card.className = "record-card";
+      card.append(
+        createElement("header", (header) => {
+          header.className = "record-card__top";
+          header.append(
+            createElement("h4", (h4) => {
+              h4.textContent = account.displayName || account.username;
+            }),
+            createElement("span", (chip) => {
+              chip.className = `chip chip--${account.status}`;
+              chip.textContent = account.status;
+            }),
+          );
+        }),
+      );
+      card.append(
+        createElement("div", (meta) => {
+          meta.className = "record-meta";
+          meta.append(
+            createElement("p", (p) => {
+              p.textContent = `${account.username} · ${account.email}`;
+            }),
+            createElement("p", (p) => {
+              p.textContent = `${account.role} · Last active ${account.lastActive}`;
+            }),
+            createElement("p", (p) => {
+              p.textContent = `Updated ${formatStamp(account.updatedAt)}`;
+            }),
+          );
+        }),
+        createElement("p", (note) => {
+          note.className = "section-muted";
+          note.textContent = account.notes || "No notes";
+        }),
+        createElement("div", (actions) => {
+          actions.className = "inline-actions";
+          actions.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.textContent = "Edit";
+              button.addEventListener("click", () => {
+                editingAuthAccountId = account.id;
+                render();
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "danger";
+              button.textContent = "Delete";
+              button.addEventListener("click", () => {
+                if (window.confirm(`Delete account ${account.username}?`)) {
+                  deleteAuthAccount(account.id);
+                }
+              });
+            }),
+          );
+        }),
+      );
+    });
+  }
+}
+
+
+function createMfeManagementPage(): HTMLElement {
+  const selectedModuleKey = mfeRegistryConfig.selectedModuleKey;
+  const selectedDetails =
+    selectedModuleKey && mfeRegistryDetails && mfeRegistryDetails.module.module_key === selectedModuleKey
+      ? mfeRegistryDetails
+      : null;
+
+  const section = createElement("section", (sectionRoot) => {
+    sectionRoot.className = "section-card";
+    sectionRoot.append(
+      createElement("div", (titleBar) => {
+        titleBar.className = "section-title-wrap";
+        titleBar.append(
+          createElement("h2", (h2) => {
+            h2.textContent = "MFE Management";
+            h2.append(createCountBadge(state.mfeCatalog.length));
+          }),
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = isBusy()
+              ? "Loading registry resources..."
+              : "Browse modules in the registry, then publish/promote versions.";
+          }),
+        );
+      }),
+      createElement("div", (toolbar) => {
+        toolbar.className = "form-card module-browser-toolbar";
+        toolbar.innerHTML = `
+          <div class="section-title-wrap">
+            <h3>Module browser</h3>
+            <p class="section-muted">${state.mfeCatalog.length} module(s) loaded</p>
+          </div>
+          <div class="grid-two">
+            <label>
+              Search module key / provider / component
+              <input name="query" type="search" placeholder="example-mfe" />
+            </label>
+            <label>
+              Channel
+              <select name="channel"></select>
+            </label>
+          </div>
+          <div class="inline-actions form-actions">
+            <button type="button" data-refresh>Reload modules</button>
+          </div>
+        `;
+
+        const queryInput = toolbar.querySelector<HTMLInputElement>("input[name='query']");
+        const channelSelect = toolbar.querySelector<HTMLSelectElement>("select[name='channel']");
+        const refreshButton = toolbar.querySelector<HTMLButtonElement>("[data-refresh]");
+
+        if (queryInput) {
+          queryInput.value = mfeRegistryConfig.query;
+          const scheduleSearchReload = () => {
+            if (mfeSearchDebounceHandle !== null) {
+              window.clearTimeout(mfeSearchDebounceHandle);
+            }
+            mfeSearchDebounceHandle = window.setTimeout(() => {
+              void loadMfeCatalog(true);
+            }, 300);
+          };
+          queryInput.addEventListener("input", () => {
+            setConfigValue("query", queryInput.value);
+            persistRegistryFilters();
+            scheduleSearchReload();
+          });
+        }
+
+        if (channelSelect) {
+          for (const option of MODULE_CHANNELS) {
+            channelSelect.append(
+              createElement("option", (node) => {
+                node.value = option;
+                node.textContent = option;
+                node.selected = option === mfeRegistryConfig.channel;
+              }),
+            );
+          }
+          channelSelect.addEventListener("change", () => {
+            const nextChannel = channelSelect.value;
+            if (isRegistryChannel(nextChannel)) {
+              setConfigValue("channel", nextChannel);
+              persistRegistryFilters();
+            }
+            void loadMfeCatalog(true);
+          });
+        }
+
+        if (refreshButton) {
+          refreshButton.addEventListener("click", () => {
+            void loadMfeCatalog(true);
+          });
+        }
+      }),
+
+      createElement("article", (listPanel) => {
+        listPanel.className = "record-card module-browser-list";
+        listPanel.append(
+          createElement("div", (listHeader) => {
+            listHeader.className = "section-title-wrap";
+            listHeader.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Modules";
+              }),
+              createElement("span", (meta) => {
+                meta.className = "section-muted";
+                meta.textContent = `Showing ${state.mfeCatalog.length} module(s)`;
+              }),
+            );
+          }),
+        );
+
+        const list = createElement("div", (container) => {
+          container.className = "module-browser-list__items";
+          if (state.mfeCatalog.length === 0) {
+            container.append(
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = isBusy()
+                  ? "Loading modules..."
+                  : "No modules loaded. Adjust your search and reload.";
+              }),
+            );
+            return;
+          }
+
+          for (const module of state.mfeCatalog) {
+            const isSelected = module.module_key === selectedModuleKey;
+            const moduleDetails = isSelected ? selectedDetails : null;
+            const detailsLoaded = Boolean(moduleDetails);
+            container.append(
+              createElement("article", (entryCard) => {
+                entryCard.className = `record-card${isSelected ? " module-card--active" : ""}`;
+                entryCard.append(
+                  createElement("header", (header) => {
+                    header.className = "record-card__top";
+                    header.append(
+                      createElement("h4", (h4) => {
+                        h4.textContent = module.module_key;
+                      }),
+                      createElement("span", (chip) => {
+                        chip.className = "chip";
+                        chip.textContent = `${module.versions_total} versions`;
+                      }),
+                    );
+                  }),
+                  createElement("div", (meta) => {
+                    meta.className = "record-meta";
+                    meta.append(
+                      createElement("p", (p) => {
+                        p.textContent = `Provider: ${module.provider || "-"} · Component: ${module.component_type || "-"}`;
+                      }),
+                      createElement("p", (p) => {
+                        const preview = module.latest_version_preview || "not available";
+                        const prod = module.latest_version_prod || "not available";
+                        p.textContent = `Preview: ${preview} · Prod: ${prod}`;
+                      }),
+                      createElement("p", (p) => {
+                        p.textContent = `Updated ${formatStamp(module.updated_at)}`;
+                      }),
+                    );
+                  }),
+                  createElement("div", (actions) => {
+                    actions.className = "inline-actions";
+                    actions.append(
+                      createElement("button", (button) => {
+                        button.type = "button";
+                        button.textContent = detailsLoaded ? "Hide details" : "View details";
+                        button.addEventListener("click", () => {
+                          if (detailsLoaded) {
+                            setConfigValue("selectedModuleKey", "");
+                            persistRegistryFilters();
+                            mfeRegistryDetails = null;
+                            render();
+                            return;
+                          }
+                          setConfigValue("selectedModuleKey", module.module_key);
+                          persistRegistryFilters();
+                          void loadMfeDetails(module.module_key, true);
+                        });
+                      }),
+                      createElement("button", (button) => {
+                        button.type = "button";
+                        button.className = "secondary";
+                        button.textContent = "Copy key";
+                        button.addEventListener("click", () => {
+                          void navigator.clipboard?.writeText(module.module_key);
+                          setToast(`Copied ${module.module_key} to clipboard`, "success");
+                        });
+                      }),
+                    );
+                  }),
+                );
+
+                if (isSelected) {
+                  if (moduleDetails) {
+                    entryCard.append(
+                      createElement("div", (summary) => {
+                        summary.className = "record-meta";
+                        summary.append(
+                          createElement("p", (p) => {
+                            p.textContent = `Provider: ${moduleDetails.module.provider || "-"}`;
+                          }),
+                          createElement("p", (p) => {
+                            p.textContent = `Component: ${moduleDetails.module.component_type || "-"}`;
+                          }),
+                          createElement("p", (p) => {
+                            p.textContent = `Latest preview: ${moduleDetails.module.latest_version_preview || "-"}`;
+                          }),
+                          createElement("p", (p) => {
+                            p.textContent = `Latest prod: ${moduleDetails.module.latest_version_prod || "-"}`;
+                          }),
+                          createElement("p", (p) => {
+                            p.textContent = `Updated: ${formatStamp(moduleDetails.module.updated_at)}`;
+                          }),
+                          createElement("p", (p) => {
+                            p.textContent = `Versions in history: ${moduleDetails.versions.length}`;
+                          }),
+                        );
+                      }),
+                      createElement("div", (versions) => {
+                        versions.className = "record-meta";
+                        for (const version of moduleDetails.versions) {
+                          versions.append(createVersionCard(version));
+                        }
+                        if (moduleDetails.versions.length === 0) {
+                          versions.append(
+                            createElement("p", (p) => {
+                              p.className = "section-muted";
+                              p.textContent = "No versions recorded for this module.";
+                            }),
+                          );
+                        }
+                      }),
+                    );
+                  } else {
+                    entryCard.append(
+                      createElement("p", (p) => {
+                        p.className = "section-muted";
+                        p.textContent = "Select this module again to refresh details.";
+                      }),
+                    );
+                  }
+                }
+              }),
+            );
+          }
+        });
+        listPanel.append(list);
+      }),
+    );
+  });
+
+  return section;
+
+  function createVersionCard(version: RegistryModuleVersion): HTMLElement {
+    const source = version.channel;
+    const canPublishToProd = source === "preview" && Boolean(version.module_key);
+
+    return createElement("div", (card) => {
+      card.className = "record-card";
+      card.style.padding = "0.55rem";
+      const header = createElement("div", (header) => {
+        header.className = "record-card__top";
+        header.append(
+          createElement("h4", (h4) => {
+            h4.textContent = `${version.module_version} (${version.channel})`;
+          }),
+          createElement("span", (chip) => {
+            chip.className = "chip";
+            chip.textContent = source;
+          })
+        );
+      });
+
+      const meta = createElement("div", (meta) => {
+        meta.className = "record-meta";
+        meta.append(
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = `Published ${formatStamp(version.published_at || version.updated_at)}`;
+          }),
+          createElement("p", (p) => {
+            const bundle = toRefUrl(version.definition_ref) || version.bundle_url;
+            const manifest = version.manifest_url;
+            p.className = "section-muted";
+            p.textContent = `Bundle: ${bundle || "-"} • Manifest: ${manifest || "-"}`;
+          })
+        );
+      });
+
+      const actions = createElement("div", (actions) => {
+        actions.className = "inline-actions";
+      });
+
+      actions.append(
+        createElement("a", (anchor) => {
+          anchor.href = version.bundle_url;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          anchor.className = "secondary";
+          anchor.textContent = "bundle";
+        }),
+        createElement("a", (anchor) => {
+          anchor.href = version.manifest_url;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          anchor.className = "secondary";
+          anchor.textContent = "manifest";
+        })
+      );
+
+      if (canPublishToProd) {
+        actions.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = "Publish to prod";
+            button.addEventListener("click", () => {
+              void promoteMfeVersion(version.module_key, version.module_version, "preview", "prod");
+            });
+          })
+        );
+      }
+
+      card.append(header, meta, actions);
+    });
+  }
+}
+
+function createContent(): HTMLElement {
+  switch (state.activeView) {
+    case "auth-gateways":
+      return createAuthGatewayPage();
+    case "mfe-management":
+      return createMfeManagementPage();
+    case "overview":
+    default:
+      return createOverviewPage();
+  }
+}
+
+function render(): void {
+  if (!appRoot) {
+    return;
+  }
+  appRoot.innerHTML = "";
+  const toast = createElement("div", (toastNode) => {
+    toastNode.className = `${buildStatusTag(toastState.tone)} toast`;
+    toastNode.textContent = toastState.message;
+  });
+
+  appRoot.append(
+    createElement("div", (shell) => {
+      shell.className = "app-shell";
+      shell.append(
+        createHeader(),
+        createNav(),
+        createElement("main", (contentContainer) => {
+          contentContainer.className = "page-content";
+          contentContainer.append(createContent());
+        }),
+        toast,
+      );
+    }),
+  );
+}
+
+render();
+void loadMfeCatalog(true);
+void loadAuthGatewayApps(true);

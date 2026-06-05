@@ -1,10 +1,13 @@
 {
   "contract_version": "1.0.0",
-  "module_key": "mfe-example-chat",
+  "module_key": "mfe-internal-operations",
+  "provider": "mfe",
+  "component_type": "mfe.internal.operations",
   "module_version": "0.1.0",
   "kind": "mfe",
-  "display_name": "MFE Example Chat (GraphQL Stream)",
-  "description": "Example MFE chat input that submits prompt over GraphQL mutation and receives response over GraphQL stream subscription.",
+  "display_name": "Internal Operations MFE",
+  "name": "Internal Operations MFE",
+  "description": "Internal Operations MFE for request submission and streamed GraphQL responses.",
   "targets": [
     "web"
   ],
@@ -505,7 +508,7 @@
     },
     "events_out": [
       {
-        "name": "mfe.example.chat.submitted",
+        "name": "mfe.internal.operations.submitted",
         "payload_schema": {
           "type": "object",
           "properties": {
@@ -523,7 +526,7 @@
         "async_allowed": true
       },
       {
-        "name": "mfe.example.chat.responded",
+        "name": "mfe.internal.operations.responded",
         "payload_schema": {
           "type": "object",
           "properties": {
@@ -543,7 +546,7 @@
     ],
     "commands_in": [
       {
-        "name": "mfe.example.chat.send",
+        "name": "mfe.internal.operations.send",
         "input_schema": {
           "type": "object",
           "properties": {
