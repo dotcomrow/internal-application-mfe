@@ -2,7 +2,7 @@ import { buildEnvDefaults } from "./build-env";
 import { MODULE_KEY, MODULE_VERSION } from "./constants";
 import { createCmsModuleDefinition, cmsModuleDefinition, mount, resolveHostProps } from "./host-adapter";
 import { moduleDefinition } from "./manifest";
-import { createModule, normalizeAsyncConfig, resolveChatProps } from "./module";
+import { createModule, normalizeAsyncConfig, resolveChatProps } from "./operations-module";
 
 type MfeBuildInfo = {
   moduleKey: string;

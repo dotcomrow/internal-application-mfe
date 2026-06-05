@@ -5,7 +5,11 @@ import {
   MODULE_VERSION,
 } from "./constants";
 import type { CmsModuleDefinition, CmsModuleMountContext, ModuleAsyncConfig } from "./contracts";
-import { createModule, normalizeAsyncConfig, resolveChatProps } from "./module";
+import {
+  createModule,
+  normalizeAsyncConfig,
+  resolveChatProps,
+} from "./operations-module";
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {

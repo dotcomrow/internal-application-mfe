@@ -122,7 +122,7 @@
   },
   "default_props": {
     "moduleRegistry": {
-      "baseUrl": "http://localhost:8787",
+      "baseUrl": "https://cloudflare-mfe-module-registry-service.suncoast.systems",
       "defaultChannel": "all",
       "moduleListPath": "/api/modules",
       "moduleDetailsPath": "/api/modules/{moduleKey}",

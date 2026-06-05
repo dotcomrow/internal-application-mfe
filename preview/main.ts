@@ -217,6 +217,23 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
+function asStringRecord(value: unknown): Record<string, unknown> | null {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return null;
+}
+
+function firstRecordValue(target: Record<string, unknown> | null, keys: string[]): Record<string, unknown> | null {
+  for (const key of keys) {
+    const candidate = asStringRecord(target?.[key]);
+    if (candidate && Object.keys(candidate).length > 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 function parseMfeManagerState(raw: string | null): MfeRegistryConfig | null {
   if (!raw) {
     return null;
@@ -558,29 +575,113 @@ function persistMfeRegistryConfig(): void {
 function getRegistryBaseUrl(): string {
   const trimmed = mfeRegistryConfig.baseUrl.trim();
   if (!trimmed) {
-    return window.location.origin;
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return window.location.origin;
+    }
+    return "";
   }
   return trimmed.replace(/\/+$/, "");
+}
+
+function getConfiguredRegistryBaseUrl(): string {
+  const baseUrl = getRegistryBaseUrl();
+  if (!baseUrl) {
+    throw new Error(
+      "Module registry base URL is not configured. Set moduleRegistry.baseUrl in module props.",
+    );
+  }
+  return baseUrl;
 }
 
 let editingAuthAccountId: string | null = null;
 let mfeSearchDebounceHandle: number | null = null;
 let toastState: { message: string; tone: "info" | "error" | "success" } = {
-  message: "Local-only prototype mode: data is persisted in browser storage.",
+  message: "Loading operations workspace...",
   tone: "info",
 };
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
-if (!appRoot) {
-  appRoot = document.createElement("div");
-  appRoot.id = "app";
-  const appHost = document.body ?? document.documentElement;
-  if (!appHost) {
-    throw new Error("Unable to initialize app root");
-  }
-  appHost.appendChild(appRoot);
-} else if (!(appRoot instanceof HTMLElement)) {
+if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
+}
+
+export type InternalOperationsAppHandle = {
+  unmount: () => void;
+};
+
+type MfeManagerProps = {
+  moduleRegistry?: {
+    baseUrl?: string;
+    base_url?: string;
+    defaultChannel?: string;
+    default_channel?: string;
+    query?: string;
+    q?: string;
+  };
+  module_registry?: {
+    baseUrl?: string;
+    defaultChannel?: string;
+    query?: string;
+    moduleListPath?: string;
+    moduleDetailsPath?: string;
+    publishPath?: string;
+    promotePath?: string;
+    authGatewayAppsPath?: string;
+    authGatewayAppPath?: string;
+    authGatewayUpsertPath?: string;
+  };
+};
+
+function setModuleRegistryConfigFromProps(rawProps: unknown): void {
+  const moduleProps = asRecord(rawProps);
+  const moduleRegistry =
+    firstRecordValue(moduleProps, ["moduleRegistry", "module_registry", "registry", "registryConfig", "moduleConfig"]) ??
+    asStringRecord(moduleProps?.properties) ??
+    null;
+
+  if (!moduleRegistry) {
+    persistMfeRegistryConfig();
+    return;
+  }
+
+  const isLocalDefaultBase = (rawBaseUrl: string): boolean => {
+    return rawBaseUrl.includes("localhost:8787") || rawBaseUrl.includes("127.0.0.1:8787");
+  };
+  const allowLocalBaseOverride =
+    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+  const isSelfHosted = asString(moduleRegistry.baseUrl);
+  const isSelfHostedSnake = asString(moduleRegistry.base_url);
+  const baseUrl =
+    isSelfHosted && (allowLocalBaseOverride || !isLocalDefaultBase(isSelfHosted)) ? isSelfHosted : "";
+  const snakeBaseUrl =
+    isSelfHostedSnake &&
+    (allowLocalBaseOverride || !isLocalDefaultBase(isSelfHostedSnake))
+      ? isSelfHostedSnake
+      : "";
+  if (baseUrl) {
+    setConfigValue("baseUrl", baseUrl);
+  } else if (snakeBaseUrl) {
+    setConfigValue("baseUrl", snakeBaseUrl);
+  }
+
+  const defaultChannel = asString(moduleRegistry.defaultChannel);
+  const snakeDefaultChannel = asString(moduleRegistry.default_channel);
+  if (isRegistryChannel(defaultChannel)) {
+    setConfigValue("channel", defaultChannel);
+  } else if (isRegistryChannel(snakeDefaultChannel)) {
+    setConfigValue("channel", snakeDefaultChannel);
+  }
+
+  const query = asString(moduleRegistry.query);
+  const snakeQuery = asString(moduleRegistry.q);
+  if (query) {
+    setConfigValue("query", query);
+  } else if (snakeQuery) {
+    setConfigValue("query", snakeQuery);
+  }
+
+  persistMfeRegistryConfig();
 }
 
 function createElement<K extends keyof HTMLElementTagNameMap>(
@@ -723,7 +824,7 @@ function persistRegistryFilters(): void {
 }
 
 function buildRegistryUrl(path: string, params?: URLSearchParams): string {
-  const base = getRegistryBaseUrl();
+  const base = getConfiguredRegistryBaseUrl();
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const query = params ? `?${params.toString()}` : "";
   return new URL(normalizedPath + query, base).toString();
@@ -2412,6 +2513,34 @@ function render(): void {
   );
 }
 
-render();
-void loadMfeCatalog(true);
-void loadAuthGatewayApps(true);
+export function mountInternalOperationsMfe(
+  host: HTMLElement,
+  rawProps?: MfeManagerProps | Record<string, unknown> | null,
+): InternalOperationsAppHandle {
+  if (!(host instanceof HTMLElement)) {
+    throw new Error("Invalid mount host");
+  }
+  appRoot = host;
+  if (!appRoot.id) {
+    appRoot.id = "app";
+  }
+
+  setModuleRegistryConfigFromProps(rawProps);
+  render();
+  void loadMfeCatalog(true);
+  void loadAuthGatewayApps(true);
+  return {
+    unmount() {
+      if (mfeSearchDebounceHandle !== null) {
+        window.clearTimeout(mfeSearchDebounceHandle);
+        mfeSearchDebounceHandle = null;
+      }
+      mfeListLoading = false;
+      authGatewayAppsLoading = false;
+      if (appRoot) {
+        appRoot.innerHTML = "";
+      }
+      persistMfeRegistryConfig();
+    },
+  };
+}

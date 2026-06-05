@@ -434,5 +434,14 @@
   <body>
     <div id="app"></div>
     <script src="/dev-dist/preview/main.js"></script>
+    <script>
+      (function() {
+        const root = document.getElementById("app");
+        const previewRuntime = window.ExampleMfePreview;
+        if (previewRuntime && typeof previewRuntime.mountInternalOperationsMfe === "function" && root instanceof HTMLElement) {
+          previewRuntime.mountInternalOperationsMfe(root);
+        }
+      })();
+    </script>
   </body>
 </html>
