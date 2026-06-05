@@ -41,7 +41,7 @@ export function createCmsModuleDefinition(moduleKey = MODULE_KEY): CmsModuleDefi
     version: MODULE_VERSION,
     provider: MODULE_PROVIDER,
     componentType: MODULE_COMPONENT_TYPE,
-    supportsAsyncConfig: true,
+    supportsAsyncConfig: false,
     resolveProps: resolveHostProps,
     mount: async (context: CmsModuleMountContext) => {
       const normalizedProps = resolveHostProps(context.props);

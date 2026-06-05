@@ -142,7 +142,7 @@
   },
   "async": {
     "enabled": false,
-    "mode": "sync",
+    "mode": "none",
     "request": {
       "supported": false,
       "default_timeout_ms": 30000,
@@ -155,7 +155,7 @@
     },
     "stream": {
       "supported": false,
-      "transport": "graphql-ws",
+      "transport": "none",
       "endpoint_ref": "GRAPHQL_STREAM_ENDPOINT",
       "auth_mode": "inherit",
       "reconnect": {
