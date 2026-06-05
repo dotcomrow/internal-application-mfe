@@ -141,10 +141,10 @@
     "commands_in": []
   },
   "async": {
-    "enabled": true,
-    "mode": "mixed",
+    "enabled": false,
+    "mode": "sync",
     "request": {
-      "supported": true,
+      "supported": false,
       "default_timeout_ms": 30000,
       "retry": {
         "max_attempts": 2,
@@ -154,7 +154,7 @@
       }
     },
     "stream": {
-      "supported": true,
+      "supported": false,
       "transport": "graphql-ws",
       "endpoint_ref": "GRAPHQL_STREAM_ENDPOINT",
       "auth_mode": "inherit",
@@ -166,7 +166,7 @@
       }
     },
     "queue": {
-      "supported": true,
+      "supported": false,
       "max_inflight": 64,
       "drop_policy": "backpressure",
       "ordering_key": "instance_id"
