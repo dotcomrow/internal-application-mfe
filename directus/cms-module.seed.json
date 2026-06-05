@@ -1,7 +1,7 @@
 {
   "module_key": "mfe-internal-operations",
   "name": "Internal Operations MFE",
-  "description": "Internal Operations MFE: GraphQL mutation submit and streaming subscription response.",
+  "description": "Internal Operations MFE for module registry and auth-gateway app management.",
   "provider": "mfe",
   "component_type": "mfe.internal.operations",
   "status": "published",
@@ -490,103 +490,136 @@
     ]
   },
   "default_props": {
-    "title": "Example Chat MFE",
-    "inputPlaceholder": "Ask AI...",
-    "submitLabel": "Submit",
-    "assistantLabel": "Assistant",
-    "maxMessages": 20,
-    "requestCommand": "mfe.internal.operations.send",
-    "secured": false,
-    "requiredRole": "",
-    "unauthorizedMessage": "",
-    "hideWhenUnauthorized": false,
-    "graphql": {
-      "httpUrl": "https://cf-suncoast-graphql-proxy.prod.suncoast.systems/graphql",
-      "wsUrl": "wss://cf-suncoast-graphql-proxy.prod.suncoast.systems/graphql",
-      "authToken": "",
-      "hasuraRole": "",
-      "tokenExchange": {
-        "enabled": false,
-        "requestedAudience": "",
-        "requestedAudiences": [],
-        "requestedScope": "",
-        "requestHasuraClaims": false,
-        "exchangeUrl": "",
-        "appSlug": "",
-        "tokenUrl": "",
-        "clientId": ""
-      },
-      "submitMutation": "mutation PublishAsyncRequest($input: json!) { publish_async_request(input: $input) }",
-      "submitVariables": {
-        "input": {
-          "handler": "ai-service",
-          "operation": "chat.completion",
-          "payload": {
-            "prompt": "{{prompt}}",
-            "conversationId": "{{conversationId}}"
+    "moduleRegistry": {
+      "baseUrl": "http://localhost:8787",
+      "defaultChannel": "all",
+      "moduleListPath": "/api/modules",
+      "moduleDetailsPath": "/api/modules/{moduleKey}",
+      "publishPath": "/v1/modules/publish",
+      "promotePath": "/v1/modules/promote",
+      "authGatewayAppsPath": "/api/auth/apps",
+      "authGatewayAppPath": "/api/auth/apps/{slug}",
+      "authGatewayUpsertPath": "/v1/auth/apps/upsert",
+      "requestTimeoutMs": 30000,
+      "moduleListLimit": 250,
+      "authAppListLimit": 500
+    }
+  },
+  "io": {
+    "props_schema": {
+      "type": "object",
+      "title": "Internal Operations Module Props",
+      "description": "Runtime configuration for module registry browsing and publish/promotion workflows.",
+      "additionalProperties": false,
+      "properties": {
+        "moduleRegistry": {
+          "type": "object",
+          "title": "Module Registry Connection",
+          "description": "Configuration for the module-registry service that this MFE talks to.",
+          "additionalProperties": false,
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "title": "Registry Base URL",
+              "format": "uri",
+              "description": "Base URL for the module registry service."
+            },
+            "defaultChannel": {
+              "type": "string",
+              "title": "Default Channel Filter",
+              "description": "Default channel filter used when browsing modules.",
+              "enum": [
+                "all",
+                "preview",
+                "prod"
+              ],
+              "default": "all"
+            },
+            "moduleListPath": {
+              "type": "string",
+              "title": "List Modules Path",
+              "description": "Path used to list modules. It receives query params such as `q`, `channel`, and `limit`.",
+              "default": "/api/modules"
+            },
+            "moduleDetailsPath": {
+              "type": "string",
+              "title": "Module Details Path",
+              "description": "Template path for module detail lookup; replace `{moduleKey}` with an encoded module key.",
+              "default": "/api/modules/{moduleKey}"
+            },
+            "publishPath": {
+              "type": "string",
+              "title": "Publish Endpoint Path",
+              "description": "Endpoint for POSTing new module versions.",
+              "default": "/v1/modules/publish"
+            },
+            "promotePath": {
+              "type": "string",
+              "title": "Promote Endpoint Path",
+              "description": "Endpoint for POSTing module promotion requests.",
+              "default": "/v1/modules/promote"
+            },
+            "authGatewayAppsPath": {
+              "type": "string",
+              "title": "Auth Gateway Apps Path",
+              "description": "Path used to list and inspect auth-gateway apps.",
+              "default": "/api/auth/apps"
+            },
+            "authGatewayAppPath": {
+              "type": "string",
+              "title": "Auth App Details Path",
+              "description": "Template path for loading a single auth app by slug.",
+              "default": "/api/auth/apps/{slug}"
+            },
+            "authGatewayUpsertPath": {
+              "type": "string",
+              "title": "Auth App Upsert Path",
+              "description": "Endpoint used to create or update auth-gateway app records.",
+              "default": "/v1/auth/apps/upsert"
+            },
+            "requestTimeoutMs": {
+              "type": "integer",
+              "title": "Request Timeout (ms)",
+              "description": "Timeout for registry network requests.",
+              "minimum": 1000,
+              "maximum": 120000,
+              "default": 30000
+            },
+            "moduleListLimit": {
+              "type": "integer",
+              "title": "Module List Limit",
+              "description": "Default limit used when loading module catalog pages.",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 250
+            },
+            "authAppListLimit": {
+              "type": "integer",
+              "title": "Auth App List Limit",
+              "description": "Default limit used when loading auth app catalog pages.",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 500
+            }
           },
-          "metadata": {
-            "moduleKey": "{{moduleKey}}",
-            "instanceId": "{{instanceId}}",
-            "source": "{{source}}",
-            "requiredRole": "{{requiredRole}}",
-            "required_role": "{{requiredRole}}",
-            "asyncMode": "{{asyncMode}}",
-            "requestChannel": "{{requestChannel}}",
-            "responseChannel": "{{responseChannel}}",
-            "correlationIdPath": "{{correlationIdPath}}"
-          },
-          "expires_in_seconds": 86400
+          "required": [
+            "baseUrl",
+            "defaultChannel",
+            "moduleListPath",
+            "moduleDetailsPath",
+            "publishPath",
+            "promotePath",
+            "authGatewayAppsPath",
+            "authGatewayAppPath",
+            "authGatewayUpsertPath"
+          ]
         }
       },
-      "submitRequestIdPath": "publish_async_request.request_id",
-      "streamSubscription": "subscription StreamClientAsyncMessage($requestId: String!, $responseChannel: String!) { graphql_client_async_messages(where: { _and: [{ request_id: { _eq: $requestId } }, { kafka_topic: { _eq: $responseChannel } }] }, order_by: { updated_at: desc }, limit: 1) { request_id status response_payload error_payload completed_at updated_at } }",
-      "streamVariables": {
-        "requestId": "{{requestId}}",
-        "responseChannel": "{{responseChannel}}"
-      },
-      "streamTextPath": "graphql_client_async_messages.0.response_payload",
-      "streamDonePath": "graphql_client_async_messages.0.status",
-      "streamErrorPath": "graphql_client_async_messages.0.error_payload",
-      "streamChunkMode": "replace",
-      "conversationId": ""
+      "required": [
+        "moduleRegistry"
+      ]
     },
-    "async": {
-      "enabled": true,
-      "mode": "kafka-graphql-bridge",
-      "request": {
-        "supported": true,
-        "defaultTimeoutMs": 30000,
-        "retry": {
-          "maxAttempts": 2,
-          "initialBackoffMs": 250,
-          "maxBackoffMs": 2000,
-          "jitter": true
-        }
-      },
-      "stream": {
-        "supported": true,
-        "transport": "graphql-ws",
-        "endpointRef": "GRAPHQL_STREAM_ENDPOINT",
-        "authMode": "inherit",
-        "reconnect": {
-          "maxAttempts": 10,
-          "initialBackoffMs": 500,
-          "maxBackoffMs": 10000,
-          "jitter": true
-        }
-      },
-      "queue": {
-        "supported": true,
-        "maxInflight": 64,
-        "dropPolicy": "backpressure",
-        "orderingKey": "instance_id"
-      },
-      "requestChannel": "graphql.async.requests.v1",
-      "responseChannel": "graphql.async.responses.v1",
-      "correlationIdPath": "publish_async_request.request_id"
-    },
-    "input": {},
-    "ui": {}
+    "events_out": [],
+    "commands_in": []
   }
 }
