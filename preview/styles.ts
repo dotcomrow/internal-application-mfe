@@ -428,7 +428,55 @@ a.secondary:hover {
 
   responsive: `@media (max-width: 760px) {
   .app-shell {
-    padding: 0.5rem 0.75rem 0.6rem;
+    padding: 0;
+    gap: 0.75rem;
+    min-height: 100svh;
+    min-height: 100dvh;
+    min-width: 100%;
+    width: 100%;
+    margin: 0;
+  }
+
+  .app-header,
+  .section-card,
+  .record-card,
+  .metric-card,
+  .activity-list,
+  .form-card,
+  .toast {
+    border: 0;
+    box-shadow: none;
+  }
+
+  .app-nav .nav-button,
+  .secondary,
+  .danger,
+  .record-card input,
+  .record-card textarea,
+  .record-card select,
+  .form-card input,
+  .form-card textarea,
+  .form-card select {
+    border-color: transparent;
+  }
+
+  .app-shell,
+  #app,
+  html,
+  body,
+  .page-content {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .app-shell,
+  #app,
+  html,
+  body {
+    width: 100% !important;
+    min-width: 100% !important;
+    min-height: 100svh !important;
+    min-height: 100dvh !important;
   }
 }
 @media (min-width: 760px) {

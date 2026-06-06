@@ -1,6 +1,8 @@
 // Internal operations shell for the internal-application-mfe workspace.
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
+import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+
 type ViewId = "overview" | "auth-gateways" | "mfe-management" | "settings";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
@@ -604,6 +606,21 @@ let toastState: { message: string; tone: "info" | "error" | "success" } = {
 let appRoot = document.getElementById("app") as HTMLElement | null;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
+}
+
+const PREVIEW_STYLE_TAG_ID = "internal-operations-mfe-styles";
+
+function applyPreviewStyles(): void {
+  let styleElement = document.getElementById(PREVIEW_STYLE_TAG_ID);
+  if (styleElement instanceof HTMLStyleElement) {
+    styleElement.textContent = INTERNAL_OPERATIONS_UI_STYLES;
+    return;
+  }
+
+  styleElement = document.createElement("style");
+  styleElement.id = PREVIEW_STYLE_TAG_ID;
+  styleElement.textContent = INTERNAL_OPERATIONS_UI_STYLES;
+  document.head.appendChild(styleElement);
 }
 
 export type InternalOperationsAppHandle = {
@@ -2520,14 +2537,17 @@ export function mountInternalOperationsMfe(
   if (!(host instanceof HTMLElement)) {
     throw new Error("Invalid mount host");
   }
+  applyPreviewStyles();
   appRoot = host;
   if (!appRoot.id) {
     appRoot.id = "app";
   }
-  appRoot.style.width = "100%";
-  appRoot.style.minWidth = "100%";
+  appRoot.style.height = "100%";
   appRoot.style.minHeight = "100svh";
   appRoot.style.minHeight = "100dvh";
+  appRoot.style.width = "100%";
+  appRoot.style.minWidth = "100%";
+  appRoot.style.maxWidth = "none";
   appRoot.style.margin = "0";
   appRoot.style.padding = "0";
 
