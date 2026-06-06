@@ -152,10 +152,12 @@ const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 
-const NAV_ITEMS: Array<{ id: ViewId; label: string; summary: string }> = [
-  { id: "overview", label: "Overview", summary: "System status" },
-  { id: "auth-gateways", label: "Auth Gateways", summary: "Accounts CRUD" },
-  { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions" },
+type NavItem = { id: ViewId; label: string; summary: string; icon: string };
+
+const NAV_ITEMS: NavItem[] = [
+  { id: "overview", label: "Overview", summary: "System status", icon: "🏠" },
+  { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
+  { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
@@ -1888,51 +1890,33 @@ function buildStatusTag(value: "info" | "error" | "success"): string {
   return `toast toast--${value}`;
 }
 
-function createHeader(): HTMLElement {
-  return createElement("header", (element) => {
-    element.className = "app-header";
-    element.append(
-      createElement("p", (p) => {
-        p.className = "eyebrow";
-        p.textContent = "Internal Operations MFE";
-      }),
-      createElement("h1", (h1) => {
-        h1.textContent = "Application Internal Console";
-      }),
-      createElement("p", (p) => {
-        p.className = "subtitle";
-        p.textContent =
-          "Mobile-first management surface for auth gateways and internal MFE registrations.";
-      }),
-    );
-  });
-}
-
 function createNav(): HTMLElement {
   return createElement("nav", (nav) => {
-    nav.className = "app-nav";
+    nav.className = "bottom-function-nav";
     for (const item of NAV_ITEMS) {
       const active = item.id === state.activeView;
       nav.append(
         createElement("button", (button) => {
           button.type = "button";
-          button.className = `nav-button${active ? " nav-button--active" : ""}`;
+          button.className = `nav-button bottom-nav-item${active ? " nav-button--active" : ""}`;
           button.setAttribute("aria-pressed", String(active));
-          button.textContent = item.label;
           if (active) {
             button.setAttribute("data-active", "true");
           }
           button.title = item.summary;
+          button.append(
+            createElement("span", (icon) => {
+              icon.className = "nav-icon";
+              icon.textContent = item.icon;
+            }),
+            createElement("span", (label) => {
+              label.className = "nav-label";
+              label.textContent = item.label;
+            }),
+          );
           button.addEventListener("click", () => {
             setView(item.id);
           });
-          if (active) {
-            const caption = createElement("span", (node) => {
-              node.className = "nav-caption";
-              node.textContent = item.summary;
-            });
-            button.append(caption);
-          }
         }),
       );
     }
@@ -2950,7 +2934,6 @@ function render(): void {
     createElement("div", (shell) => {
       shell.className = "app-shell";
       shell.append(
-        createHeader(),
         createNav(),
         createElement("main", (contentContainer) => {
           contentContainer.className = "page-content";

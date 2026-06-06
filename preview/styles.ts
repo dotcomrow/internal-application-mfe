@@ -77,62 +77,64 @@ body {
   max-width: none;
   width: 100%;
   margin: 0;
-  padding: 0;
+  padding: 0.7rem 0.7rem 5.25rem 0.7rem;
   display: grid;
   gap: 1rem;
   min-height: 100%;
 }`,
 
-  header: `.app-header {
-  background: linear-gradient(135deg, var(--app-brand-weak), transparent);
-  border: 1px solid var(--app-border);
-  border-radius: 12px;
-  padding: 1rem;
-  box-shadow: var(--app-shadow);
+  navigation: `.bottom-function-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--app-surface) 92%, var(--app-bg));
+  border-top: 1px solid var(--app-border);
+  box-shadow: 0 -6px 16px rgb(0 0 0 / 10%);
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
-.app-header h1,
-.app-header p {
-  margin: 0;
+.bottom-function-nav::-webkit-scrollbar {
+  display: none;
 }
-.eyebrow {
-  color: var(--app-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-.subtitle {
-  color: var(--app-muted);
-  margin-top: 0.2rem;
-}`,
-
-  navigation: `.app-nav {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-.app-nav .nav-button {
+.bottom-function-nav .nav-button {
+  flex: 0 0 auto;
+  min-width: 4.8rem;
+  max-width: 7.8rem;
   border: 1px solid var(--app-border);
   background: var(--app-surface);
   color: var(--app-text);
-  border-radius: 10px;
-  padding: 0.75rem;
+  border-radius: 11px;
+  padding: 0.48rem 0.55rem 0.5rem;
   cursor: pointer;
-  text-align: left;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.18rem;
+  white-space: nowrap;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
-.app-nav .nav-button:hover {
+.bottom-function-nav .nav-button:hover {
+  transform: translateY(-1px);
   border-color: color-mix(in srgb, var(--app-brand), white 35%);
 }
-.app-nav .nav-button--active {
+.bottom-function-nav .nav-button--active {
   background: color-mix(in srgb, var(--app-brand-weak) 75%, white);
   border-color: var(--app-brand);
   box-shadow: inset 0 0 0 1px var(--app-brand-strong);
 }
-.nav-caption {
-  display: block;
-  margin-top: 0.28rem;
-  font-size: 0.78rem;
-  color: var(--app-muted);
+.nav-icon {
+  font-size: 0.93rem;
+}
+.nav-label {
+  font-size: 0.72rem;
+  line-height: 1;
 }`,
 
   layout: `.layout-grid {
@@ -142,6 +144,7 @@ body {
 .page-content {
   display: grid;
   gap: 1rem;
+  padding-bottom: 1.05rem;
 }`,
 
   cards: `.section-card {
@@ -448,7 +451,7 @@ a.secondary:hover {
     box-shadow: none;
   }
 
-  .app-nav .nav-button,
+  .bottom-function-nav .nav-button,
   .secondary,
   .danger,
   .record-card input,
@@ -480,8 +483,8 @@ a.secondary:hover {
   }
 }
 @media (min-width: 760px) {
-  .app-nav {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .bottom-function-nav {
+    display: flex;
   }
   .grid-two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -498,7 +501,6 @@ export const INTERNAL_OPERATIONS_UI_STYLE_ORDER: Array<keyof typeof INTERNAL_OPE
   "tokens",
   "foundation",
   "shell",
-  "header",
   "navigation",
   "layout",
   "cards",
