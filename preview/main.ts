@@ -878,10 +878,14 @@ function parseJsonPayload(text: string): unknown | null {
 }
 
 async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(buildAuthHeaders());
+  if (init.headers) {
+    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
+  }
   const response = await fetch(buildRegistryUrl(path), {
-    credentials: "include",
-    headers: buildAuthHeaders(),
     ...init,
+    credentials: "omit",
+    headers,
   });
 
   const text = await response.text();
@@ -1079,7 +1083,6 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
 
       const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
         method: "POST",
-        credentials: "include",
         headers: {
           ...headers,
           "x-idempotency-key": requestId,
@@ -1111,7 +1114,6 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
 
       const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
         method: "POST",
-        credentials: "include",
         headers: {
           ...headers,
           "content-type": "application/json",
