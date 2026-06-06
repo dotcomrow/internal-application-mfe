@@ -989,16 +989,19 @@ function setAuthGatewayConfigFromProps(rawProps: unknown): void {
     setAuthGatewayConfigValue("baseUrl", "");
   }
 
-  if (asString(source.appsPath)) {
-    setAuthGatewayConfigValue("appsPath", normalizeAuthGatewayBackendPath(source.appsPath, authGatewayConfig.appsPath));
+  const sourceAppsPath = asString((source as { appsPath?: unknown }).appsPath);
+  if (sourceAppsPath) {
+    setAuthGatewayConfigValue("appsPath", normalizeAuthGatewayBackendPath(sourceAppsPath, authGatewayConfig.appsPath));
   }
 
-  if (asString(source.appPath)) {
-    setAuthGatewayConfigValue("appPath", normalizeAuthGatewayBackendPath(source.appPath, authGatewayConfig.appPath));
+  const sourceAppPath = asString((source as { appPath?: unknown }).appPath);
+  if (sourceAppPath) {
+    setAuthGatewayConfigValue("appPath", normalizeAuthGatewayBackendPath(sourceAppPath, authGatewayConfig.appPath));
   }
 
-  if (asString(source.upsertPath)) {
-    setAuthGatewayConfigValue("upsertPath", normalizeAuthGatewayBackendPath(source.upsertPath, authGatewayConfig.upsertPath));
+  const sourceUpsertPath = asString((source as { upsertPath?: unknown }).upsertPath);
+  if (sourceUpsertPath) {
+    setAuthGatewayConfigValue("upsertPath", normalizeAuthGatewayBackendPath(sourceUpsertPath, authGatewayConfig.upsertPath));
   }
 
   persistAuthGatewayConfig();
@@ -1189,7 +1192,7 @@ function appendQueryToPath(path: string, params: URLSearchParams | undefined): s
 function resolveAuthGatewayTemplate(pathTemplate: string, values: Record<string, string>): string {
   let next = pathTemplate;
   for (const [name, value] of Object.entries(values)) {
-    next = next.replaceAll(`{${name}}`, encodeURIComponent(value));
+    next = next.split(`{${name}}`).join(encodeURIComponent(value));
   }
   return next;
 }
