@@ -77,57 +77,105 @@ body {
   max-width: none;
   width: 100%;
   margin: 0;
-  padding: 0.7rem 0.7rem 5.25rem 0.7rem;
+  padding: 0.7rem;
   display: grid;
   gap: 1rem;
   min-height: 100%;
 }`,
 
-  navigation: `.bottom-function-nav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
+  navigation: `.function-nav {
+  --function-nav-bg: color-mix(in srgb, var(--app-surface) 92%, var(--app-bg));
+
   display: flex;
   gap: 0.45rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom));
-  background: color-mix(in srgb, var(--app-surface) 92%, var(--app-bg));
-  border-top: 1px solid var(--app-border);
-  box-shadow: 0 -6px 16px rgb(0 0 0 / 10%);
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
+  box-sizing: border-box;
+  pointer-events: auto;
 }
-.bottom-function-nav::-webkit-scrollbar {
-  display: none;
-}
-.bottom-function-nav .nav-button {
-  flex: 0 0 auto;
-  min-width: 4.8rem;
-  max-width: 7.8rem;
+.function-nav .nav-button {
   border: 1px solid var(--app-border);
   background: var(--app-surface);
   color: var(--app-text);
   border-radius: 11px;
-  padding: 0.48rem 0.55rem 0.5rem;
   cursor: pointer;
+  white-space: nowrap;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   gap: 0.18rem;
-  white-space: nowrap;
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
-.bottom-function-nav .nav-button:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--app-brand), white 35%);
-}
-.bottom-function-nav .nav-button--active {
+.function-nav .nav-button--active {
   background: color-mix(in srgb, var(--app-brand-weak) 75%, white);
   border-color: var(--app-brand);
   box-shadow: inset 0 0 0 1px var(--app-brand-strong);
+}
+.function-nav .nav-button:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--app-brand), white 35%);
+}
+
+.function-nav--touch {
+  position: fixed !important;
+  inset: auto 0 0 0;
+  z-index: 999;
+  width: 100%;
+  min-width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
+  -ms-overflow-style: none;
+  padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom));
+  background: var(--function-nav-bg);
+  border-top: 1px solid var(--app-border);
+  box-shadow: 0 -6px 16px rgb(0 0 0 / 10%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  box-sizing: border-box;
+  transform: translateZ(0);
+}
+.function-nav--touch::-webkit-scrollbar {
+  display: none;
+}
+.function-nav--touch .nav-button {
+  flex: 0 0 auto;
+  min-width: 5rem;
+  max-width: 8rem;
+  scroll-snap-align: start;
+  padding: 0.48rem 0.55rem 0.5rem;
+}
+
+.function-nav--desktop {
+  position: static !important;
+  grid-column: 1 / -1;
+  width: 100%;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  padding: 0.48rem 0.55rem;
+  box-shadow: var(--app-shadow);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.function-nav--desktop .nav-button {
+  flex: 0 0 auto;
+  min-width: unset;
+  max-width: none;
+  align-items: center;
+  flex-direction: row;
+  gap: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  margin: 0;
+}
+.function-nav--desktop .nav-label {
+  font-size: 0.82rem;
+  line-height: 1.2;
 }
 .nav-icon {
   font-size: 0.93rem;
@@ -451,7 +499,7 @@ a.secondary:hover {
     box-shadow: none;
   }
 
-  .bottom-function-nav .nav-button,
+  .function-nav .nav-button,
   .secondary,
   .danger,
   .record-card input,
@@ -466,8 +514,7 @@ a.secondary:hover {
   .app-shell,
   #app,
   html,
-  body,
-  .page-content {
+  body {
     margin: 0 !important;
     padding: 0 !important;
   }
@@ -482,8 +529,22 @@ a.secondary:hover {
     min-height: 100dvh !important;
   }
 }
+
+@media (hover: none), (pointer: coarse) {
+  .function-nav--touch {
+    display: flex;
+  }
+  .page-content {
+    padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .function-nav--desktop {
+    display: flex;
+  }
+}
 @media (min-width: 760px) {
-  .bottom-function-nav {
+  .function-nav {
     display: flex;
   }
   .grid-two {

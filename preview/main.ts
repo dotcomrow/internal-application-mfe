@@ -3,7 +3,18 @@
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
 
-type ViewId = "overview" | "auth-gateways" | "mfe-management" | "settings";
+type ViewId =
+  | "overview"
+  | "auth-gateways"
+  | "mfe-management"
+  | "settings"
+  | "analytics"
+  | "deployments"
+  | "templates"
+  | "roles"
+  | "tokens"
+  | "audit"
+  | "workflows";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
 type RegistryChannel = "all" | "preview" | "prod";
@@ -158,6 +169,13 @@ const NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "Overview", summary: "System status", icon: "🏠" },
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
+  { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
+  { id: "deployments", label: "Deploys", summary: "Deployment activity", icon: "🚀" },
+  { id: "templates", label: "Templates", summary: "Template registry", icon: "🗂️" },
+  { id: "roles", label: "Roles", summary: "Roles & permissions", icon: "🛡️" },
+  { id: "tokens", label: "Tokens", summary: "Token admin", icon: "🎟️" },
+  { id: "audit", label: "Audit", summary: "Events log", icon: "🧾" },
+  { id: "workflows", label: "Workflows", summary: "Automation tasks", icon: "⚙️" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
@@ -201,7 +219,19 @@ function parseStatePayload(raw: string | null): StorageState | null {
 }
 
 function isView(value: unknown): value is ViewId {
-  return value === "overview" || value === "auth-gateways" || value === "mfe-management" || value === "settings";
+  return (
+    value === "overview" ||
+    value === "auth-gateways" ||
+    value === "mfe-management" ||
+    value === "settings" ||
+    value === "analytics" ||
+    value === "deployments" ||
+    value === "templates" ||
+    value === "roles" ||
+    value === "tokens" ||
+    value === "audit" ||
+    value === "workflows"
+  );
 }
 
 function isGateway(value: unknown): value is GatewayKind {
@@ -768,6 +798,10 @@ type SuncoastShellAuth = {
 };
 
 type SuncoastShellRuntime = {
+  getDeviceProfile?: () => unknown;
+  getDisplayProfile?: () => unknown;
+  deviceProfile?: unknown;
+  displayProfile?: unknown;
   authApi?: {
     accessToken?: string;
     getAccessToken?: () => string;
@@ -782,6 +816,129 @@ type SuncoastShellRuntime = {
     refreshToken?: string;
   };
 };
+
+type RuntimeDeviceProfile = {
+  asOf?: number;
+  isTouchDevice: boolean;
+  hasFinePointer: boolean;
+  hasCoarsePointer: boolean;
+  hasHover: boolean;
+  maxTouchPoints: number;
+  hasAnyPointerFine?: boolean;
+  hasAnyPointerCoarse?: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+  screenWidth: number;
+  screenHeight: number;
+  orientation: "portrait" | "landscape" | "unknown";
+  pointerMode?: "fine" | "coarse" | "none" | "mixed" | "unknown";
+  os?: {
+    browser?: string;
+    platform?: string;
+    userAgent?: string;
+    isIos?: boolean;
+    isAndroid?: boolean;
+  };
+};
+
+const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
+let cachedShellDeviceProfile: RuntimeDeviceProfile | null = null;
+let runtimeProfileListener: (() => void) | null = null;
+let runtimeProfileListenerCount = 0;
+
+function safeCallValue(value: unknown, receiver: unknown): unknown {
+  if (typeof value !== "function") {
+    return undefined;
+  }
+  try {
+    return value.call(receiver);
+  } catch {
+    return undefined;
+  }
+}
+
+function asBoolean(value: unknown, fallback = false): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    const lowered = value.toLowerCase();
+    if (lowered === "true" || lowered === "1") {
+      return true;
+    }
+    if (lowered === "false" || lowered === "0") {
+      return false;
+    }
+  }
+  return fallback;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const parsed = Number.parseFloat(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return fallback;
+}
+
+function normalizeOrientation(raw: unknown): "portrait" | "landscape" | "unknown" {
+  if (raw === "portrait") {
+    return "portrait";
+  }
+  if (raw === "landscape") {
+    return "landscape";
+  }
+  return "unknown";
+}
+
+function normalizeRuntimeProfile(rawProfile: unknown): RuntimeDeviceProfile | null {
+  if (!rawProfile || typeof rawProfile !== "object" || Array.isArray(rawProfile)) {
+    return null;
+  }
+
+  const source = rawProfile as Record<string, unknown>;
+  const device = asRecord(source.device);
+  const viewport = asRecord(source.viewport);
+  const screen = asRecord(source.screen);
+
+  const isTouchDevice = asBoolean(device?.isTouchDevice || source.isTouchDevice, false);
+  const hasFinePointer = asBoolean(device?.hasFinePointer || source.hasFinePointer, false);
+  const hasCoarsePointer = asBoolean(device?.hasCoarsePointer || source.hasCoarsePointer, false);
+  const hasHover = asBoolean(device?.hasHover || source.hasHover, false);
+  const maxTouchPoints = asNumber(device?.maxTouchPoints || source.maxTouchPoints, 0);
+
+  const normalized: RuntimeDeviceProfile = {
+    isTouchDevice,
+    hasFinePointer,
+    hasCoarsePointer,
+    hasHover,
+    maxTouchPoints,
+    hasAnyPointerFine: asBoolean(device?.hasAnyPointerFine, false),
+    hasAnyPointerCoarse: asBoolean(device?.hasAnyPointerCoarse, false),
+    viewportWidth: asNumber(viewport?.width || source.viewportWidth, Math.max(0, window.innerWidth)),
+    viewportHeight: asNumber(viewport?.height || source.viewportHeight, Math.max(0, window.innerHeight)),
+    screenWidth: asNumber(screen?.width || source.screenWidth, Math.max(0, window.screen.width)),
+    screenHeight: asNumber(screen?.height || source.screenHeight, Math.max(0, window.screen.height)),
+    orientation: normalizeOrientation((viewport as { orientation?: string }).orientation || source.orientation),
+    pointerMode: asString(source.pointerMode) as RuntimeDeviceProfile["pointerMode"] | undefined,
+    os: asRecord(source.os),
+    asOf: asNumber(source.asOf, Date.now()),
+  };
+
+  if (!normalized.asOf) {
+    normalized.asOf = Date.now();
+  }
+
+  if (normalized.hasFinePointer || normalized.hasCoarsePointer || normalized.maxTouchPoints > 0) {
+    return normalized;
+  }
+  return normalized;
+}
 
 function readShellAuthToken(): string {
   if (typeof window === "undefined") {
@@ -852,6 +1009,107 @@ function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<st
     };
     tick();
   });
+}
+
+function buildFallbackDeviceProfile(): RuntimeDeviceProfile {
+  const hasFinePointer =
+    typeof window !== "undefined" &&
+    "matchMedia" in window &&
+    window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const hasCoarsePointer =
+    typeof window !== "undefined" &&
+    "matchMedia" in window &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const hasHover =
+    typeof window !== "undefined" &&
+    "matchMedia" in window &&
+    window.matchMedia("(hover: hover)").matches;
+
+  const viewportWidth =
+    typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0;
+  const viewportHeight =
+    typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 0;
+  const isTouchDevice =
+    (typeof navigator !== "undefined" &&
+      ((navigator.maxTouchPoints || 0) > 0 ||
+        ("ontouchstart" in window && "onTouchStart" in window) ||
+        hasCoarsePointer)) ||
+    false;
+
+  return {
+    isTouchDevice,
+    hasFinePointer: typeof window !== "undefined" ? hasFinePointer : false,
+    hasCoarsePointer: typeof window !== "undefined" ? hasCoarsePointer : false,
+    hasHover: typeof window !== "undefined" ? hasHover : false,
+    maxTouchPoints: typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0,
+    hasAnyPointerFine: false,
+    hasAnyPointerCoarse: hasCoarsePointer,
+    viewportWidth,
+    viewportHeight,
+    screenWidth: typeof window !== "undefined" ? window.screen.width : 0,
+    screenHeight: typeof window !== "undefined" ? window.screen.height : 0,
+    orientation: viewportWidth >= viewportHeight ? "landscape" : "portrait",
+    asOf: Date.now(),
+    os: {
+      browser:
+        typeof navigator !== "undefined"
+          ? navigator.userAgent
+          : "",
+      platform:
+        typeof navigator !== "undefined"
+          ? navigator.platform
+          : "",
+      userAgent:
+        typeof navigator !== "undefined"
+          ? navigator.userAgent
+          : "",
+      isIos:
+        typeof navigator !== "undefined"
+          ? /iphone|ipad|ipod/i.test(navigator.userAgent)
+          : false,
+      isAndroid:
+        typeof navigator !== "undefined"
+          ? /android/i.test(navigator.userAgent)
+          : false,
+    },
+  };
+}
+
+function readShellDeviceProfile(): RuntimeDeviceProfile {
+  if (typeof window === "undefined") {
+    return buildFallbackDeviceProfile();
+  }
+
+  if (cachedShellDeviceProfile) {
+    return cachedShellDeviceProfile;
+  }
+
+  const shellGlobal = window as {
+    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
+  };
+  const runtime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
+
+  const fromMethod = normalizeRuntimeProfile(safeCallValue(runtime?.getDeviceProfile, runtime))
+    || normalizeRuntimeProfile(safeCallValue(runtime?.getDisplayProfile, runtime));
+
+  if (fromMethod) {
+    cachedShellDeviceProfile = fromMethod;
+    return fromMethod;
+  }
+
+  const fromProfile = normalizeRuntimeProfile(runtime.deviceProfile) || normalizeRuntimeProfile(runtime.displayProfile);
+  if (fromProfile) {
+    cachedShellDeviceProfile = fromProfile;
+    return fromProfile;
+  }
+
+  cachedShellDeviceProfile = buildFallbackDeviceProfile();
+  return cachedShellDeviceProfile;
+}
+
+function handleRuntimeDeviceProfileEvent(): void {
+  cachedShellDeviceProfile = null;
+  render();
 }
 
 function applyPreviewStyles(): void {
@@ -1891,8 +2149,12 @@ function buildStatusTag(value: "info" | "error" | "success"): string {
 }
 
 function createNav(): HTMLElement {
+  const profile = readShellDeviceProfile();
+  const shouldUseDesktopNav =
+    !profile.isTouchDevice && profile.hasFinePointer && profile.hasHover && profile.pointerMode !== "coarse";
+
   return createElement("nav", (nav) => {
-    nav.className = "bottom-function-nav";
+    nav.className = `function-nav ${shouldUseDesktopNav ? "function-nav--desktop" : "function-nav--touch"}`;
     for (const item of NAV_ITEMS) {
       const active = item.id === state.activeView;
       nav.append(
@@ -1927,6 +2189,57 @@ function createCountBadge(value: number): HTMLElement {
   return createElement("span", (badge) => {
     badge.className = "count-badge";
     badge.textContent = String(value);
+  });
+}
+
+function createFunctionPlaceholder(view: Exclude<ViewId, "overview" | "auth-gateways" | "mfe-management">): HTMLElement {
+  let title = "Section Preview";
+  let subtitle = "This area is a placeholder for future MFE functions.";
+
+  if (view === "settings") {
+    title = "Settings";
+    subtitle = "Configure global app preferences and behavior.";
+  } else if (view === "analytics") {
+    title = "Analytics";
+    subtitle = "Dashboard cards will land here when analytics services are wired.";
+  } else if (view === "deployments") {
+    title = "Deployments";
+    subtitle = "Use this area for deployment history and controls.";
+  } else if (view === "templates") {
+    title = "Templates";
+    subtitle = "Manage reusable configuration templates from this function.";
+  } else if (view === "roles") {
+    title = "Roles";
+    subtitle = "Create and assign roles to internal users.";
+  } else if (view === "tokens") {
+    title = "Tokens";
+    subtitle = "Monitor and rotate internal token materials.";
+  } else if (view === "audit") {
+    title = "Audit Log";
+    subtitle = "Browse recent activity and security events.";
+  } else if (view === "workflows") {
+    title = "Workflows";
+    subtitle = "Define internal operation workflows and runbooks.";
+  }
+
+  return createElement("section", (section) => {
+    section.className = "section-card section-card--compact";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap";
+        const heading = createElement("h2", (h2) => {
+          h2.textContent = title;
+        });
+        const desc = createElement("p", (p) => {
+          p.className = "section-muted";
+          p.textContent = subtitle;
+        });
+        titleWrap.append(heading, desc);
+      }),
+      createElement("p", (p) => {
+        p.textContent = "This view is intentionally a placeholder while we validate the mobile function bar and horizontal navigation behavior.";
+      }),
+    );
   });
 }
 
@@ -2915,8 +3228,18 @@ function createContent(): HTMLElement {
     case "mfe-management":
       return createMfeManagementPage();
     case "overview":
-    default:
       return createOverviewPage();
+    case "settings":
+    case "analytics":
+    case "deployments":
+    case "templates":
+    case "roles":
+    case "tokens":
+    case "audit":
+    case "workflows":
+      return createFunctionPlaceholder(state.activeView);
+    default:
+      return createFunctionPlaceholder("settings");
   }
 }
 
@@ -2966,6 +3289,14 @@ export function mountInternalOperationsMfe(
   appRoot.style.margin = "0";
   appRoot.style.padding = "0";
 
+  if (typeof window !== "undefined" && !runtimeProfileListener) {
+    runtimeProfileListener = handleRuntimeDeviceProfileEvent;
+    window.addEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
+    runtimeProfileListenerCount = 1;
+  } else if (typeof window !== "undefined" && runtimeProfileListener && runtimeProfileListenerCount > 0) {
+    runtimeProfileListenerCount += 1;
+  }
+
   setModuleRegistryConfigFromProps(rawProps);
   setAuthGatewayConfigFromProps(rawProps);
   render();
@@ -2986,6 +3317,13 @@ export function mountInternalOperationsMfe(
       }
       persistMfeRegistryConfig();
       persistAuthGatewayConfig();
+      if (runtimeProfileListener && typeof window !== "undefined") {
+        runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
+        if (runtimeProfileListenerCount === 0) {
+          window.removeEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
+          runtimeProfileListener = null;
+        }
+      }
     },
   };
 }
