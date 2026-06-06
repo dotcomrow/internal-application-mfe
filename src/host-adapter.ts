@@ -96,3 +96,5 @@ export const cmsModuleDefinition = createCmsModuleDefinition();
 export function mount(context: CmsModuleMountContext) {
   return cmsModuleDefinition.mount(context);
 }
+
+export { getStyles };
