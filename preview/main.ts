@@ -610,15 +610,40 @@ if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
 
 const PREVIEW_STYLE_TAG_ID = "internal-operations-mfe-styles";
 
+function getCspStyleNonce(): string | null {
+  if (document.currentScript instanceof HTMLScriptElement && document.currentScript.nonce) {
+    const currentNonce = document.currentScript.nonce.trim();
+    if (currentNonce) {
+      return currentNonce;
+    }
+  }
+
+  const scriptsWithNonce = document.querySelectorAll<HTMLScriptElement>("script[nonce]");
+  for (const script of scriptsWithNonce) {
+    const nonce = script.nonce?.trim();
+    if (nonce) {
+      return nonce;
+    }
+  }
+  return null;
+}
+
 function applyPreviewStyles(): void {
   let styleElement = document.getElementById(PREVIEW_STYLE_TAG_ID);
+  const nonce = getCspStyleNonce();
   if (styleElement instanceof HTMLStyleElement) {
+    if (nonce) {
+      styleElement.setAttribute("nonce", nonce);
+    }
     styleElement.textContent = INTERNAL_OPERATIONS_UI_STYLES;
     return;
   }
 
   styleElement = document.createElement("style");
   styleElement.id = PREVIEW_STYLE_TAG_ID;
+  if (nonce) {
+    styleElement.setAttribute("nonce", nonce);
+  }
   styleElement.textContent = INTERNAL_OPERATIONS_UI_STYLES;
   document.head.appendChild(styleElement);
 }
@@ -719,6 +744,22 @@ function saveState(): void {
 function setToast(message: string, tone: "info" | "error" | "success" = "info"): void {
   toastState = { message, tone };
   render();
+}
+
+function getHttpStatusFromError(error: unknown): number | null {
+  if (error instanceof Error && "status" in error) {
+    const statusValue = (error as { status: unknown }).status;
+    if (typeof statusValue === "number" && Number.isInteger(statusValue)) {
+      return statusValue;
+    }
+  }
+  const message = `${error instanceof Error ? error.message : String(error)}`.trim();
+  const match = message.match(/\((\d{3})\)/);
+  if (!match) {
+    return null;
+  }
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function setView(view: ViewId): void {
@@ -866,6 +907,12 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+function createHttpError(status: number, message: string): Error & { status: number } {
+  const error = new Error(message) as Error & { status: number };
+  error.status = status;
+  return error;
+}
+
 function parseJsonPayload(text: string): unknown | null {
   if (!text.trim()) {
     return {};
@@ -891,10 +938,10 @@ async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): 
   const text = await response.text();
   const payload = parseJsonPayload(text);
   if (payload === null) {
-    throw new Error(`Request failed with non-JSON response (${response.status}).`);
+    throw createHttpError(response.status, `Request failed with non-JSON response (${response.status}).`);
   }
   if (!response.ok) {
-    throw new Error(extractErrorMessage(payload, `Request failed (${response.status}).`));
+    throw createHttpError(response.status, extractErrorMessage(payload, `Request failed (${response.status}).`));
   }
   return payload as T;
 }
@@ -1216,7 +1263,15 @@ async function loadAuthGatewayApps(keepSelection = false): Promise<void> {
     }
     setToast(`Loaded ${available.length} auth app(s).`, "success");
   } catch (error) {
-    setToast(error instanceof Error ? error.message : "Failed to load auth gateway apps.", "error");
+    const status = getHttpStatusFromError(error);
+    if (status === 401) {
+      authGatewayApps = [];
+      authGatewayAppsTotal = 0;
+      editingAuthGatewayAppSlug = null;
+      setToast("Auth gateway apps endpoint requires authentication; continuing without auth app data.", "info");
+    } else {
+      setToast(error instanceof Error ? error.message : "Failed to load auth gateway apps.", "error");
+    }
   } finally {
     authGatewayAppsLoading = false;
     render();

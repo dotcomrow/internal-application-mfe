@@ -9,22 +9,6 @@
   <body>
     <div id="app"></div>
     <script src="/dev-dist/preview/main.js"></script>
-    <script>
-      (function() {
-        const root = document.getElementById("app");
-        const previewRuntime = window.ExampleMfePreview;
-        const isLocalPreview = ["localhost", "127.0.0.1"].includes(window.location.hostname);
-        if (previewRuntime && typeof previewRuntime.mountInternalOperationsMfe === "function" && root instanceof HTMLElement) {
-          previewRuntime.mountInternalOperationsMfe(root, isLocalPreview
-            ? {
-                moduleRegistry: {
-                  baseUrl: "https://cloudflare-mfe-module-registry-service-preview.suncoast.systems",
-                },
-              }
-            : undefined
-          );
-        }
-      })();
-    </script>
+    <script src="/preview/boot.js"></script>
   </body>
 </html>

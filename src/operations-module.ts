@@ -1,6 +1,5 @@
 import { mountInternalOperationsMfe } from "../preview/main";
 import type { InternalOperationsAppHandle } from "../preview/main";
-import { INTERNAL_OPERATIONS_UI_STYLES } from "../preview/styles";
 import type { CmsModuleStyleSpec, ModuleAsyncConfig, ModuleContext, ModuleFactory, ModuleRuntime } from "./contracts";
 
 type ModuleRecord = Record<string, unknown>;
@@ -86,7 +85,7 @@ const defaultAsyncConfig: MfeOperationsAsyncConfig = {
 };
 
 export function getStyles(): CmsModuleStyleSpec[] {
-  return [{ kind: "inline", css: INTERNAL_OPERATIONS_UI_STYLES }];
+  return [];
 }
 
 function asRecord(value: unknown): ModuleRecord | null {
