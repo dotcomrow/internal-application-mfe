@@ -215,10 +215,6 @@ function createId(prefix: "acct"): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
-}
-
 function asStringRecord(value: unknown): Record<string, unknown> | null {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -609,6 +605,48 @@ if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
 }
 
 const PREVIEW_STYLE_TAG_ID = "internal-operations-mfe-styles";
+const SHELL_AUTH_TOKEN_STORAGE_KEYS: string[] = [
+  "suncoast.auth.access_token",
+  "suncoast.auth.token",
+  "suncoast.auth.bearer_token",
+  "access_token",
+  "token",
+  "auth_token",
+];
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function safeCallString(value: unknown, receiver: unknown): string {
+  if (typeof value !== "function") {
+    return "";
+  }
+  try {
+    const next = value.call(receiver);
+    return typeof next === "string" ? next.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+function readTokenFromStorage(store: Storage | null | undefined): string {
+  if (!store) {
+    return "";
+  }
+
+  for (const key of SHELL_AUTH_TOKEN_STORAGE_KEYS) {
+    try {
+      const value = asString(store.getItem(key));
+      if (value) {
+        return value;
+      }
+    } catch {
+      // Storage read is optional in this runtime.
+    }
+  }
+  return "";
+}
 
 function getCspStyleNonce(): string | null {
   if (document.currentScript instanceof HTMLScriptElement && document.currentScript.nonce) {
@@ -626,6 +664,102 @@ function getCspStyleNonce(): string | null {
     }
   }
   return null;
+}
+
+type SuncoastShellAuth = {
+  isLoggedIn?: boolean;
+  accessToken?: string;
+  getAccessToken?: () => string;
+  getIdToken?: () => string;
+  getRefreshToken?: () => string;
+  setTokens?: (tokens: { access_token: string }) => unknown;
+};
+
+type SuncoastShellRuntime = {
+  authApi?: {
+    accessToken?: string;
+    getAccessToken?: () => string;
+    getIdToken?: () => string;
+    getRefreshToken?: () => string;
+  };
+  auth?: {
+    accessToken?: string;
+    isAuthenticated?: boolean;
+    isLoggedIn?: boolean;
+    idToken?: string;
+    refreshToken?: string;
+  };
+};
+
+function readShellAuthToken(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+
+  const shellGlobal = window as {
+    __SUNCOAST_AUTH__?: SuncoastShellAuth;
+    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
+  };
+  const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
+  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
+  const runtimeAuth = asRecord(shellRuntime?.auth);
+  const runtimeAuthApi = asRecord(shellRuntime?.authApi);
+
+  const runtimeAccessToken = asString(runtimeAuth?.accessToken);
+  if (runtimeAccessToken) {
+    return runtimeAccessToken;
+  }
+
+  if (shellAuth) {
+    const dynamicToken = safeCallString(shellAuth.getAccessToken, shellAuth);
+    if (dynamicToken) {
+      return dynamicToken;
+    }
+
+    const staticToken = asString(shellAuth.accessToken);
+    if (staticToken) {
+      return staticToken;
+    }
+  }
+
+  if (runtimeAuthApi) {
+    const apiDynamicToken = safeCallString(runtimeAuthApi.getAccessToken, runtimeAuthApi);
+    if (apiDynamicToken) {
+      return apiDynamicToken;
+    }
+    const apiStaticToken = asString(runtimeAuthApi.accessToken);
+    if (apiStaticToken) {
+      return apiStaticToken;
+    }
+  }
+
+  const sessionToken = readTokenFromStorage(window.sessionStorage);
+  if (sessionToken) {
+    return sessionToken;
+  }
+
+  const localToken = readTokenFromStorage(window.localStorage);
+  if (localToken) {
+    return localToken;
+  }
+
+  return "";
+}
+
+function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<string> {
+  return new Promise((resolve) => {
+    let attempts = 0;
+    const tick = () => {
+      const token = readShellAuthToken();
+      if (token || attempts >= maxAttempts) {
+        resolve(token);
+        return;
+      }
+      attempts += 1;
+      window.setTimeout(tick, delayMs);
+    };
+    tick();
+  });
 }
 
 function applyPreviewStyles(): void {
@@ -888,8 +1022,15 @@ function buildRegistryUrl(path: string, params?: URLSearchParams): string {
   return new URL(normalizedPath + query, base).toString();
 }
 
-function buildAuthHeaders(): HeadersInit {
-  return { accept: "application/json" };
+function buildAuthHeaders(token?: string): HeadersInit {
+  const headers: Record<string, string> = { accept: "application/json" };
+  const authToken = typeof token === "string" ? token : readShellAuthToken();
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  } else if (authToken) {
+    headers.authorization = `Bearer ${authToken}`;
+  }
+  return headers;
 }
 
 function extractErrorMessage(payload: unknown, fallback: string): string {
@@ -925,7 +1066,8 @@ function parseJsonPayload(text: string): unknown | null {
 }
 
 async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(buildAuthHeaders());
+  const token = await readShellAuthTokenWithRetry();
+  const headers = new Headers(buildAuthHeaders(token));
   if (init.headers) {
     new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
   }
@@ -1108,7 +1250,7 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
     }
 
     let response: unknown;
-    const headers = buildAuthHeaders();
+    const headers = buildAuthHeaders(await readShellAuthTokenWithRetry());
     const requestId = idempotencyKey.trim() || createIdempotencyKey("publish");
 
     if (useMultipart) {
@@ -1128,12 +1270,12 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
       if (bundleFile) payload.append("bundle_file", bundleFile);
       if (manifestFile) payload.append("manifest_file", manifestFile);
 
+      const multipartHeaders = new Headers(headers);
+      multipartHeaders.set("x-idempotency-key", requestId);
       const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
         method: "POST",
-        headers: {
-          ...headers,
-          "x-idempotency-key": requestId,
-        },
+        credentials: "omit",
+        headers: multipartHeaders,
         body: payload,
       });
 
@@ -1161,6 +1303,7 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
 
       const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
         method: "POST",
+        credentials: "omit",
         headers: {
           ...headers,
           "content-type": "application/json",
@@ -1299,12 +1442,13 @@ async function loadAuthGatewayApp(slug: string): Promise<void> {
 }
 
 async function upsertAuthGatewayApp(payload: RegistryAuthGatewayAppUpsertPayload): Promise<RegistryAuthGatewayApp> {
+  const headers = buildAuthHeaders(await readShellAuthTokenWithRetry());
   const response = await requestMfeRegistryJson<RegistryAuthGatewayAppUpsertResponse>(
     "/v1/auth/apps/upsert",
     {
       method: "POST",
       headers: {
-        ...buildAuthHeaders(),
+        ...headers,
         "content-type": "application/json",
         accept: "application/json",
       },
