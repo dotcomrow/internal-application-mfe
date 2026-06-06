@@ -108,6 +108,10 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function asRecordOptional(value: unknown): Record<string, unknown> | undefined {
+  return asRecord(value) ?? undefined;
+}
+
 function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value.trim() : fallback;
 }
@@ -177,7 +181,7 @@ function parseOsFromUserAgent(userAgent: string): DeviceProfileOsInfo {
     const match = /os x ([0-9_]+)/i.exec(userAgent);
     return {
       name: "macOS",
-      version: asString(match?.[1], "").replaceAll("_", "."),
+      version: asString(match?.[1], "").split("_").join("."),
     };
   }
   if (/android/.test(ua)) {
@@ -188,7 +192,7 @@ function parseOsFromUserAgent(userAgent: string): DeviceProfileOsInfo {
     const match = /os ([0-9_]+)/i.exec(userAgent);
     return {
       name: "iOS",
-      version: asString(match?.[1], "").replaceAll("_", "."),
+      version: asString(match?.[1], "").split("_").join("."),
     };
   }
   if (/linux/.test(ua)) {
@@ -279,12 +283,11 @@ function detectFallbackProfile(): DeviceProfile {
   const isTablet = hasTouch && !isSmallScreen && !isVeryLarge ? true : hasTouch && isVeryLarge ? false : false;
   const isDesktop = !hasTouch && hasHover;
 
-  const effectiveType = asString((navigator as Navigator & { connection?: unknown }).connection?.effectiveType);
-  const downlink = asNumber((navigator as Navigator & { connection?: unknown }).connection?.downlink);
-  const rtt = asNumber((navigator as Navigator & { connection?: unknown }).connection?.rtt);
-  const saveData = Boolean(
-    asRecord((navigator as Navigator & { connection?: unknown }).connection)?.saveData === true,
-  );
+  const connection = asRecord((navigator as Navigator & { connection?: unknown }).connection);
+  const effectiveType = typeof connection?.effectiveType === "string" ? connection.effectiveType : "";
+  const downlink = typeof connection?.downlink === "number" ? connection.downlink : 0;
+  const rtt = typeof connection?.rtt === "number" ? connection.rtt : 0;
+  const saveData = Boolean(connection?.saveData === true);
 
   const navPreferredMode =
     isDesktop && !hasTouch
@@ -298,6 +301,7 @@ function detectFallbackProfile(): DeviceProfile {
   return {
     source: "fallback",
     detectedAt: currentDateIso(),
+    raw: {},
     userAgent,
     language,
     timezone,
@@ -425,8 +429,8 @@ function normalizeProfile(value: unknown, source: DeviceProfileSource): DevicePr
     isTablet: Boolean(record.isTablet ?? fallback.isTablet),
     isDesktop: Boolean(record.isDesktop ?? fallback.isDesktop),
     isTouch: Boolean(record.isTouch ?? fallback.isTouch),
-    resourceProfile: asRecord((record as { resourceProfile?: unknown }).resourceProfile),
-    clientHints: asRecord((record as { clientHints?: unknown }).clientHints),
+    resourceProfile: asRecordOptional((record as { resourceProfile?: unknown }).resourceProfile),
+    clientHints: asRecordOptional((record as { clientHints?: unknown }).clientHints),
   };
 }
 

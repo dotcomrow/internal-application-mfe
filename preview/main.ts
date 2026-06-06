@@ -926,7 +926,7 @@ function normalizeRuntimeProfile(rawProfile: unknown): RuntimeDeviceProfile | nu
     screenHeight: asNumber(screen?.height || source.screenHeight, Math.max(0, window.screen.height)),
     orientation: normalizeOrientation((viewport as { orientation?: string }).orientation || source.orientation),
     pointerMode: asString(source.pointerMode) as RuntimeDeviceProfile["pointerMode"] | undefined,
-    os: asRecord(source.os),
+    os: asRecord(source.os) ?? undefined,
     asOf: asNumber(source.asOf, Date.now()),
   };
 
@@ -1097,7 +1097,7 @@ function readShellDeviceProfile(): RuntimeDeviceProfile {
     return fromMethod;
   }
 
-  const fromProfile = normalizeRuntimeProfile(runtime.deviceProfile) || normalizeRuntimeProfile(runtime.displayProfile);
+  const fromProfile = normalizeRuntimeProfile(runtime?.deviceProfile) || normalizeRuntimeProfile(runtime?.displayProfile);
   if (fromProfile) {
     cachedShellDeviceProfile = fromProfile;
     return fromProfile;
