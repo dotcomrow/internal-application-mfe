@@ -77,24 +77,6 @@
               "description": "Endpoint for POSTing module promotion requests.",
               "default": "/v1/modules/promote"
             },
-            "authGatewayAppsPath": {
-              "type": "string",
-              "title": "Auth Gateway Apps Path",
-              "description": "Path used to list and inspect auth-gateway apps.",
-              "default": "/api/auth/apps"
-            },
-            "authGatewayAppPath": {
-              "type": "string",
-              "title": "Auth App Details Path",
-              "description": "Template path for loading a single auth app by slug.",
-              "default": "/api/auth/apps/{slug}"
-            },
-            "authGatewayUpsertPath": {
-              "type": "string",
-              "title": "Auth App Upsert Path",
-              "description": "Endpoint used to create or update auth-gateway app records.",
-              "default": "/v1/auth/apps/upsert"
-            },
             "requestTimeoutMs": {
               "type": "integer",
               "title": "Request Timeout (ms)",
@@ -120,17 +102,46 @@
               "default": 500
             }
           },
-          "required": [
-            "baseUrl",
-            "defaultChannel",
-            "moduleListPath",
-            "moduleDetailsPath",
-            "publishPath",
-            "promotePath",
-            "authGatewayAppsPath",
-            "authGatewayAppPath",
-            "authGatewayUpsertPath"
-          ]
+            "required": [
+              "baseUrl",
+              "defaultChannel",
+              "moduleListPath",
+              "moduleDetailsPath",
+              "publishPath",
+              "promotePath"
+            ]
+        },
+        "authGateway": {
+          "type": "object",
+          "title": "Auth Gateway Service",
+          "description": "Configuration for the separate auth-gateway backend used by this MFE.",
+          "additionalProperties": false,
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "title": "Auth Gateway Base URL",
+              "format": "uri",
+              "description": "Base URL for the auth-gateway service."
+            },
+            "appsPath": {
+              "type": "string",
+              "title": "Auth Gateway Apps Path",
+              "description": "Path used to list and inspect auth-gateway apps.",
+              "default": "/api/auth/apps"
+            },
+            "appPath": {
+              "type": "string",
+              "title": "Auth App Details Path",
+              "description": "Template path for loading a single auth app by slug.",
+              "default": "/api/auth/apps/{slug}"
+            },
+            "upsertPath": {
+              "type": "string",
+              "title": "Auth App Upsert Path",
+              "description": "Endpoint used to create or update auth-gateway app records.",
+              "default": "/v1/auth/apps/upsert"
+            }
+          }
         }
       },
       "required": [

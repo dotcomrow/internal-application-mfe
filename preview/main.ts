@@ -122,6 +122,13 @@ interface MfeRegistryConfig {
   selectedModuleKey: string | null;
 }
 
+interface AuthGatewayBackendConfig {
+  baseUrl: string;
+  appsPath: string;
+  appPath: string;
+  upsertPath: string;
+}
+
 interface OperationsState {
   activeView: ViewId;
   activeGateway: GatewayKind;
@@ -158,6 +165,10 @@ const AUTH_APP_FILTERS: AuthAppFilter[] = ["all", "enabled", "disabled"];
 const MFE_LIST_LIMIT = 250;
 const AUTH_APP_LIST_LIMIT = 500;
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
+const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
+const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
+const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
+const DEFAULT_AUTH_UPSERT_PATH = "/v1/auth/apps/upsert";
 
 const nowStamp = () => new Date().toISOString();
 const formatStamp = (value: string): string => {
@@ -245,6 +256,27 @@ function parseMfeManagerState(raw: string | null): MfeRegistryConfig | null {
       query: asString(parsed.query, ""),
       channel: isRegistryChannel(channel) ? channel : "all",
       selectedModuleKey: typeof parsed.selectedModuleKey === "string" ? parsed.selectedModuleKey : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseAuthGatewayManagerState(raw: string | null): AuthGatewayBackendConfig | null {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const rawAppsPath = asString(parsed.appsPath, DEFAULT_AUTH_APPS_PATH);
+    const rawAppPath = asString(parsed.appPath, DEFAULT_AUTH_APP_PATH);
+    const rawUpsertPath = asString(parsed.upsertPath, DEFAULT_AUTH_UPSERT_PATH);
+    return {
+      baseUrl: sanitizeConfiguredBaseUrl(asString(parsed.baseUrl)),
+      appsPath: normalizeBasePath(rawAppsPath, DEFAULT_AUTH_APPS_PATH),
+      appPath: normalizeBasePath(rawAppPath, DEFAULT_AUTH_APP_PATH),
+      upsertPath: normalizeBasePath(rawUpsertPath, DEFAULT_AUTH_UPSERT_PATH),
     };
   } catch {
     return null;
@@ -549,7 +581,15 @@ const defaultMfeRegistryConfig: MfeRegistryConfig = {
   selectedModuleKey: null,
 };
 
+const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
+  baseUrl: "",
+  appsPath: DEFAULT_AUTH_APPS_PATH,
+  appPath: DEFAULT_AUTH_APP_PATH,
+  upsertPath: DEFAULT_AUTH_UPSERT_PATH,
+};
+
 let mfeRegistryConfig = parseMfeManagerState(readStorageState(MFE_REGISTRY_STATE_KEY)) ?? defaultMfeRegistryConfig;
+let authGatewayConfig = parseAuthGatewayManagerState(readStorageState(AUTH_GATEWAY_STATE_KEY)) ?? defaultAuthGatewayConfig;
 let mfeListLoading = false;
 let mfeRegistryDetails: RegistryModuleDetails | null = null;
 let authGatewayAppsLoading = false;
@@ -570,8 +610,43 @@ function persistMfeRegistryConfig(): void {
   );
 }
 
+function persistAuthGatewayConfig(): void {
+  writeStorageState(
+    AUTH_GATEWAY_STATE_KEY,
+    JSON.stringify({
+      baseUrl: authGatewayConfig.baseUrl,
+      appsPath: authGatewayConfig.appsPath,
+      appPath: authGatewayConfig.appPath,
+      upsertPath: authGatewayConfig.upsertPath,
+    }),
+  );
+}
+
+function normalizeBasePath(value: string, fallback: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function sanitizeConfiguredBaseUrl(rawBaseUrl: string): string {
+  const trimmed = rawBaseUrl.trim();
+  if (!trimmed) {
+    return "";
+  }
+
+  const isLocalDefaultBase = trimmed.includes("localhost:8787") || trimmed.includes("127.0.0.1:8787");
+  const allowLocalBaseOverride = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+  if (isLocalDefaultBase && !allowLocalBaseOverride) {
+    return "";
+  }
+
+  return trimmed.replace(/\/+$/, "");
+}
+
 function getRegistryBaseUrl(): string {
-  const trimmed = mfeRegistryConfig.baseUrl.trim();
+  const trimmed = sanitizeConfiguredBaseUrl(mfeRegistryConfig.baseUrl);
   if (!trimmed) {
     const host = window.location.hostname;
     if (host === "localhost" || host === "127.0.0.1") {
@@ -590,6 +665,21 @@ function getConfiguredRegistryBaseUrl(): string {
     );
   }
   return baseUrl;
+}
+
+function getConfiguredAuthGatewayBaseUrl(): string {
+  const configured = sanitizeConfiguredBaseUrl(authGatewayConfig.baseUrl);
+  if (configured) {
+    return configured;
+  }
+
+  throw new Error(
+    "Auth gateway base URL is not configured. Set authGateway.baseUrl in module props.",
+  );
+}
+
+function isAuthGatewayConfigured(): boolean {
+  return Boolean(sanitizeConfiguredBaseUrl(authGatewayConfig.baseUrl));
 }
 
 let editingAuthAccountId: string | null = null;
@@ -794,6 +884,10 @@ type MfeManagerProps = {
     default_channel?: string;
     query?: string;
     q?: string;
+    moduleListPath?: string;
+    moduleDetailsPath?: string;
+    publishPath?: string;
+    promotePath?: string;
   };
   module_registry?: {
     baseUrl?: string;
@@ -803,9 +897,18 @@ type MfeManagerProps = {
     moduleDetailsPath?: string;
     publishPath?: string;
     promotePath?: string;
-    authGatewayAppsPath?: string;
-    authGatewayAppPath?: string;
-    authGatewayUpsertPath?: string;
+  };
+  authGateway?: {
+    baseUrl?: string;
+    appsPath?: string;
+    appPath?: string;
+    upsertPath?: string;
+  };
+  auth_gateway?: {
+    baseUrl?: string;
+    appsPath?: string;
+    appPath?: string;
+    upsertPath?: string;
   };
 };
 
@@ -821,20 +924,10 @@ function setModuleRegistryConfigFromProps(rawProps: unknown): void {
     return;
   }
 
-  const isLocalDefaultBase = (rawBaseUrl: string): boolean => {
-    return rawBaseUrl.includes("localhost:8787") || rawBaseUrl.includes("127.0.0.1:8787");
-  };
-  const allowLocalBaseOverride =
-    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
   const isSelfHosted = asString(moduleRegistry.baseUrl);
   const isSelfHostedSnake = asString(moduleRegistry.base_url);
-  const baseUrl =
-    isSelfHosted && (allowLocalBaseOverride || !isLocalDefaultBase(isSelfHosted)) ? isSelfHosted : "";
-  const snakeBaseUrl =
-    isSelfHostedSnake &&
-    (allowLocalBaseOverride || !isLocalDefaultBase(isSelfHostedSnake))
-      ? isSelfHostedSnake
-      : "";
+  const baseUrl = sanitizeConfiguredBaseUrl(isSelfHosted);
+  const snakeBaseUrl = sanitizeConfiguredBaseUrl(isSelfHostedSnake);
   if (baseUrl) {
     setConfigValue("baseUrl", baseUrl);
   } else if (snakeBaseUrl) {
@@ -858,6 +951,57 @@ function setModuleRegistryConfigFromProps(rawProps: unknown): void {
   }
 
   persistMfeRegistryConfig();
+}
+
+function setAuthGatewayConfigValue(name: keyof AuthGatewayBackendConfig, value: string): void {
+  authGatewayConfig = {
+    ...authGatewayConfig,
+    [name]: value,
+  };
+}
+
+function normalizeAuthGatewayBackendPath(
+  value: string | undefined,
+  fallback: string,
+): string {
+  return normalizeBasePath(value ?? "", fallback);
+}
+
+function setAuthGatewayConfigFromProps(rawProps: unknown): void {
+  const moduleProps = asRecord(rawProps);
+  const authGateway =
+    firstRecordValue(moduleProps, ["authGateway", "auth_gateway", "authGatewayConfig", "authGatewayBackend", "authBackend"]) ??
+    asRecord(moduleProps?.authGateway) ??
+    asRecord(moduleProps?.auth_gateway) ??
+    null;
+
+  const source = authGateway;
+  if (!source) {
+    setAuthGatewayConfigValue("baseUrl", "");
+    persistAuthGatewayConfig();
+    return;
+  }
+
+  const baseUrl = sanitizeConfiguredBaseUrl(asString(source.baseUrl));
+  if (baseUrl) {
+    setAuthGatewayConfigValue("baseUrl", baseUrl);
+  } else {
+    setAuthGatewayConfigValue("baseUrl", "");
+  }
+
+  if (asString(source.appsPath)) {
+    setAuthGatewayConfigValue("appsPath", normalizeAuthGatewayBackendPath(source.appsPath, authGatewayConfig.appsPath));
+  }
+
+  if (asString(source.appPath)) {
+    setAuthGatewayConfigValue("appPath", normalizeAuthGatewayBackendPath(source.appPath, authGatewayConfig.appPath));
+  }
+
+  if (asString(source.upsertPath)) {
+    setAuthGatewayConfigValue("upsertPath", normalizeAuthGatewayBackendPath(source.upsertPath, authGatewayConfig.upsertPath));
+  }
+
+  persistAuthGatewayConfig();
 }
 
 function createElement<K extends keyof HTMLElementTagNameMap>(
@@ -906,7 +1050,14 @@ function setView(view: ViewId): void {
     void loadMfeCatalog();
   }
   if (view === "auth-gateways") {
-    void loadAuthGatewayApps();
+    if (isAuthGatewayConfigured()) {
+      void loadAuthGatewayApps();
+    } else {
+      authGatewayApps = [];
+      authGatewayAppsTotal = 0;
+      editingAuthGatewayAppSlug = null;
+      setToast("Auth gateway backend is not configured; skipping auth app load.", "info");
+    }
   }
 }
 
@@ -1022,6 +1173,33 @@ function buildRegistryUrl(path: string, params?: URLSearchParams): string {
   return new URL(normalizedPath + query, base).toString();
 }
 
+function appendQueryToPath(path: string, params: URLSearchParams | undefined): string {
+  if (!params || [...params.keys()].length === 0) {
+    return path;
+  }
+  const normalizedPath = path.trim();
+  const query = params.toString();
+  if (!query) {
+    return normalizedPath;
+  }
+  const separator = normalizedPath.includes("?") ? "&" : "?";
+  return `${normalizedPath}${separator}${query}`;
+}
+
+function resolveAuthGatewayTemplate(pathTemplate: string, values: Record<string, string>): string {
+  let next = pathTemplate;
+  for (const [name, value] of Object.entries(values)) {
+    next = next.replaceAll(`{${name}}`, encodeURIComponent(value));
+  }
+  return next;
+}
+
+function buildAuthGatewayUrl(path: string, params?: URLSearchParams): string {
+  const base = getConfiguredAuthGatewayBaseUrl();
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return new URL(appendQueryToPath(normalizedPath, params), base).toString();
+}
+
 function buildAuthHeaders(token?: string): HeadersInit {
   const headers: Record<string, string> = { accept: "application/json" };
   const authToken = typeof token === "string" ? token : readShellAuthToken();
@@ -1072,6 +1250,29 @@ async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): 
     new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
   }
   const response = await fetch(buildRegistryUrl(path), {
+    ...init,
+    credentials: "omit",
+    headers,
+  });
+
+  const text = await response.text();
+  const payload = parseJsonPayload(text);
+  if (payload === null) {
+    throw createHttpError(response.status, `Request failed with non-JSON response (${response.status}).`);
+  }
+  if (!response.ok) {
+    throw createHttpError(response.status, extractErrorMessage(payload, `Request failed (${response.status}).`));
+  }
+  return payload as T;
+}
+
+async function requestAuthGatewayJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await readShellAuthTokenWithRetry();
+  const headers = new Headers(buildAuthHeaders(token));
+  if (init.headers) {
+    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
+  }
+  const response = await fetch(buildAuthGatewayUrl(path), {
     ...init,
     credentials: "omit",
     headers,
@@ -1376,16 +1577,26 @@ async function loadAuthGatewayApps(keepSelection = false): Promise<void> {
   if (authGatewayAppsLoading) {
     return;
   }
+
+  if (!isAuthGatewayConfigured()) {
+    authGatewayApps = [];
+    authGatewayAppsTotal = 0;
+    editingAuthGatewayAppSlug = null;
+    setToast("Auth gateway backend is not configured; skipping auth app load.", "info");
+    render();
+    return;
+  }
+
   authGatewayAppsLoading = true;
   persistRegistryFilters();
-  setToast("Loading auth gateway apps from registry...", "info");
+  setToast("Loading auth gateway apps...", "info");
 
   try {
     const params = new URLSearchParams();
     params.set("enabled", authGatewayAppsFilter);
     params.set("limit", String(AUTH_APP_LIST_LIMIT));
-    const response = await requestMfeRegistryJson<RegistryAuthGatewayAppListResponse>(
-      `/api/auth/apps?${params.toString()}`,
+    const response = await requestAuthGatewayJson<RegistryAuthGatewayAppListResponse>(
+      appendQueryToPath(authGatewayConfig.appsPath, params),
       { method: "GET" },
     );
 
@@ -1422,10 +1633,18 @@ async function loadAuthGatewayApps(keepSelection = false): Promise<void> {
 }
 
 async function loadAuthGatewayApp(slug: string): Promise<void> {
+  if (!isAuthGatewayConfigured()) {
+    setToast("Auth gateway backend is not configured; unable to load auth app details.", "info");
+    return;
+  }
+
   try {
-    const response = await requestMfeRegistryJson<unknown>(`/api/auth/apps/${encodeURIComponent(slug)}`, {
-      method: "GET",
-    });
+    const response = await requestAuthGatewayJson<unknown>(
+      resolveAuthGatewayTemplate(authGatewayConfig.appPath, { slug }),
+      {
+        method: "GET",
+      },
+    );
     const normalized = normalizeAuthGatewayApp(response);
     const next = authGatewayApps.findIndex((entry) => entry.slug === normalized.slug);
     if (next >= 0) {
@@ -1442,9 +1661,13 @@ async function loadAuthGatewayApp(slug: string): Promise<void> {
 }
 
 async function upsertAuthGatewayApp(payload: RegistryAuthGatewayAppUpsertPayload): Promise<RegistryAuthGatewayApp> {
+  if (!isAuthGatewayConfigured()) {
+    throw new Error("Auth gateway backend is not configured.");
+  }
+
   const headers = buildAuthHeaders(await readShellAuthTokenWithRetry());
-  const response = await requestMfeRegistryJson<RegistryAuthGatewayAppUpsertResponse>(
-    "/v1/auth/apps/upsert",
+  const response = await requestAuthGatewayJson<RegistryAuthGatewayAppUpsertResponse>(
+    authGatewayConfig.upsertPath,
     {
       method: "POST",
       headers: {
@@ -1510,6 +1733,11 @@ async function upsertAuthGatewayAppFromForm(form: HTMLFormElement): Promise<void
 }
 
 async function setAuthGatewayAppEnabled(app: RegistryAuthGatewayApp, nextEnabled: boolean): Promise<void> {
+  if (!isAuthGatewayConfigured()) {
+    setToast("Auth gateway backend is not configured; cannot update auth app.", "info");
+    return;
+  }
+
   try {
     const baseUrls = app.base_urls.length > 0 ? app.base_urls : [app.base_url];
     const payload: RegistryAuthGatewayAppUpsertPayload = {
@@ -2753,9 +2981,12 @@ export function mountInternalOperationsMfe(
   appRoot.style.padding = "0";
 
   setModuleRegistryConfigFromProps(rawProps);
+  setAuthGatewayConfigFromProps(rawProps);
   render();
   void loadMfeCatalog(true);
-  void loadAuthGatewayApps(true);
+  if (isAuthGatewayConfigured()) {
+    void loadAuthGatewayApps(true);
+  }
   return {
     unmount() {
       if (mfeSearchDebounceHandle !== null) {
@@ -2768,6 +2999,7 @@ export function mountInternalOperationsMfe(
         appRoot.innerHTML = "";
       }
       persistMfeRegistryConfig();
+      persistAuthGatewayConfig();
     },
   };
 }
