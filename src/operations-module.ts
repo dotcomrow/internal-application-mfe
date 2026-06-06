@@ -1,6 +1,7 @@
 import { mountInternalOperationsMfe } from "../preview/main";
 import type { InternalOperationsAppHandle } from "../preview/main";
-import type { ModuleAsyncConfig, ModuleContext, ModuleFactory, ModuleRuntime } from "./contracts";
+import { INTERNAL_OPERATIONS_UI_STYLES } from "../preview/styles";
+import type { CmsModuleStyleSpec, ModuleAsyncConfig, ModuleContext, ModuleFactory, ModuleRuntime } from "./contracts";
 
 type ModuleRecord = Record<string, unknown>;
 
@@ -83,6 +84,10 @@ const defaultAsyncConfig: MfeOperationsAsyncConfig = {
     orderingKey: "instance_id",
   },
 };
+
+export function getStyles(): CmsModuleStyleSpec[] {
+  return [{ kind: "inline", css: INTERNAL_OPERATIONS_UI_STYLES }];
+}
 
 function asRecord(value: unknown): ModuleRecord | null {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {

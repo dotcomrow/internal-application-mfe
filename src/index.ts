@@ -1,6 +1,12 @@
 import { buildEnvDefaults } from "./build-env";
 import { MODULE_KEY, MODULE_VERSION } from "./constants";
-import { createCmsModuleDefinition, cmsModuleDefinition, mount, resolveHostProps } from "./host-adapter";
+import {
+  createCmsModuleDefinition,
+  cmsModuleDefinition,
+  getStyles,
+  mount,
+  resolveHostProps,
+} from "./host-adapter";
 import { moduleDefinition } from "./manifest";
 import { createModule, normalizeAsyncConfig, resolveChatProps } from "./operations-module";
 
@@ -20,6 +26,7 @@ type GlobalRegistryEntry = {
   cmsModuleDefinition: typeof cmsModuleDefinition;
   mount: typeof mount;
   moduleDefinition: typeof moduleDefinition;
+  getStyles: typeof getStyles;
   resolveHostProps: typeof resolveHostProps;
   resolveChatProps: typeof resolveChatProps;
   normalizeAsyncConfig: typeof normalizeAsyncConfig;
@@ -54,6 +61,7 @@ globalScope.SuncoastMfeRegistry[MODULE_KEY] = {
   createModule,
   createCmsModuleDefinition,
   cmsModuleDefinition,
+  getStyles,
   mount,
   moduleDefinition,
   resolveHostProps,
@@ -90,6 +98,7 @@ export {
   createCmsModuleDefinition,
   cmsModuleDefinition,
   moduleDefinition,
+  getStyles,
   mount,
   normalizeAsyncConfig,
   resolveChatProps,

@@ -7,6 +7,7 @@ import {
 import type { CmsModuleDefinition, CmsModuleMountContext, ModuleAsyncConfig } from "./contracts";
 import {
   createModule,
+  getStyles,
   normalizeAsyncConfig,
   resolveChatProps,
 } from "./operations-module";
@@ -46,6 +47,7 @@ export function createCmsModuleDefinition(moduleKey = MODULE_KEY): CmsModuleDefi
     provider: MODULE_PROVIDER,
     componentType: MODULE_COMPONENT_TYPE,
     supportsAsyncConfig: false,
+    getStyles,
     resolveProps: resolveHostProps,
     mount: async (context: CmsModuleMountContext) => {
       const normalizedProps = resolveHostProps(context.props);

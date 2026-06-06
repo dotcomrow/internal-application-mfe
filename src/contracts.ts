@@ -92,6 +92,13 @@ export type ModuleFactory = (ctx: ModuleContext) => ModuleRuntime;
 
 export type CmsModuleProps = Record<string, unknown>;
 
+export type CmsModuleStyleSpec = {
+  kind: "inline" | "url";
+  css?: string;
+  url?: string;
+  media?: string;
+};
+
 export type CmsModuleMountContext = {
   element: HTMLElement;
   moduleKey: string;
@@ -116,6 +123,7 @@ export type CmsModuleDefinition = {
   componentType: string;
   supportsAsyncConfig: boolean;
   resolveProps?: (rawProps: unknown) => CmsModuleProps;
+  getStyles?: () => CmsModuleStyleSpec[];
   mount: (
     context: CmsModuleMountContext,
   ) => void | (() => void) | Promise<void | (() => void)>;

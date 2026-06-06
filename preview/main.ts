@@ -1,8 +1,6 @@
 // Internal operations shell for the internal-application-mfe workspace.
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
-import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
-
 type ViewId = "overview" | "auth-gateways" | "mfe-management" | "settings";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
@@ -158,37 +156,6 @@ const AUTH_APP_FILTERS: AuthAppFilter[] = ["all", "enabled", "disabled"];
 const MFE_LIST_LIMIT = 250;
 const AUTH_APP_LIST_LIMIT = 500;
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
-const INTERNAL_OPERATION_STYLES_ID = "internal-operations-mfe-styles";
-const INTERNAL_OPS_THEME_LIGHT: Record<string, string> = {
-  "--app-bg": "#f5f7fb",
-  "--app-surface": "#ffffff",
-  "--app-surface-2": "#f8fafc",
-  "--app-border": "#d5dcef",
-  "--app-text": "#0f172a",
-  "--app-muted": "#64748b",
-  "--app-brand": "#1f5de7",
-  "--app-brand-weak": "#dbeafe",
-  "--app-brand-strong": "#1d4ed8",
-  "--app-success": "#166534",
-  "--app-warning": "#b45309",
-  "--app-error": "#b91c1c",
-  "--app-shadow": "0 8px 30px rgb(15 23 42 / 0.08)",
-};
-const INTERNAL_OPS_THEME_DARK: Record<string, string> = {
-  "--app-bg": "#070d18",
-  "--app-surface": "#0f172a",
-  "--app-surface-2": "#111827",
-  "--app-border": "#334155",
-  "--app-text": "#e2e8f0",
-  "--app-muted": "#94a3b8",
-  "--app-brand": "#60a5fa",
-  "--app-brand-weak": "rgba(96, 165, 250, 0.18)",
-  "--app-brand-strong": "#3b82f6",
-  "--app-success": "#4ade80",
-  "--app-warning": "#f59e0b",
-  "--app-error": "#f87171",
-  "--app-shadow": "0 10px 30px rgb(2 6 23 / 0.35)",
-};
 
 const nowStamp = () => new Date().toISOString();
 const formatStamp = (value: string): string => {
@@ -633,96 +600,10 @@ let toastState: { message: string; tone: "info" | "error" | "success" } = {
   message: "Loading operations workspace...",
   tone: "info",
 };
-let injectedStyleElement: HTMLStyleElement | null = null;
-let styleInstanceCount = 0;
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
-}
-
-function setFallbackThemeVariables(target: HTMLElement): void {
-  const rootElement = document.documentElement;
-  const hostMode = String(rootElement?.getAttribute("data-theme-mode-resolved") || "").toLowerCase();
-  const preferDark =
-    hostMode === "dark" ||
-    (hostMode !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const variables = preferDark ? INTERNAL_OPS_THEME_DARK : INTERNAL_OPS_THEME_LIGHT;
-  for (const [name, value] of Object.entries(variables)) {
-    target.style.setProperty(name, value);
-  }
-}
-
-function ensureStylesInjected(): void {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", ensureStylesInjected, { once: true });
-    return;
-  }
-
-  const styleContainer: Document | ShadowRoot | null = appRoot
-    ? appRoot.getRootNode() as Document | ShadowRoot
-    : document;
-
-  if (appRoot instanceof HTMLElement) {
-    setFallbackThemeVariables(appRoot);
-  }
-
-  if (styleContainer instanceof ShadowRoot) {
-    if (injectedStyleElement && injectedStyleElement.isConnected) {
-      styleInstanceCount += 1;
-      return;
-    }
-
-    const existing = styleContainer.querySelector(`#${INTERNAL_OPERATION_STYLES_ID}`);
-    if (existing instanceof HTMLStyleElement) {
-      injectedStyleElement = existing;
-      styleInstanceCount += 1;
-      return;
-    }
-
-    const shadowStyle = document.createElement("style");
-    shadowStyle.id = INTERNAL_OPERATION_STYLES_ID;
-    shadowStyle.textContent = INTERNAL_OPERATIONS_UI_STYLES;
-    styleContainer.append(shadowStyle);
-    injectedStyleElement = shadowStyle;
-    styleInstanceCount = 1;
-    return;
-  }
-
-  const head = document.head;
-  if (!head) {
-    return;
-  }
-
-  if (injectedStyleElement && injectedStyleElement.isConnected) {
-    styleInstanceCount += 1;
-    return;
-  }
-
-  const existing = document.getElementById(INTERNAL_OPERATION_STYLES_ID);
-  if (existing instanceof HTMLStyleElement) {
-    injectedStyleElement = existing;
-    styleInstanceCount += 1;
-    return;
-  }
-
-  const styleNode = document.createElement("style");
-  styleNode.id = INTERNAL_OPERATION_STYLES_ID;
-  styleNode.textContent = INTERNAL_OPERATIONS_UI_STYLES;
-  head.appendChild(styleNode);
-  injectedStyleElement = styleNode;
-  styleInstanceCount = 1;
-}
-
-function removeStylesIfUnused(): void {
-  if (styleInstanceCount > 0) {
-    styleInstanceCount -= 1;
-  }
-  if (styleInstanceCount !== 0 || !injectedStyleElement) {
-    return;
-  }
-  injectedStyleElement.remove();
-  injectedStyleElement = null;
 }
 
 export type InternalOperationsAppHandle = {
@@ -2644,7 +2525,6 @@ export function mountInternalOperationsMfe(
     appRoot.id = "app";
   }
 
-  ensureStylesInjected();
   setModuleRegistryConfigFromProps(rawProps);
   render();
   void loadMfeCatalog(true);
@@ -2657,7 +2537,6 @@ export function mountInternalOperationsMfe(
       }
       mfeListLoading = false;
       authGatewayAppsLoading = false;
-      removeStylesIfUnused();
       if (appRoot) {
         appRoot.innerHTML = "";
       }
