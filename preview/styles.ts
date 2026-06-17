@@ -119,7 +119,7 @@ body {
   right: 0 !important;
   bottom: 0 !important;
   top: auto !important;
-  z-index: 999;
+  z-index: 2147483000;
   width: 100%;
   min-width: 100%;
   max-width: 100%;
@@ -133,7 +133,8 @@ body {
   scroll-behavior: smooth;
   scroll-snap-type: x proximity;
   -ms-overflow-style: none;
-  padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom));
+  min-height: calc(4.55rem + env(safe-area-inset-bottom));
+  padding: 0.42rem 0.55rem calc(0.42rem + env(safe-area-inset-bottom));
   background: var(--function-nav-bg);
   border-top: 1px solid var(--app-border);
   box-shadow: 0 -6px 16px rgb(0 0 0 / 10%);
@@ -142,7 +143,6 @@ body {
   touch-action: pan-x;
   scrollbar-width: none;
   box-sizing: border-box;
-  transform: translateZ(0);
   pointer-events: auto !important;
 }
 .function-nav--touch::-webkit-scrollbar {
@@ -157,27 +157,31 @@ body {
 }
 
 .app-shell--touch {
-  padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+  padding-bottom: 0;
+}
+.app-shell--touch .page-content {
+  padding-bottom: calc(5.85rem + env(safe-area-inset-bottom));
 }
 
 .function-nav--desktop {
-  width: 100%;
+  width: auto;
   display: flex;
   justify-content: flex-end;
-  margin: 0 0 0.5rem;
+  justify-self: end;
+  margin: 0 0 0.35rem auto;
 }
 .function-selector {
   border: 1px solid var(--app-border);
   background: var(--app-surface);
-  border-radius: 11px;
-  padding: 0.42rem 0.58rem;
+  border-radius: 8px;
+  padding: 0.24rem 0.34rem;
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  box-shadow: var(--app-shadow);
+  gap: 0.32rem;
+  box-shadow: none;
 }
 .function-selector__label {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   color: var(--app-muted);
   white-space: nowrap;
 }
@@ -185,10 +189,12 @@ body {
   border: 1px solid transparent;
   background: var(--app-surface);
   color: var(--app-text);
-  border-radius: 8px;
-  padding: 0.28rem 2rem 0.28rem 0.55rem;
-  min-width: 12rem;
-  max-width: 20rem;
+  border-radius: 7px;
+  padding: 0.18rem 1.55rem 0.18rem 0.38rem;
+  min-width: 8.75rem;
+  max-width: 12rem;
+  min-height: 1.85rem;
+  font-size: 0.84rem;
 }
 .function-selector__select:focus-visible {
   outline: 2px solid var(--app-brand-strong);
@@ -551,8 +557,8 @@ a.secondary:hover {
   .function-nav--touch {
     display: flex;
   }
-  .page-content {
-    padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+  .app-shell--touch .page-content {
+    padding-bottom: calc(5.85rem + env(safe-area-inset-bottom));
   }
 }
 @media (hover: hover) and (pointer: fine) {

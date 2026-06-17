@@ -727,6 +727,7 @@ if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
 }
 
 const PREVIEW_STYLE_TAG_ID = "internal-operations-mfe-styles";
+const TOUCH_NAV_PORTAL_ID = "internal-operations-touch-nav";
 const SHELL_AUTH_TOKEN_STORAGE_KEYS: string[] = [
   "suncoast.auth.access_token",
   "suncoast.auth.token",
@@ -2076,6 +2077,7 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
   }
 
   return createElement("nav", (nav) => {
+    nav.id = TOUCH_NAV_PORTAL_ID;
     nav.className = "function-nav function-nav--touch";
     for (const item of NAV_ITEMS) {
       const active = item.id === state.activeView;
@@ -2105,6 +2107,18 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
       );
     }
   });
+}
+
+function removeTouchNavigationPortal(): void {
+  const existing = document.getElementById(TOUCH_NAV_PORTAL_ID);
+  if (existing) {
+    existing.remove();
+  }
+}
+
+function mountTouchNavigationPortal(navigation: HTMLElement): void {
+  removeTouchNavigationPortal();
+  document.body.append(navigation);
 }
 
 function createCountBadge(value: number): HTMLElement {
@@ -3169,6 +3183,7 @@ function render(): void {
   if (!appRoot) {
     return;
   }
+  removeTouchNavigationPortal();
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
   const toast = createElement("div", (toastNode) => {
@@ -3188,11 +3203,7 @@ function render(): void {
         contentContainer.append(createContent());
       });
 
-      if (navMode === "touch") {
-        shell.append(navigation, content, toast);
-      } else {
-        shell.append(content, toast);
-      }
+      shell.append(content, toast);
       if (navMode === "touch") {
         shell.classList.add("app-shell--touch");
       } else {
@@ -3200,6 +3211,10 @@ function render(): void {
       }
     }),
   );
+
+  if (navMode === "touch") {
+    mountTouchNavigationPortal(navigation);
+  }
 }
 
 export function mountInternalOperationsMfe(
@@ -3246,6 +3261,7 @@ export function mountInternalOperationsMfe(
       }
       mfeListLoading = false;
       authGatewayAppsLoading = false;
+      removeTouchNavigationPortal();
       if (appRoot) {
         appRoot.innerHTML = "";
       }
