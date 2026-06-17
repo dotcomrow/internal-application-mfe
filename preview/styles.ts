@@ -166,9 +166,9 @@ body {
 .function-nav--desktop {
   width: auto;
   display: flex;
-  justify-content: flex-end;
-  justify-self: end;
-  margin: 0 0 0.35rem auto;
+  justify-content: flex-start;
+  justify-self: start;
+  margin: 0 auto 0.35rem 0;
 }
 .function-selector {
   border: 1px solid var(--app-border);
@@ -179,6 +179,8 @@ body {
   align-items: center;
   gap: 0.32rem;
   box-shadow: none;
+  width: 12.2rem;
+  max-width: min(12.2rem, calc(100vw - 1.4rem));
 }
 .function-selector__label {
   font-size: 0.72rem;
@@ -191,10 +193,14 @@ body {
   color: var(--app-text);
   border-radius: 7px;
   padding: 0.18rem 1.55rem 0.18rem 0.38rem;
-  min-width: 8.75rem;
-  max-width: 12rem;
+  width: 8.3rem;
+  min-width: 0;
+  max-width: 8.3rem;
   min-height: 1.85rem;
   font-size: 0.84rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .function-selector__select:focus-visible {
   outline: 2px solid var(--app-brand-strong);
