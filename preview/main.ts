@@ -2040,35 +2040,52 @@ function buildStatusTag(value: "info" | "error" | "success"): string {
 
 function createNav(mode: FunctionNavigationMode): HTMLElement {
   if (mode === "desktop") {
+    const activeItem = NAV_ITEMS.find((item) => item.id === state.activeView) ?? NAV_ITEMS[0];
     return createElement("nav", (nav) => {
       nav.className = "function-nav function-nav--desktop";
       nav.append(
-        createElement("label", (wrapper) => {
+        createElement("details", (wrapper) => {
           wrapper.className = "function-selector";
           wrapper.append(
-            createElement("span", (label) => {
-              label.className = "function-selector__label";
-              label.textContent = "Function";
+            createElement("summary", (summary) => {
+              summary.className = "function-selector__summary";
+              summary.setAttribute("aria-label", "Select function");
+              summary.append(
+                createElement("span", (label) => {
+                  label.className = "function-selector__label";
+                  label.textContent = "Function";
+                }),
+                createElement("span", (value) => {
+                  value.className = "function-selector__value";
+                  value.textContent = activeItem.label;
+                }),
+                createElement("span", (indicator) => {
+                  indicator.className = "function-selector__indicator";
+                  indicator.textContent = "v";
+                  indicator.setAttribute("aria-hidden", "true");
+                }),
+              );
             }),
-            createElement("select", (select) => {
-              select.className = "function-selector__select";
-              select.setAttribute("aria-label", "Select function");
+            createElement("div", (menu) => {
+              menu.className = "function-selector__menu";
+              menu.setAttribute("role", "menu");
               for (const item of NAV_ITEMS) {
-                select.append(
-                  createElement("option", (option) => {
-                    option.value = item.id;
-                    option.textContent = item.label;
-                    option.selected = item.id === state.activeView;
+                menu.append(
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = `function-selector__option${item.id === state.activeView ? " function-selector__option--active" : ""}`;
+                    button.setAttribute("role", "menuitem");
+                    if (item.id === state.activeView) {
+                      button.setAttribute("aria-current", "page");
+                    }
+                    button.textContent = item.label;
+                    button.addEventListener("click", () => {
+                      wrapper.removeAttribute("open");
+                      setView(item.id);
+                    });
                   }),
                 );
               }
-
-              select.addEventListener("change", () => {
-                const nextView = select.value;
-                if (isView(nextView)) {
-                  setView(nextView);
-                }
-              });
             }),
           );
         }),

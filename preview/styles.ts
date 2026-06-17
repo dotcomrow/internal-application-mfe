@@ -174,40 +174,91 @@ body {
   border: 1px solid var(--app-border);
   background: var(--app-surface);
   border-radius: 8px;
-  padding: 0.24rem 0.34rem;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.32rem;
+  display: block;
   box-shadow: none;
   width: 12.2rem;
   max-width: min(12.2rem, calc(100vw - 1.4rem));
   height: 2.35rem;
+  position: relative;
+}
+.function-selector__summary {
+  align-items: center;
+  cursor: pointer;
+  display: grid;
+  gap: 0.32rem;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  height: 2.35rem;
+  list-style: none;
+  padding: 0 0.48rem;
+}
+.function-selector__summary::-webkit-details-marker {
+  display: none;
 }
 .function-selector__label {
   font-size: 0.72rem;
   color: var(--app-muted);
   white-space: nowrap;
 }
-.function-selector__select {
-  border: 1px solid transparent;
-  background: var(--app-surface);
+.function-selector__value {
   color: var(--app-text);
-  border-radius: 7px;
-  padding: 0.18rem 1.55rem 0.18rem 0.38rem;
-  width: 8.3rem;
-  min-width: 0;
-  max-width: 8.3rem;
-  height: 1.85rem;
-  min-height: 1.85rem;
-  max-height: 1.85rem;
   font-size: 0.84rem;
+  font-weight: 650;
   line-height: 1.1;
-  flex: 0 0 8.3rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.function-selector__select:focus-visible {
+.function-selector__indicator {
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  line-height: 1;
+}
+.function-selector[open] .function-selector__indicator {
+  transform: rotate(180deg);
+}
+.function-selector__menu {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  box-shadow: var(--app-shadow);
+  display: grid;
+  gap: 0.12rem;
+  left: 0;
+  margin-top: 0.24rem;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 0.28rem;
+  position: absolute;
+  top: 100%;
+  width: 12.2rem;
+  z-index: 50;
+}
+.function-selector__option {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--app-text);
+  display: flex;
+  font-size: 0.82rem;
+  font-weight: 600;
+  justify-content: flex-start;
+  line-height: 1.1;
+  min-height: 1.85rem;
+  overflow: hidden;
+  padding: 0.38rem 0.48rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+.function-selector__option:hover,
+.function-selector__option--active {
+  background: var(--app-brand-weak);
+  color: var(--app-text);
+}
+.function-selector__summary:focus-visible,
+.function-selector__option:focus-visible {
   outline: 2px solid var(--app-brand-strong);
   outline-offset: 2px;
 }
