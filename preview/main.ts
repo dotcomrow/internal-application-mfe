@@ -1510,8 +1510,8 @@ function createIdempotencyKey(prefix: string): string {
 
     const normalizedItems = asArray(response.items).map(normalizeMfeEntry);
     state.mfeCatalog = normalizedItems;
-    if (!keepSelection && !mfeRegistryConfig.selectedModuleKey) {
-      mfeRegistryConfig.selectedModuleKey = response.items[0]?.module_key ?? null;
+    if (!keepSelection) {
+      mfeRegistryConfig.selectedModuleKey = null;
     }
 
     if (mfeRegistryConfig.selectedModuleKey) {
@@ -1603,8 +1603,12 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
       throw new Error("manifest_url or manifest_file is required.");
     }
 
+    const authToken = await readShellAuthTokenWithRetry();
+    if (!authToken) {
+      throw new Error("Sign in required to publish modules.");
+    }
+    const headers = buildAuthHeaders(authToken);
     let response: unknown;
-    const headers = buildAuthHeaders(await readShellAuthTokenWithRetry());
     const requestId = idempotencyKey.trim() || createIdempotencyKey("publish");
 
     if (useMultipart) {
@@ -1691,6 +1695,7 @@ async function promoteMfeVersion(
   moduleVersion: string,
   sourceChannel: PublishChannel,
   targetChannel: PublishChannel,
+  authToken?: string,
 ): Promise<void> {
   if (!moduleKey || !moduleVersion) {
     setToast("Missing promotion identifiers.", "error");
@@ -1698,23 +1703,36 @@ async function promoteMfeVersion(
   }
 
   try {
-    const response = await requestMfeRegistryJson<Record<string, unknown>>(
-      "/v1/modules/promote",
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json",
-          "x-idempotency-key": createIdempotencyKey("promote"),
-        },
-        body: JSON.stringify({
-          module_key: moduleKey,
-          module_version: moduleVersion,
-          source_channel: sourceChannel,
-          target_channel: targetChannel,
-        }),
-      },
-    );
+    const resolvedAuthToken = authToken || (await readShellAuthTokenWithRetry());
+    if (!resolvedAuthToken) {
+      throw new Error("Sign in required to publish modules.");
+    }
+
+    const headers = new Headers(buildAuthHeaders(resolvedAuthToken));
+    headers.set("content-type", "application/json");
+    headers.set("accept", "application/json");
+    headers.set("x-idempotency-key", createIdempotencyKey("promote"));
+
+    const responsePayload = await fetch(buildRegistryUrl("/v1/modules/promote"), {
+      method: "POST",
+      credentials: "omit",
+      headers,
+      body: JSON.stringify({
+        module_key: moduleKey,
+        module_version: moduleVersion,
+        source_channel: sourceChannel,
+        target_channel: targetChannel,
+      }),
+    });
+
+    const responseText = await responsePayload.text();
+    const response = parseJsonPayload(responseText);
+    if (response === null) {
+      throw new Error(`Request failed with non-JSON response (${responsePayload.status}).`);
+    }
+    if (!responsePayload.ok) {
+      throw new Error(extractErrorMessage(response, `Failed to promote module (${responsePayload.status}).`));
+    }
 
     setToast(`Promoted ${moduleKey}@${moduleVersion} (${sourceChannel} -> ${targetChannel}).`, "success");
     await loadMfeCatalog(true);
@@ -3025,15 +3043,6 @@ function createMfeManagementPage(): HTMLElement {
                           void loadMfeDetails(module.module_key, true);
                         });
                       }),
-                      createElement("button", (button) => {
-                        button.type = "button";
-                        button.className = "secondary";
-                        button.textContent = "Copy key";
-                        button.addEventListener("click", () => {
-                          void navigator.clipboard?.writeText(module.module_key);
-                          setToast(`Copied ${module.module_key} to clipboard`, "success");
-                        });
-                      }),
                     );
                   }),
                 );
@@ -3162,8 +3171,16 @@ function createMfeManagementPage(): HTMLElement {
             button.type = "button";
             button.className = "secondary";
             button.textContent = "Publish to prod";
-            button.addEventListener("click", () => {
-              void promoteMfeVersion(version.module_key, version.module_version, "preview", "prod");
+            button.addEventListener("click", async () => {
+              if (!window.confirm(`Publish ${version.module_key}@${version.module_version} to production?`)) {
+                return;
+              }
+              const token = await readShellAuthTokenWithRetry();
+              if (!token) {
+                setToast("Sign in required to publish to prod.", "error");
+                return;
+              }
+              void promoteMfeVersion(version.module_key, version.module_version, "preview", "prod", token);
             });
           })
         );
