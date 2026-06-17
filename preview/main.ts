@@ -2057,7 +2057,7 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
                 select.append(
                   createElement("option", (option) => {
                     option.value = item.id;
-                    option.textContent = `${item.icon} ${item.label}`;
+                    option.textContent = item.label;
                     option.selected = item.id === state.activeView;
                   }),
                 );

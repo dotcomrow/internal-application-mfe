@@ -181,6 +181,7 @@ body {
   box-shadow: none;
   width: 12.2rem;
   max-width: min(12.2rem, calc(100vw - 1.4rem));
+  height: 2.35rem;
 }
 .function-selector__label {
   font-size: 0.72rem;
@@ -196,8 +197,12 @@ body {
   width: 8.3rem;
   min-width: 0;
   max-width: 8.3rem;
+  height: 1.85rem;
   min-height: 1.85rem;
+  max-height: 1.85rem;
   font-size: 0.84rem;
+  line-height: 1.1;
+  flex: 0 0 8.3rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
