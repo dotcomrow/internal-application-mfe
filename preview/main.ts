@@ -788,6 +788,13 @@ function getCspStyleNonce(): string | null {
   return null;
 }
 
+const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
+type FunctionNavigationMode = "touch" | "desktop";
+
+let cachedShellNavigationMode: FunctionNavigationMode | null = null;
+let runtimeProfileListener: (() => void) | null = null;
+let runtimeProfileListenerCount = 0;
+
 type SuncoastShellAuth = {
   isLoggedIn?: boolean;
   accessToken?: string;
@@ -798,6 +805,14 @@ type SuncoastShellAuth = {
 };
 
 type SuncoastShellRuntime = {
+  getFunctionNavigationMode?: () => unknown;
+  functionProfile?: {
+    navigationMode?: unknown;
+  };
+  functionNavigationProfile?: {
+    navigationMode?: unknown;
+  };
+  navigationMode?: unknown;
   getDeviceProfile?: () => unknown;
   getDisplayProfile?: () => unknown;
   deviceProfile?: unknown;
@@ -817,35 +832,6 @@ type SuncoastShellRuntime = {
   };
 };
 
-type RuntimeDeviceProfile = {
-  asOf?: number;
-  isTouchDevice: boolean;
-  hasFinePointer: boolean;
-  hasCoarsePointer: boolean;
-  hasHover: boolean;
-  maxTouchPoints: number;
-  hasAnyPointerFine?: boolean;
-  hasAnyPointerCoarse?: boolean;
-  viewportWidth: number;
-  viewportHeight: number;
-  screenWidth: number;
-  screenHeight: number;
-  orientation: "portrait" | "landscape" | "unknown";
-  pointerMode?: "fine" | "coarse" | "none" | "mixed" | "unknown";
-  os?: {
-    browser?: string;
-    platform?: string;
-    userAgent?: string;
-    isIos?: boolean;
-    isAndroid?: boolean;
-  };
-};
-
-const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
-let cachedShellDeviceProfile: RuntimeDeviceProfile | null = null;
-let runtimeProfileListener: (() => void) | null = null;
-let runtimeProfileListenerCount = 0;
-
 function safeCallValue(value: unknown, receiver: unknown): unknown {
   if (typeof value !== "function") {
     return undefined;
@@ -855,89 +841,6 @@ function safeCallValue(value: unknown, receiver: unknown): unknown {
   } catch {
     return undefined;
   }
-}
-
-function asBoolean(value: unknown, fallback = false): boolean {
-  if (typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "string") {
-    const lowered = value.toLowerCase();
-    if (lowered === "true" || lowered === "1") {
-      return true;
-    }
-    if (lowered === "false" || lowered === "0") {
-      return false;
-    }
-  }
-  return fallback;
-}
-
-function asNumber(value: unknown, fallback = 0): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string") {
-    const parsed = Number.parseFloat(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return fallback;
-}
-
-function normalizeOrientation(raw: unknown): "portrait" | "landscape" | "unknown" {
-  if (raw === "portrait") {
-    return "portrait";
-  }
-  if (raw === "landscape") {
-    return "landscape";
-  }
-  return "unknown";
-}
-
-function normalizeRuntimeProfile(rawProfile: unknown): RuntimeDeviceProfile | null {
-  if (!rawProfile || typeof rawProfile !== "object" || Array.isArray(rawProfile)) {
-    return null;
-  }
-
-  const source = rawProfile as Record<string, unknown>;
-  const device = asRecord(source.device);
-  const viewport = asRecord(source.viewport);
-  const screen = asRecord(source.screen);
-
-  const isTouchDevice = asBoolean(device?.isTouchDevice || source.isTouchDevice, false);
-  const hasFinePointer = asBoolean(device?.hasFinePointer || source.hasFinePointer, false);
-  const hasCoarsePointer = asBoolean(device?.hasCoarsePointer || source.hasCoarsePointer, false);
-  const hasHover = asBoolean(device?.hasHover || source.hasHover, false);
-  const maxTouchPoints = asNumber(device?.maxTouchPoints || source.maxTouchPoints, 0);
-
-  const normalized: RuntimeDeviceProfile = {
-    isTouchDevice,
-    hasFinePointer,
-    hasCoarsePointer,
-    hasHover,
-    maxTouchPoints,
-    hasAnyPointerFine: asBoolean(device?.hasAnyPointerFine, false),
-    hasAnyPointerCoarse: asBoolean(device?.hasAnyPointerCoarse, false),
-    viewportWidth: asNumber(viewport?.width || source.viewportWidth, Math.max(0, window.innerWidth)),
-    viewportHeight: asNumber(viewport?.height || source.viewportHeight, Math.max(0, window.innerHeight)),
-    screenWidth: asNumber(screen?.width || source.screenWidth, Math.max(0, window.screen.width)),
-    screenHeight: asNumber(screen?.height || source.screenHeight, Math.max(0, window.screen.height)),
-    orientation: normalizeOrientation((viewport as { orientation?: string }).orientation || source.orientation),
-    pointerMode: asString(source.pointerMode) as RuntimeDeviceProfile["pointerMode"] | undefined,
-    os: asRecord(source.os) ?? undefined,
-    asOf: asNumber(source.asOf, Date.now()),
-  };
-
-  if (!normalized.asOf) {
-    normalized.asOf = Date.now();
-  }
-
-  if (normalized.hasFinePointer || normalized.hasCoarsePointer || normalized.maxTouchPoints > 0) {
-    return normalized;
-  }
-  return normalized;
 }
 
 function readShellAuthToken(): string {
@@ -1011,7 +914,54 @@ function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<st
   });
 }
 
-function buildFallbackDeviceProfile(): RuntimeDeviceProfile {
+function readShellNavigationMode(): FunctionNavigationMode {
+  if (typeof window === "undefined") {
+    return "touch";
+  }
+  if (cachedShellNavigationMode) {
+    return cachedShellNavigationMode;
+  }
+
+  const shellGlobal = window as {
+    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
+  };
+  const runtime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
+  const shellMethodMode = coerceFunctionNavigationMode(safeCallValue(runtime?.getFunctionNavigationMode, runtime));
+  if (shellMethodMode) {
+    cachedShellNavigationMode = shellMethodMode;
+    return shellMethodMode;
+  }
+
+  const shellProfile = asRecord(runtime?.functionProfile) || asRecord(runtime?.functionNavigationProfile);
+  const shellModeFromProfile = coerceFunctionNavigationMode(shellProfile?.navigationMode);
+  if (shellModeFromProfile) {
+    cachedShellNavigationMode = shellModeFromProfile;
+    return shellModeFromProfile;
+  }
+
+  const directRuntimeMode = coerceFunctionNavigationMode(runtime?.navigationMode);
+  if (directRuntimeMode) {
+    cachedShellNavigationMode = directRuntimeMode;
+    return directRuntimeMode;
+  }
+
+  const fallbackMode = getSimpleFallbackNavigationMode();
+  cachedShellNavigationMode = fallbackMode;
+  return fallbackMode;
+}
+
+function coerceFunctionNavigationMode(value: unknown): FunctionNavigationMode | null {
+  const normalized = asString(value).toLowerCase();
+  if (normalized === "desktop") {
+    return "desktop";
+  }
+  if (normalized === "touch") {
+    return "touch";
+  }
+  return null;
+}
+
+function getSimpleFallbackNavigationMode(): FunctionNavigationMode {
   const hasFinePointer =
     typeof window !== "undefined" &&
     "matchMedia" in window &&
@@ -1024,91 +974,30 @@ function buildFallbackDeviceProfile(): RuntimeDeviceProfile {
     typeof window !== "undefined" &&
     "matchMedia" in window &&
     window.matchMedia("(hover: hover)").matches;
-
-  const viewportWidth =
-    typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0;
-  const viewportHeight =
-    typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 0;
+  const maxTouchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0;
+  const width = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0;
   const isTouchDevice =
     (typeof navigator !== "undefined" &&
       ((navigator.maxTouchPoints || 0) > 0 ||
         ("ontouchstart" in window && "onTouchStart" in window) ||
         hasCoarsePointer)) ||
     false;
-
-  return {
-    isTouchDevice,
-    hasFinePointer: typeof window !== "undefined" ? hasFinePointer : false,
-    hasCoarsePointer: typeof window !== "undefined" ? hasCoarsePointer : false,
-    hasHover: typeof window !== "undefined" ? hasHover : false,
-    maxTouchPoints: typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0,
-    hasAnyPointerFine: false,
-    hasAnyPointerCoarse: hasCoarsePointer,
-    viewportWidth,
-    viewportHeight,
-    screenWidth: typeof window !== "undefined" ? window.screen.width : 0,
-    screenHeight: typeof window !== "undefined" ? window.screen.height : 0,
-    orientation: viewportWidth >= viewportHeight ? "landscape" : "portrait",
-    asOf: Date.now(),
-    os: {
-      browser:
-        typeof navigator !== "undefined"
-          ? navigator.userAgent
-          : "",
-      platform:
-        typeof navigator !== "undefined"
-          ? navigator.platform
-          : "",
-      userAgent:
-        typeof navigator !== "undefined"
-          ? navigator.userAgent
-          : "",
-      isIos:
-        typeof navigator !== "undefined"
-          ? /iphone|ipad|ipod/i.test(navigator.userAgent)
-          : false,
-      isAndroid:
-        typeof navigator !== "undefined"
-          ? /android/i.test(navigator.userAgent)
-          : false,
-    },
-  };
+  const touchAvailable = isTouchDevice || maxTouchPoints > 0 || hasCoarsePointer;
+  const smallViewport = width > 0 && width <= 768;
+  const likelyTouchInterface = touchAvailable || smallViewport;
+  const likelyMouseInterface = !likelyTouchInterface && hasFinePointer && hasHover;
+  if (likelyMouseInterface && !likelyTouchInterface) {
+    return "desktop";
+  }
+  return likelyTouchInterface ? "touch" : "desktop";
 }
 
-function readShellDeviceProfile(): RuntimeDeviceProfile {
-  if (typeof window === "undefined") {
-    return buildFallbackDeviceProfile();
-  }
-
-  if (cachedShellDeviceProfile) {
-    return cachedShellDeviceProfile;
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const runtime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-
-  const fromMethod = normalizeRuntimeProfile(safeCallValue(runtime?.getDeviceProfile, runtime))
-    || normalizeRuntimeProfile(safeCallValue(runtime?.getDisplayProfile, runtime));
-
-  if (fromMethod) {
-    cachedShellDeviceProfile = fromMethod;
-    return fromMethod;
-  }
-
-  const fromProfile = normalizeRuntimeProfile(runtime?.deviceProfile) || normalizeRuntimeProfile(runtime?.displayProfile);
-  if (fromProfile) {
-    cachedShellDeviceProfile = fromProfile;
-    return fromProfile;
-  }
-
-  cachedShellDeviceProfile = buildFallbackDeviceProfile();
-  return cachedShellDeviceProfile;
+function getFunctionNavigationMode(): FunctionNavigationMode {
+  return readShellNavigationMode();
 }
 
 function handleRuntimeDeviceProfileEvent(): void {
-  cachedShellDeviceProfile = null;
+  cachedShellNavigationMode = null;
   render();
 }
 
@@ -2148,13 +2037,46 @@ function buildStatusTag(value: "info" | "error" | "success"): string {
   return `toast toast--${value}`;
 }
 
-function createNav(): HTMLElement {
-  const profile = readShellDeviceProfile();
-  const shouldUseDesktopNav =
-    !profile.isTouchDevice && profile.hasFinePointer && profile.hasHover && profile.pointerMode !== "coarse";
+function createNav(mode: FunctionNavigationMode): HTMLElement {
+  if (mode === "desktop") {
+    return createElement("nav", (nav) => {
+      nav.className = "function-nav function-nav--desktop";
+      nav.append(
+        createElement("label", (wrapper) => {
+          wrapper.className = "function-selector";
+          wrapper.append(
+            createElement("span", (label) => {
+              label.className = "function-selector__label";
+              label.textContent = "Function";
+            }),
+            createElement("select", (select) => {
+              select.className = "function-selector__select";
+              select.setAttribute("aria-label", "Select function");
+              for (const item of NAV_ITEMS) {
+                select.append(
+                  createElement("option", (option) => {
+                    option.value = item.id;
+                    option.textContent = `${item.icon} ${item.label}`;
+                    option.selected = item.id === state.activeView;
+                  }),
+                );
+              }
+
+              select.addEventListener("change", () => {
+                const nextView = select.value;
+                if (isView(nextView)) {
+                  setView(nextView);
+                }
+              });
+            }),
+          );
+        }),
+      );
+    });
+  }
 
   return createElement("nav", (nav) => {
-    nav.className = `function-nav ${shouldUseDesktopNav ? "function-nav--desktop" : "function-nav--touch"}`;
+    nav.className = "function-nav function-nav--touch";
     for (const item of NAV_ITEMS) {
       const active = item.id === state.activeView;
       nav.append(
@@ -3248,22 +3170,34 @@ function render(): void {
     return;
   }
   appRoot.innerHTML = "";
+  const navMode = getFunctionNavigationMode();
   const toast = createElement("div", (toastNode) => {
     toastNode.className = `${buildStatusTag(toastState.tone)} toast`;
     toastNode.textContent = toastState.message;
   });
+  const navigation = createNav(navMode);
 
   appRoot.append(
     createElement("div", (shell) => {
       shell.className = "app-shell";
-      shell.append(
-        createNav(),
-        createElement("main", (contentContainer) => {
-          contentContainer.className = "page-content";
-          contentContainer.append(createContent());
-        }),
-        toast,
-      );
+      const content = createElement("main", (contentContainer) => {
+        contentContainer.className = "page-content";
+        if (navMode === "desktop") {
+          contentContainer.append(navigation);
+        }
+        contentContainer.append(createContent());
+      });
+
+      if (navMode === "touch") {
+        shell.append(navigation, content, toast);
+      } else {
+        shell.append(content, toast);
+      }
+      if (navMode === "touch") {
+        shell.classList.add("app-shell--touch");
+      } else {
+        shell.classList.remove("app-shell--touch");
+      }
     }),
   );
 }

@@ -86,8 +86,6 @@ body {
   navigation: `.function-nav {
   --function-nav-bg: color-mix(in srgb, var(--app-surface) 92%, var(--app-bg));
 
-  display: flex;
-  gap: 0.45rem;
   box-sizing: border-box;
   pointer-events: auto;
 }
@@ -116,11 +114,19 @@ body {
 
 .function-nav--touch {
   position: fixed !important;
-  inset: auto 0 0 0;
+  inset: auto 0 0 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
   z-index: 999;
   width: 100%;
   min-width: 100%;
   max-width: 100%;
+  margin: 0 !important;
+  display: flex;
+  gap: 0.45rem;
+  -webkit-overflow-scrolling: touch;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -134,10 +140,10 @@ body {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   touch-action: pan-x;
-  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   box-sizing: border-box;
   transform: translateZ(0);
+  pointer-events: auto !important;
 }
 .function-nav--touch::-webkit-scrollbar {
   display: none;
@@ -150,32 +156,43 @@ body {
   padding: 0.48rem 0.55rem 0.5rem;
 }
 
+.app-shell--touch {
+  padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+}
+
 .function-nav--desktop {
-  position: static !important;
-  grid-column: 1 / -1;
   width: 100%;
-  background: var(--app-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 12px;
-  padding: 0.48rem 0.55rem;
-  box-shadow: var(--app-shadow);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
+  justify-content: flex-end;
+  margin: 0 0 0.5rem;
 }
-.function-nav--desktop .nav-button {
-  flex: 0 0 auto;
-  min-width: unset;
-  max-width: none;
+.function-selector {
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  border-radius: 11px;
+  padding: 0.42rem 0.58rem;
+  display: inline-flex;
   align-items: center;
-  flex-direction: row;
-  gap: 0.35rem;
-  padding: 0.45rem 0.65rem;
-  margin: 0;
+  gap: 0.45rem;
+  box-shadow: var(--app-shadow);
 }
-.function-nav--desktop .nav-label {
-  font-size: 0.82rem;
-  line-height: 1.2;
+.function-selector__label {
+  font-size: 0.78rem;
+  color: var(--app-muted);
+  white-space: nowrap;
+}
+.function-selector__select {
+  border: 1px solid transparent;
+  background: var(--app-surface);
+  color: var(--app-text);
+  border-radius: 8px;
+  padding: 0.28rem 2rem 0.28rem 0.55rem;
+  min-width: 12rem;
+  max-width: 20rem;
+}
+.function-selector__select:focus-visible {
+  outline: 2px solid var(--app-brand-strong);
+  outline-offset: 2px;
 }
 .nav-icon {
   font-size: 0.93rem;
@@ -544,9 +561,6 @@ a.secondary:hover {
   }
 }
 @media (min-width: 760px) {
-  .function-nav {
-    display: flex;
-  }
   .grid-two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
