@@ -3144,7 +3144,9 @@ function createMfeManagementPage(): HTMLElement {
                       createElement("div", (versions) => {
                         versions.className = "record-meta";
                         for (const version of moduleDetails.versions) {
-                          versions.append(createVersionCard(version));
+                          versions.append(
+                            createVersionCard(version, moduleDetails.module.latest_version_prod),
+                          );
                         }
                         if (moduleDetails.versions.length === 0) {
                           versions.append(
@@ -3176,9 +3178,12 @@ function createMfeManagementPage(): HTMLElement {
 
   return section;
 
-  function createVersionCard(version: RegistryModuleVersion): HTMLElement {
+  function createVersionCard(version: RegistryModuleVersion, latestProdVersion: string | null): HTMLElement {
     const source = version.channel;
-    const canPublishToProd = source === "preview" && Boolean(version.module_key);
+    const canPublishToProd =
+      source === "preview" &&
+      Boolean(version.module_key) &&
+      version.module_version !== (latestProdVersion ?? "");
 
     return createElement("div", (card) => {
       card.className = "record-card";
