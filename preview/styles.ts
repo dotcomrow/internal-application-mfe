@@ -507,11 +507,24 @@ button:disabled {
   min-height: 0;
   padding-right: 0.2rem;
 }
+.module-browser-list--details-open {
+  max-height: 100%;
+}
+.module-browser-list--details-open .module-browser-list__items {
+  max-height: min(68rem, calc(100svh - 16rem));
+  min-height: 18rem;
+}
 .module-browser-list {
   min-height: 0;
   max-height: 100%;
   display: flex;
   flex-direction: column;
+}
+.version-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  justify-content: flex-start;
 }`,
 
   dialogs: `.publish-modal-backdrop {
@@ -635,6 +648,18 @@ a.secondary:hover {
   .toast {
     border: 0;
     box-shadow: none;
+  }
+
+  .version-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .version-actions .publish-button {
+    width: 100%;
+  }
+
+  .module-browser-list--details-open .module-browser-list__items {
+    max-height: calc(100svh - 15rem);
   }
 
   .function-nav .nav-button,

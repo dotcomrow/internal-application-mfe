@@ -3026,7 +3026,8 @@ function createMfeManagementPage(): HTMLElement {
       }),
 
       createElement("article", (listPanel) => {
-        listPanel.className = "record-card module-browser-list";
+        const isDetailMode = Boolean(selectedModuleKey);
+        listPanel.className = `record-card module-browser-list${isDetailMode ? " module-browser-list--details-open" : ""}`;
         listPanel.append(
           createElement("div", (listHeader) => {
             listHeader.className = "section-title-wrap";
@@ -3092,9 +3093,9 @@ function createMfeManagementPage(): HTMLElement {
                       }),
                     );
                   }),
-                  createElement("div", (actions) => {
-                    actions.className = "inline-actions";
-                    actions.append(
+                    createElement("div", (actions) => {
+                      actions.className = "inline-actions module-actions";
+                      actions.append(
                       createElement("button", (button) => {
                         button.type = "button";
                         button.textContent = detailsLoaded ? "Hide details" : "View details";
@@ -3218,14 +3219,14 @@ function createMfeManagementPage(): HTMLElement {
       });
 
       const actions = createElement("div", (actions) => {
-        actions.className = "inline-actions";
+        actions.className = "inline-actions version-actions";
       });
 
       if (canPublishToProd) {
         actions.append(
           createElement("button", (button) => {
             button.type = "button";
-            button.className = "secondary";
+            button.className = "secondary publish-button";
             button.textContent = "Publish to prod";
             button.addEventListener("click", () => {
               openPublishToProdDialog({
@@ -3340,10 +3341,37 @@ function createPublishToProdDialog(): HTMLElement | null {
   });
 }
 
+type MfeManagementScrollState = {
+  listScrollTop: number;
+  pageScrollTop: number;
+};
+
+function captureMfeManagementScrollState(): MfeManagementScrollState {
+  const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
+  const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
+  return {
+    listScrollTop: list?.scrollTop ?? 0,
+    pageScrollTop: pageContent?.scrollTop ?? 0,
+  };
+}
+
+function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
+  const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
+  const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
+
+  if (Number.isFinite(state.listScrollTop) && list) {
+    list.scrollTop = Math.max(0, Math.floor(state.listScrollTop));
+  }
+  if (Number.isFinite(state.pageScrollTop) && pageContent) {
+    pageContent.scrollTop = Math.max(0, Math.floor(state.pageScrollTop));
+  }
+}
+
 function render(): void {
   if (!appRoot) {
     return;
   }
+  const scrollState = captureMfeManagementScrollState();
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
   const toast = createElement("div", (toastNode) => {
@@ -3390,6 +3418,8 @@ function render(): void {
   if (publishDialog) {
     appRoot.append(publishDialog);
   }
+
+  restoreMfeManagementScrollState(scrollState);
 
   if (navMode === "touch") {
     if (!touchNavigation && navigation) {
