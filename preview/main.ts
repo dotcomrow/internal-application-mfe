@@ -772,7 +772,6 @@ let toastState: { message: string; tone: "info" | "error" | "success" } = {
   message: "Loading operations workspace...",
   tone: "info",
 };
-let touchNavScrollLeft = 0;
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
@@ -2173,6 +2172,7 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
         createElement("button", (button) => {
           button.type = "button";
           button.className = `nav-button bottom-nav-item${active ? " nav-button--active" : ""}`;
+          button.dataset.viewId = item.id;
           button.setAttribute("aria-pressed", String(active));
           if (active) {
             button.setAttribute("data-active", "true");
@@ -2204,10 +2204,24 @@ function removeTouchNavigationPortal(): void {
   }
 }
 
-function mountTouchNavigationPortal(navigation: HTMLElement, scrollLeft: number): void {
+function mountTouchNavigationPortal(navigation: HTMLElement): void {
   removeTouchNavigationPortal();
   document.body.append(navigation);
-  navigation.scrollLeft = Number.isFinite(scrollLeft) ? scrollLeft : 0;
+}
+
+function syncTouchNavigationActiveState(navigation: HTMLElement): void {
+  const buttons = navigation.querySelectorAll<HTMLButtonElement>(".nav-button");
+  for (const button of buttons) {
+    const viewId = button.dataset.viewId;
+    const active = viewId === state.activeView;
+    button.classList.toggle("nav-button--active", active);
+    button.setAttribute("aria-pressed", String(active));
+    if (active) {
+      button.setAttribute("data-active", "true");
+    } else {
+      button.removeAttribute("data-active");
+    }
+  }
 }
 
 function createCountBadge(value: number): HTMLElement {
@@ -3325,18 +3339,26 @@ function render(): void {
   if (!appRoot) {
     return;
   }
-  const previousTouchNav = document.getElementById(TOUCH_NAV_PORTAL_ID);
-  if (previousTouchNav instanceof HTMLElement) {
-    touchNavScrollLeft = previousTouchNav.scrollLeft;
-  }
-  removeTouchNavigationPortal();
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
   const toast = createElement("div", (toastNode) => {
     toastNode.className = `${buildStatusTag(toastState.tone)} toast`;
     toastNode.textContent = toastState.message;
   });
-  const navigation = createNav(navMode);
+  const touchNavigation = navMode === "touch"
+    ? (document.getElementById(TOUCH_NAV_PORTAL_ID) as HTMLElement | null)
+    : null;
+  if (navMode === "touch" && touchNavigation) {
+    syncTouchNavigationActiveState(touchNavigation);
+  }
+  let navigation: HTMLElement | null = null;
+  let desktopNavigation: HTMLElement | null = null;
+  if (navMode === "touch" && !touchNavigation) {
+    navigation = createNav("touch");
+  } else if (navMode === "desktop") {
+    desktopNavigation = createNav("desktop");
+    navigation = desktopNavigation;
+  }
 
   appRoot.append(
     createElement("div", (shell) => {
@@ -3344,7 +3366,9 @@ function render(): void {
       const content = createElement("main", (contentContainer) => {
         contentContainer.className = "page-content";
         if (navMode === "desktop") {
-          contentContainer.append(navigation);
+          if (desktopNavigation) {
+            contentContainer.append(desktopNavigation);
+          }
         }
         contentContainer.append(createContent());
       });
@@ -3363,8 +3387,12 @@ function render(): void {
   }
 
   if (navMode === "touch") {
-    mountTouchNavigationPortal(navigation, touchNavScrollLeft);
+    if (!touchNavigation && navigation) {
+      mountTouchNavigationPortal(navigation);
+    }
+    return;
   }
+  removeTouchNavigationPortal();
 }
 
 export function mountInternalOperationsMfe(
