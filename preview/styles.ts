@@ -509,6 +509,7 @@ button:disabled {
   max-height: clamp(12rem, calc(100svh - 24.25rem), 52rem);
   min-height: 0;
   padding-right: 0.2rem;
+  padding-bottom: 0.4rem;
 }
 .module-browser-list--details-open {
   max-height: 100%;
@@ -526,7 +527,7 @@ button:disabled {
 .module-detail-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2147483150;
+  z-index: 2147484000;
   display: grid;
   place-items: end center;
   background: rgb(15 23 42 / 0.5);
@@ -567,6 +568,7 @@ button:disabled {
   gap: 0.45rem;
   overflow: auto;
   min-height: 0;
+  padding-bottom: 0.4rem;
   padding-right: 0.2rem;
 }
 .module-detail-dialog__versions {
@@ -728,7 +730,22 @@ a.secondary:hover {
   }
 
   .module-detail-dialog__body {
-    max-height: 100%;
+    max-height: calc(100% - (5.1rem + env(safe-area-inset-bottom)));
+    padding-bottom: calc(5.1rem + env(safe-area-inset-bottom));
+  }
+
+  .app-shell--touch .module-browser-list__items,
+  .app-shell--touch .module-detail-dialog__body {
+    padding-bottom: calc(5.1rem + env(safe-area-inset-bottom));
+  }
+
+  .app-shell--touch .module-browser-list__items {
+    max-height: calc(100svh - 12rem - 5.1rem - env(safe-area-inset-bottom));
+  }
+
+  .app-shell--touch .module-detail-dialog {
+    height: min(calc(92svh - 5.1rem - env(safe-area-inset-bottom)), 60rem);
+    max-height: min(calc(92svh - 5.1rem - env(safe-area-inset-bottom)), 60rem);
   }
 
   .function-nav .nav-button,
