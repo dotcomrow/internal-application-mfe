@@ -772,6 +772,7 @@ let toastState: { message: string; tone: "info" | "error" | "success" } = {
   message: "Loading operations workspace...",
   tone: "info",
 };
+let touchNavScrollLeft = 0;
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
@@ -2203,9 +2204,10 @@ function removeTouchNavigationPortal(): void {
   }
 }
 
-function mountTouchNavigationPortal(navigation: HTMLElement): void {
+function mountTouchNavigationPortal(navigation: HTMLElement, scrollLeft: number): void {
   removeTouchNavigationPortal();
   document.body.append(navigation);
+  navigation.scrollLeft = Number.isFinite(scrollLeft) ? scrollLeft : 0;
 }
 
 function createCountBadge(value: number): HTMLElement {
@@ -3200,23 +3202,6 @@ function createMfeManagementPage(): HTMLElement {
         actions.className = "inline-actions";
       });
 
-      actions.append(
-        createElement("a", (anchor) => {
-          anchor.href = version.bundle_url;
-          anchor.target = "_blank";
-          anchor.rel = "noopener noreferrer";
-          anchor.className = "secondary";
-          anchor.textContent = "bundle";
-        }),
-        createElement("a", (anchor) => {
-          anchor.href = version.manifest_url;
-          anchor.target = "_blank";
-          anchor.rel = "noopener noreferrer";
-          anchor.className = "secondary";
-          anchor.textContent = "manifest";
-        })
-      );
-
       if (canPublishToProd) {
         actions.append(
           createElement("button", (button) => {
@@ -3340,6 +3325,10 @@ function render(): void {
   if (!appRoot) {
     return;
   }
+  const previousTouchNav = document.getElementById(TOUCH_NAV_PORTAL_ID);
+  if (previousTouchNav instanceof HTMLElement) {
+    touchNavScrollLeft = previousTouchNav.scrollLeft;
+  }
   removeTouchNavigationPortal();
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
@@ -3374,7 +3363,7 @@ function render(): void {
   }
 
   if (navMode === "touch") {
-    mountTouchNavigationPortal(navigation);
+    mountTouchNavigationPortal(navigation, touchNavScrollLeft);
   }
 }
 
