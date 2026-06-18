@@ -350,6 +350,9 @@ button {
   color: var(--app-text);
   border-color: var(--app-border);
 }
+.publish-button {
+  border-color: var(--app-border);
+}
 .danger {
   background: color-mix(in srgb, var(--app-error), white 10%);
   color: white;
@@ -520,6 +523,56 @@ button:disabled {
   display: flex;
   flex-direction: column;
 }
+.module-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483150;
+  display: grid;
+  place-items: end center;
+  background: rgb(15 23 42 / 0.5);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  padding: 0.45rem;
+  padding-bottom: calc(0.45rem + env(safe-area-inset-bottom));
+}
+.module-detail-dialog {
+  width: min(44rem, 100%);
+  max-width: calc(100vw - 0.9rem);
+  height: min(90svh, 52rem);
+  max-height: min(90svh, 52rem);
+  display: grid;
+  gap: 0.55rem;
+  border: 1px solid var(--app-border);
+  border-radius: 14px 14px 0 0;
+  background: var(--app-surface);
+  color: var(--app-text);
+  padding: 0.75rem;
+  box-shadow: var(--app-shadow);
+  overflow: hidden;
+}
+.module-detail-dialog__header {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.module-detail-dialog__title {
+  margin: 0;
+}
+.module-detail-dialog__close {
+  min-width: 3.3rem;
+}
+.module-detail-dialog__body {
+  display: grid;
+  gap: 0.45rem;
+  overflow: auto;
+  min-height: 0;
+  padding-right: 0.2rem;
+}
+.module-detail-dialog__versions {
+  display: grid;
+  gap: 0.5rem;
+}
 .version-actions {
   display: flex;
   gap: 0.35rem;
@@ -658,8 +711,24 @@ a.secondary:hover {
     width: 100%;
   }
 
+  .publish-button {
+    background: var(--app-surface);
+    border-color: var(--app-border);
+  }
+
   .module-browser-list--details-open .module-browser-list__items {
-    max-height: calc(100svh - 15rem);
+    max-height: calc(100svh - 12rem);
+  }
+
+  .module-detail-dialog {
+    width: 100%;
+    max-width: 100%;
+    height: min(92svh, 60rem);
+    max-height: min(92svh, 60rem);
+  }
+
+  .module-detail-dialog__body {
+    max-height: 100%;
   }
 
   .function-nav .nav-button,

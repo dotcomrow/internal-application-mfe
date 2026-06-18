@@ -184,6 +184,7 @@ const PUBLISH_CHANNELS: PublishChannel[] = ["preview", "prod"];
 const AUTH_APP_FILTERS: AuthAppFilter[] = ["all", "enabled", "disabled"];
 const MFE_LIST_LIMIT = 250;
 const AUTH_APP_LIST_LIMIT = 500;
+const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
@@ -637,6 +638,20 @@ type PublishToProdDialogState = {
 };
 let publishToProdDialog: PublishToProdDialogState | null = null;
 let publishToProdSubmitting = false;
+
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(MFE_MOBILE_BREAKPOINT_QUERY).matches;
+}
+
+function clearSelectedMfeModule(): void {
+  setConfigValue("selectedModuleKey", "");
+  persistRegistryFilters();
+  mfeRegistryDetails = null;
+  render();
+}
 
 function openPublishToProdDialog(dialog: PublishToProdDialogState): void {
   if (publishToProdSubmitting) {
@@ -2932,10 +2947,14 @@ https://internal.example.backup"></textarea>
 
 function createMfeManagementPage(): HTMLElement {
   const selectedModuleKey = mfeRegistryConfig.selectedModuleKey;
+  const isMobileDetailView = isMobileViewport();
   const selectedDetails =
     selectedModuleKey && mfeRegistryDetails && mfeRegistryDetails.module.module_key === selectedModuleKey
       ? mfeRegistryDetails
       : null;
+  const selectedModule = selectedModuleKey
+    ? state.mfeCatalog.find((entry) => entry.module_key === selectedModuleKey) ?? null
+    : null;
 
   const section = createElement("section", (sectionRoot) => {
     sectionRoot.className = "section-card";
@@ -3026,6 +3045,7 @@ function createMfeManagementPage(): HTMLElement {
       }),
 
       createElement("article", (listPanel) => {
+        const isInlineDetailMode = Boolean(selectedModuleKey && selectedDetails && !isMobileDetailView);
         const isDetailMode = Boolean(selectedModuleKey);
         listPanel.className = `record-card module-browser-list${isDetailMode ? " module-browser-list--details-open" : ""}`;
         listPanel.append(
@@ -3094,17 +3114,14 @@ function createMfeManagementPage(): HTMLElement {
                     );
                   }),
                     createElement("div", (actions) => {
-                      actions.className = "inline-actions module-actions";
-                      actions.append(
+                  actions.className = "inline-actions module-actions";
+                    actions.append(
                       createElement("button", (button) => {
                         button.type = "button";
                         button.textContent = detailsLoaded ? "Hide details" : "View details";
                         button.addEventListener("click", () => {
                           if (detailsLoaded) {
-                            setConfigValue("selectedModuleKey", "");
-                            persistRegistryFilters();
-                            mfeRegistryDetails = null;
-                            render();
+                            clearSelectedMfeModule();
                             return;
                           }
                           setConfigValue("selectedModuleKey", module.module_key);
@@ -3116,7 +3133,7 @@ function createMfeManagementPage(): HTMLElement {
                   }),
                 );
 
-                if (isSelected) {
+                if (isSelected && isInlineDetailMode) {
                   if (moduleDetails) {
                     entryCard.append(
                       createElement("div", (summary) => {
@@ -3175,9 +3192,108 @@ function createMfeManagementPage(): HTMLElement {
         listPanel.append(list);
       }),
     );
+
+    if (selectedModuleKey && isMobileDetailView) {
+      sectionRoot.append(createMobileDetailsDialog(selectedModule, selectedDetails));
+    }
   });
 
   return section;
+
+  function createMobileDetailsDialog(
+    module: RegistryModuleSummary | null,
+    details: RegistryModuleDetails | null,
+  ): HTMLElement {
+    return createElement("div", (backdrop) => {
+      backdrop.className = "module-detail-backdrop";
+      backdrop.addEventListener("click", (event) => {
+        if (event.target !== backdrop) {
+          return;
+        }
+        clearSelectedMfeModule();
+      });
+
+      backdrop.append(
+        createElement("section", (dialog) => {
+          dialog.className = "module-detail-dialog";
+          dialog.append(
+            createElement("div", (header) => {
+              header.className = "module-detail-dialog__header";
+              header.append(
+                createElement("h3", (title) => {
+                  title.className = "module-detail-dialog__title";
+                  title.textContent = module?.module_key || selectedModuleKey || "Module details";
+                }),
+                createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary module-detail-dialog__close";
+                  button.textContent = "Close";
+                  button.addEventListener("click", () => {
+                    clearSelectedMfeModule();
+                  });
+                }),
+              );
+            }),
+            createElement("div", (body) => {
+              body.className = "module-detail-dialog__body";
+              if (!details) {
+                body.append(
+                  createElement("p", (p) => {
+                    p.className = "section-muted";
+                    p.textContent = "Loading module details...";
+                  }),
+                );
+                return;
+              }
+
+              const activeSummary = details.module;
+              body.append(
+                createElement("div", (summary) => {
+                  summary.className = "record-meta";
+                  summary.append(
+                    createElement("p", (p) => {
+                      p.textContent = `Provider: ${activeSummary.provider || "-"}`;
+                    }),
+                    createElement("p", (p) => {
+                      p.textContent = `Component: ${activeSummary.component_type || "-"}`;
+                    }),
+                    createElement("p", (p) => {
+                      p.textContent = `Latest preview: ${activeSummary.latest_version_preview || "-"}`;
+                    }),
+                    createElement("p", (p) => {
+                      p.textContent = `Latest prod: ${activeSummary.latest_version_prod || "-"}`;
+                    }),
+                  );
+                }),
+                createElement("h4", (versionsHeader) => {
+                  versionsHeader.textContent = "Versions";
+                }),
+              );
+
+              if (details.versions.length === 0) {
+                body.append(
+                  createElement("p", (p) => {
+                    p.className = "section-muted";
+                    p.textContent = "No versions recorded for this module.";
+                  }),
+                );
+                return;
+              }
+
+              body.append(
+                createElement("div", (versionList) => {
+                  versionList.className = "module-detail-dialog__versions";
+                  for (const version of details.versions) {
+                    versionList.append(createVersionCard(version, activeSummary.latest_version_prod));
+                  }
+                }),
+              );
+            }),
+          );
+        }),
+      );
+    });
+  }
 
   function createVersionCard(version: RegistryModuleVersion, latestProdVersion: string | null): HTMLElement {
     const source = version.channel;
