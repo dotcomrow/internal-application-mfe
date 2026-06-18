@@ -629,6 +629,58 @@ let authGatewayApps: RegistryAuthGatewayApp[] = [];
 let authGatewayAppsTotal = 0;
 let authGatewayAppsFilter: AuthAppFilter = "all";
 let editingAuthGatewayAppSlug: string | null = null;
+type PublishToProdDialogState = {
+  moduleKey: string;
+  moduleVersion: string;
+  sourceChannel: PublishChannel;
+  targetChannel: PublishChannel;
+};
+let publishToProdDialog: PublishToProdDialogState | null = null;
+let publishToProdSubmitting = false;
+
+function openPublishToProdDialog(dialog: PublishToProdDialogState): void {
+  if (publishToProdSubmitting) {
+    return;
+  }
+  publishToProdDialog = dialog;
+  render();
+}
+
+function closePublishToProdDialog(): void {
+  publishToProdDialog = null;
+  publishToProdSubmitting = false;
+  render();
+}
+
+async function confirmPublishToProdDialog(): Promise<void> {
+  if (!publishToProdDialog || publishToProdSubmitting) {
+    return;
+  }
+
+  const dialogState = publishToProdDialog;
+  publishToProdSubmitting = true;
+  render();
+
+  try {
+    const token = await readShellAuthTokenWithRetry();
+    if (!token) {
+      setToast("Sign in required to publish to prod.", "error");
+      return;
+    }
+
+    await promoteMfeVersion(
+      dialogState.moduleKey,
+      dialogState.moduleVersion,
+      dialogState.sourceChannel,
+      dialogState.targetChannel,
+      token,
+    );
+  } finally {
+    publishToProdSubmitting = false;
+    publishToProdDialog = null;
+    render();
+  }
+}
 
 function persistMfeRegistryConfig(): void {
   writeStorageState(
@@ -3171,16 +3223,13 @@ function createMfeManagementPage(): HTMLElement {
             button.type = "button";
             button.className = "secondary";
             button.textContent = "Publish to prod";
-            button.addEventListener("click", async () => {
-              if (!window.confirm(`Publish ${version.module_key}@${version.module_version} to production?`)) {
-                return;
-              }
-              const token = await readShellAuthTokenWithRetry();
-              if (!token) {
-                setToast("Sign in required to publish to prod.", "error");
-                return;
-              }
-              void promoteMfeVersion(version.module_key, version.module_version, "preview", "prod", token);
+            button.addEventListener("click", () => {
+              openPublishToProdDialog({
+                moduleKey: version.module_key,
+                moduleVersion: version.module_version,
+                sourceChannel: source,
+                targetChannel: "prod",
+              });
             });
           })
         );
@@ -3211,6 +3260,80 @@ function createContent(): HTMLElement {
     default:
       return createFunctionPlaceholder("settings");
   }
+}
+
+function createPublishToProdDialog(): HTMLElement | null {
+  if (!publishToProdDialog) {
+    return null;
+  }
+
+  const {
+    moduleKey,
+    moduleVersion,
+    sourceChannel,
+    targetChannel,
+  } = publishToProdDialog;
+
+  const messageId = "publish-to-prod-description";
+
+  return createElement("div", (backdrop) => {
+    backdrop.className = "publish-modal-backdrop";
+    backdrop.addEventListener("click", (event) => {
+      if (event.target !== backdrop || publishToProdSubmitting) {
+        return;
+      }
+      closePublishToProdDialog();
+    });
+
+    backdrop.append(
+      createElement("section", (dialog) => {
+        dialog.className = "publish-modal";
+        dialog.setAttribute("role", "dialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.setAttribute("aria-labelledby", "publish-to-prod-title");
+        dialog.setAttribute("aria-describedby", messageId);
+        dialog.append(
+          createElement("h3", (heading) => {
+            heading.className = "publish-modal__title";
+            heading.id = "publish-to-prod-title";
+            heading.textContent = "Publish module to production";
+          }),
+          createElement("p", (message) => {
+            message.className = "publish-modal__text";
+            message.id = messageId;
+            message.textContent = `Confirm promoting ${moduleKey}@${moduleVersion} from ${sourceChannel} to ${targetChannel}.`;
+          }),
+          createElement("p", (warning) => {
+            warning.className = "publish-modal__warning";
+            warning.textContent = "The selected production version will be updated immediately.";
+          }),
+          createElement("div", (actions) => {
+            actions.className = "publish-modal__actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Cancel";
+                button.disabled = publishToProdSubmitting;
+                button.addEventListener("click", () => {
+                  closePublishToProdDialog();
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "publish-modal__confirm";
+                button.textContent = publishToProdSubmitting ? "Publishing..." : "Publish to prod";
+                button.disabled = publishToProdSubmitting;
+                button.addEventListener("click", () => {
+                  void confirmPublishToProdDialog();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+    );
+  });
 }
 
 function render(): void {
@@ -3245,6 +3368,10 @@ function render(): void {
       }
     }),
   );
+  const publishDialog = createPublishToProdDialog();
+  if (publishDialog) {
+    appRoot.append(publishDialog);
+  }
 
   if (navMode === "touch") {
     mountTouchNavigationPortal(navigation);
@@ -3264,11 +3391,13 @@ export function mountInternalOperationsMfe(
     appRoot.id = "app";
   }
   appRoot.style.height = "100%";
+  appRoot.style.maxHeight = "100%";
   appRoot.style.minHeight = "100svh";
   appRoot.style.minHeight = "100dvh";
   appRoot.style.width = "100%";
   appRoot.style.minWidth = "100%";
   appRoot.style.maxWidth = "none";
+  appRoot.style.overflow = "hidden";
   appRoot.style.margin = "0";
   appRoot.style.padding = "0";
 
