@@ -3460,26 +3460,33 @@ function createPublishToProdDialog(): HTMLElement | null {
 type MfeManagementScrollState = {
   listScrollTop: number;
   pageScrollTop: number;
+  detailDialogScrollTop: number;
 };
 
 function captureMfeManagementScrollState(): MfeManagementScrollState {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
+  const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
   return {
     listScrollTop: list?.scrollTop ?? 0,
     pageScrollTop: pageContent?.scrollTop ?? 0,
+    detailDialogScrollTop: detailDialogBody?.scrollTop ?? 0,
   };
 }
 
 function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
+  const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
 
   if (Number.isFinite(state.listScrollTop) && list) {
     list.scrollTop = Math.max(0, Math.floor(state.listScrollTop));
   }
   if (Number.isFinite(state.pageScrollTop) && pageContent) {
     pageContent.scrollTop = Math.max(0, Math.floor(state.pageScrollTop));
+  }
+  if (Number.isFinite(state.detailDialogScrollTop) && detailDialogBody) {
+    detailDialogBody.scrollTop = Math.max(0, Math.floor(state.detailDialogScrollTop));
   }
 }
 
@@ -3536,6 +3543,9 @@ function render(): void {
   }
 
   restoreMfeManagementScrollState(scrollState);
+  window.requestAnimationFrame(() => {
+    restoreMfeManagementScrollState(scrollState);
+  });
 
   if (navMode === "touch") {
     if (!touchNavigation && navigation) {

@@ -732,7 +732,7 @@ a.secondary:hover {
   .module-detail-backdrop {
     place-items: start center;
     align-items: start;
-    padding-top: 0.45rem;
+    padding-top: calc(3.1rem + env(safe-area-inset-top));
     padding-bottom: calc(5.85rem + env(safe-area-inset-bottom));
   }
 
@@ -773,6 +773,8 @@ a.secondary:hover {
     font-size: 0.95rem;
     font-weight: 650;
     border-radius: 11px;
+    background: var(--app-surface);
+    color: var(--app-text);
     padding-inline: 0.8rem;
   }
 
@@ -782,6 +784,7 @@ a.secondary:hover {
     color: #fff;
     border-color: var(--app-brand-strong);
     min-height: 2.8rem;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
   }
 
   .module-detail-dialog__close,
@@ -789,6 +792,26 @@ a.secondary:hover {
     background: var(--app-surface);
     color: var(--app-text);
     border-color: var(--app-border);
+  }
+
+  .publish-modal {
+    width: min(32rem, 100%);
+    max-width: min(100%, 35rem);
+    background: var(--app-surface);
+    border-color: var(--app-border);
+  }
+
+  .publish-modal__actions button {
+    min-height: 2.8rem;
+    font-weight: 650;
+    border-radius: 11px;
+    padding-inline: 0.85rem;
+  }
+
+  .publish-modal__confirm {
+    background: color-mix(in srgb, var(--app-brand-strong), white 8%);
+    border-color: color-mix(in srgb, var(--app-brand-strong), white 20%);
+    box-shadow: 0 2px 12px rgb(31 93 231 / 0.3);
   }
 
   .app-shell,
