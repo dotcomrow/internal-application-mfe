@@ -737,13 +737,13 @@ a.secondary:hover {
   }
 
   .module-detail-dialog__body {
-    max-height: calc(100% - (5.1rem + env(safe-area-inset-bottom)));
-    padding-bottom: calc(5.1rem + env(safe-area-inset-bottom));
+    max-height: 100%;
+    padding-bottom: 0.35rem;
   }
 
   .app-shell--touch .module-browser-list__items,
   .app-shell--touch .module-detail-dialog__body {
-    padding-bottom: calc(5.1rem + env(safe-area-inset-bottom));
+    padding-bottom: 0.35rem;
   }
 
   .app-shell--touch .module-browser-list__items {
