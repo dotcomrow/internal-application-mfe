@@ -2957,7 +2957,7 @@ function createMfeManagementPage(): HTMLElement {
     : null;
 
   const section = createElement("section", (sectionRoot) => {
-    sectionRoot.className = "section-card";
+    sectionRoot.className = "section-card mfe-management-page";
     sectionRoot.append(
       createElement("div", (titleBar) => {
         titleBar.className = "section-title-wrap";

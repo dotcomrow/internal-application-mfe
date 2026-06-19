@@ -499,8 +499,20 @@ button:disabled {
   align-items: start;
   grid-template-columns: 1fr;
 }
+.mfe-management-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
 .module-browser-toolbar {
   margin-bottom: 0.35rem;
+}
+.mfe-management-page .module-browser-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .module-browser-list__items {
   display: grid;
@@ -588,7 +600,7 @@ button:disabled {
   dialogs: `.publish-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2147483200;
+  z-index: 2147484200;
   display: grid;
   place-items: center;
   padding: 1rem;
@@ -725,6 +737,22 @@ a.secondary:hover {
     max-height: calc(100svh - 12rem);
   }
 
+  .mfe-management-page {
+    min-height: calc(100svh - 5.1rem - env(safe-area-inset-bottom));
+    height: calc(100svh - 5.1rem - env(safe-area-inset-bottom));
+  }
+
+  .mfe-management-page .module-browser-list {
+    flex: 1 1 auto;
+  }
+
+  .mfe-management-page .module-browser-list__items {
+    max-height: none;
+    min-height: 0;
+    height: 100%;
+    flex: 1 1 auto;
+  }
+
   .module-detail-dialog {
     width: 100%;
     max-width: 100%;
@@ -748,10 +776,6 @@ a.secondary:hover {
   .app-shell--touch .module-browser-list__items,
   .app-shell--touch .module-detail-dialog__body {
     padding-bottom: 0.35rem;
-  }
-
-  .app-shell--touch .module-browser-list__items {
-    max-height: calc(100svh - 12rem - 5.1rem - env(safe-area-inset-bottom));
   }
 
   .app-shell--touch .module-detail-dialog {
