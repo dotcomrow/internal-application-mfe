@@ -729,6 +729,13 @@ a.secondary:hover {
     max-height: min(92svh, 60rem);
   }
 
+  .module-detail-backdrop {
+    place-items: start center;
+    align-items: start;
+    padding-top: 0.45rem;
+    padding-bottom: calc(5.85rem + env(safe-area-inset-bottom));
+  }
+
   .module-detail-dialog__body {
     max-height: calc(100% - (5.1rem + env(safe-area-inset-bottom)));
     padding-bottom: calc(5.1rem + env(safe-area-inset-bottom));
@@ -758,6 +765,30 @@ a.secondary:hover {
   .form-card textarea,
   .form-card select {
     border-color: transparent;
+  }
+
+  .module-browser-list button,
+  .module-detail-dialog button {
+    min-height: 2.7rem;
+    font-size: 0.95rem;
+    font-weight: 650;
+    border-radius: 11px;
+    padding-inline: 0.8rem;
+  }
+
+  .version-actions .publish-button,
+  .module-detail-dialog .publish-button {
+    background: color-mix(in srgb, var(--app-brand-strong), white 12%);
+    color: #fff;
+    border-color: var(--app-brand-strong);
+    min-height: 2.8rem;
+  }
+
+  .module-detail-dialog__close,
+  .app-shell--touch .module-detail-dialog .secondary {
+    background: var(--app-surface);
+    color: var(--app-text);
+    border-color: var(--app-border);
   }
 
   .app-shell,
