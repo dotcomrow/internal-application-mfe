@@ -542,6 +542,8 @@ button:disabled {
   height: min(90svh, 52rem);
   max-height: min(90svh, 52rem);
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
   gap: 0.55rem;
   border: 1px solid var(--app-border);
   border-radius: 14px 14px 0 0;
@@ -568,6 +570,7 @@ button:disabled {
   gap: 0.45rem;
   overflow: auto;
   min-height: 0;
+  height: 100%;
   padding-bottom: 0.4rem;
   padding-right: 0.2rem;
 }
@@ -738,6 +741,7 @@ a.secondary:hover {
 
   .module-detail-dialog__body {
     max-height: 100%;
+    height: 100%;
     padding-bottom: 0.35rem;
   }
 
