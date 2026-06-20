@@ -2098,7 +2098,7 @@ function isMfeModuleDetailsLoading(moduleKey: string | null): boolean {
 
 function createLoadingIndicator(message: string): HTMLElement {
   return createElement("div", (row) => {
-    row.className = "loading-indicator";
+    row.className = "loading-indicator loading-indicator--centered";
     row.setAttribute("role", "status");
     row.setAttribute("aria-live", "polite");
     row.append(

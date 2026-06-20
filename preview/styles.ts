@@ -930,11 +930,19 @@ button:disabled {
   justify-content: flex-start;
 }
 .loading-indicator {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.4rem;
   color: var(--app-muted);
   font-size: 0.84rem;
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+  min-height: 2.5rem;
+}
+
+.loading-indicator--centered {
+  margin: 0 auto;
 }
 .loading-indicator__spinner {
   width: 0.95rem;
