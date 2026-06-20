@@ -324,9 +324,17 @@ cards: `.section-card {
 }
 .section-title-wrap {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 0.5rem;
-  align-items: baseline;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.section-title-wrap--inline {
+  flex-direction: row;
   justify-content: space-between;
+  align-items: baseline;
   flex-wrap: wrap;
 }
 .section-title-wrap h2,
@@ -334,11 +342,29 @@ cards: `.section-card {
 .section-title-wrap h4,
 .section-title-wrap h1 {
   margin: 0;
+  font-size: 1.03rem;
+  line-height: 1.28;
+  font-weight: 700;
 }
 .section-muted {
   margin: 0.2rem 0 0;
   color: var(--app-muted);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
+  line-height: 1.26;
+}
+
+.section-title-wrap h1 {
+  font-size: 1.14rem;
+}
+
+.metric-card h3,
+.record-card h3,
+.record-card h4,
+.form-card h3,
+.system-status__subsection-title {
+  font-size: 0.99rem;
+  line-height: 1.22;
+  margin: 0;
 }`,
 
   controls: `button,
@@ -1207,9 +1233,15 @@ a.secondary:hover {
     gap: 0.28rem;
   }
 
-  .mfe-management-page .section-title-wrap h2,
-  .mfe-management-page .section-title-wrap h3 {
+  .section-title-wrap h2,
+  .section-title-wrap h3,
+  .section-title-wrap h4 {
     font-size: 1rem;
+    line-height: 1.2;
+  }
+
+  .section-title-wrap h1 {
+    font-size: 1.08rem;
     line-height: 1.2;
   }
 

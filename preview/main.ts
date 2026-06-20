@@ -3165,7 +3165,7 @@ function createSystemStatusPage(): HTMLElement {
             detailCard.className = "record-card";
             detailCard.append(
               createElement("div", (headerRow) => {
-                headerRow.className = "system-status__detail-head section-title-wrap";
+                headerRow.className = "system-status__detail-head section-title-wrap section-title-wrap--inline";
                 headerRow.append(
                   createElement("h3", (h3) => {
                     h3.textContent = selectedSystem ? selectedSystem.name : "System details";
