@@ -5,6 +5,7 @@ import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
 
 type ViewId =
   | "overview"
+  | "system-status"
   | "auth-gateways"
   | "mfe-management"
   | "settings"
@@ -19,6 +20,7 @@ type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
 type RegistryChannel = "all" | "preview" | "prod";
 type PublishChannel = "preview" | "prod";
+type VmHealthState = "healthy" | "warning" | "critical";
 type AuthAppFilter = "all" | "enabled" | "disabled";
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -126,6 +128,78 @@ interface RegistryAuthGatewayAppUpsertResponse {
   app: RegistryAuthGatewayApp;
 }
 
+interface VmSystemProfile {
+  id: string;
+  name: string;
+  hostname: string;
+  provider: string;
+  region: string;
+  role: string;
+  environment: string;
+  cpuCores: number;
+  memoryGb: number;
+  diskGb: number;
+  critical: boolean;
+  notes: string;
+}
+
+type VmServiceRuntimeState = "running" | "degraded" | "stopped";
+type VmServiceLogSeverity = "info" | "warn" | "error";
+
+interface VmSystemService {
+  id: string;
+  name: string;
+  status: VmServiceRuntimeState;
+  command: string;
+  pid: number;
+  description: string;
+}
+
+interface VmServiceLogLine {
+  timestamp: string;
+  severity: VmServiceLogSeverity;
+  message: string;
+}
+
+interface VmListeningPort {
+  protocol: "tcp" | "udp";
+  localAddress: string;
+  port: number;
+  serviceId: string;
+  processName: string;
+  pid: number;
+  description: string;
+}
+
+interface VmSystemStats {
+  systemId: string;
+  collectedAt: string;
+  status: VmHealthState;
+  cpuPercent: number;
+  loadAverage: number;
+  memoryPercent: number;
+  diskPercent: number;
+  swapPercent: number;
+  networkInMbps: number;
+  networkOutMbps: number;
+  storageUsedGb: number;
+  storageTotalGb: number;
+  storageUsedPercent: number;
+  storageInodePercent: number;
+  dbSessions: number;
+  sshSessions: number;
+  processCount: number;
+  services: VmSystemService[];
+  listeningPorts: VmListeningPort[];
+  serviceLogs: Record<string, VmServiceLogLine[]>;
+  uptimeHours: number;
+}
+
+interface VmMonitoringService {
+  listSystems(): Promise<VmSystemProfile[]>;
+  fetchLatestStats(systemId: string): Promise<VmSystemStats>;
+}
+
 interface MfeRegistryConfig {
   baseUrl: string;
   query: string;
@@ -162,11 +236,20 @@ const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
   minute: "2-digit",
 });
+const nowStamp = () => new Date().toISOString();
+const formatStamp = (value: string): string => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "Unknown";
+  }
+  return TIMESTAMP_FORMAT.format(date);
+};
 
 type NavItem = { id: ViewId; label: string; summary: string; icon: string };
 
 const NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "Overview", summary: "System status", icon: "🏠" },
+  { id: "system-status", label: "Systems", summary: "Monitored VM status", icon: "🖥️" },
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
@@ -190,14 +273,163 @@ const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
 const DEFAULT_AUTH_UPSERT_PATH = "/v1/auth/apps/upsert";
+const SYSTEM_STATUS_SERVICE_DELAY_MS = 450;
 
-const nowStamp = () => new Date().toISOString();
-const formatStamp = (value: string): string => {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "Unknown";
-  }
-  return TIMESTAMP_FORMAT.format(date);
+const ORACLE_CLOUD_DIRECTUS_VM: VmSystemProfile = {
+  id: "oracle-cloud-directus-db-01",
+  name: "Oracle Cloud VM - Directus DB",
+  hostname: "directus-oracle-prod.internal",
+  provider: "Oracle Cloud Infrastructure",
+  region: "US West (Phoenix)",
+  role: "Primary Directus database node",
+  environment: "Production",
+  cpuCores: 16,
+  memoryGb: 64,
+  diskGb: 1000,
+  critical: true,
+  notes: "Houses all Directus production databases and transaction log backups.",
+};
+
+const ORACLE_CLOUD_SERVICES: VmSystemService[] = [
+  {
+    id: "postgresql",
+    name: "postgresql",
+    status: "running",
+    command: "/usr/lib/postgresql/15/bin/postgres -D /var/lib/postgresql/15/main",
+    pid: 2134,
+    description: "Primary Directus database and WAL archiving pipeline.",
+  },
+  {
+    id: "directus-api",
+    name: "directus-api",
+    status: "running",
+    command: "/usr/bin/node /opt/directus/packages/directus/server.js",
+    pid: 3320,
+    description: "Directus API worker and extension runtime.",
+  },
+  {
+    id: "cron",
+    name: "cron",
+    status: "running",
+    command: "/usr/sbin/cron",
+    pid: 1203,
+    description: "Nightly backup jobs and maintenance windows.",
+  },
+  {
+    id: "nginx",
+    name: "nginx",
+    status: "running",
+    command: "/usr/sbin/nginx -g daemon off;",
+    pid: 944,
+    description: "Reverse proxy and API traffic ingress.",
+  },
+  {
+    id: "ssh",
+    name: "ssh",
+    status: "running",
+    command: "/usr/sbin/sshd -D",
+    pid: 803,
+    description: "Remote SSH control plane.",
+  },
+];
+
+const ORACLE_CLOUD_LISTENING_PORTS: VmListeningPort[] = [
+  {
+    protocol: "tcp",
+    localAddress: "0.0.0.0",
+    port: 5432,
+    serviceId: "postgresql",
+    processName: "postgres",
+    pid: 2134,
+    description: "Postgres service and app SQL connections.",
+  },
+  {
+    protocol: "tcp",
+    localAddress: "::",
+    port: 5432,
+    serviceId: "postgresql",
+    processName: "postgres",
+    pid: 2134,
+    description: "Postgres IPv6 listener.",
+  },
+  {
+    protocol: "tcp",
+    localAddress: "0.0.0.0",
+    port: 8055,
+    serviceId: "directus-api",
+    processName: "node",
+    pid: 3320,
+    description: "Directus public API and admin surface.",
+  },
+  {
+    protocol: "tcp",
+    localAddress: "0.0.0.0",
+    port: 443,
+    serviceId: "nginx",
+    processName: "nginx",
+    pid: 944,
+    description: "TLS ingress for Directus and metrics.",
+  },
+  {
+    protocol: "tcp",
+    localAddress: "127.0.0.1",
+    port: 22,
+    serviceId: "ssh",
+    processName: "sshd",
+    pid: 803,
+    description: "SSH control access for operators.",
+  },
+];
+
+const ORACLE_CLOUD_SERVICE_LOGS: Record<string, VmServiceLogLine[]> = {
+  "postgresql": [
+    { timestamp: `${nowStamp()}`, severity: "info", message: "CHECKPOINT: restartpoint complete, wrote 143 WAL segments." },
+    { timestamp: `${nowStamp()}`, severity: "warn", message: "Autovacuum lag detected on large table; scheduling follow-up scan." },
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Connections active: 64, max_connections: 200." },
+    { timestamp: `${nowStamp()}`, severity: "info", message: "WAL segment archived to object store successfully." },
+  ],
+  "directus-api": [
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Cache warmed; worker pool at 72% utilization." },
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Schema refresh completed without conflicts." },
+    { timestamp: `${nowStamp()}`, severity: "warn", message: "Queue drain took longer than expected on startup." },
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Health endpoint returned 200 OK." },
+  ],
+  "cron": [
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Nightly backup script completed in 4m 12s." },
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Logrotate completed and compressed old logs." },
+    { timestamp: `${nowStamp()}`, severity: "warn", message: "Filesystem backup rotation window exceeded threshold." },
+  ],
+  "nginx": [
+    { timestamp: `${nowStamp()}`, severity: "info", message: "TLS certificate auto-renewal check passed." },
+    { timestamp: `${nowStamp()}`, severity: "info", message: "Request rate: 18.4 req/s, 99p latency 95ms." },
+  ],
+  "ssh": [
+    { timestamp: `${nowStamp()}`, severity: "info", message: "SSH daemon accepted privileged connection from bastion." },
+  ],
+};
+
+const SYSTEM_STATUS_BASELINE_STATS: Record<string, Omit<VmSystemStats, "systemId" | "collectedAt">> = {
+  [ORACLE_CLOUD_DIRECTUS_VM.id]: {
+    status: "healthy",
+    cpuPercent: 42,
+    loadAverage: 1.9,
+    memoryPercent: 61,
+    diskPercent: 71,
+    storageUsedGb: 710,
+    storageTotalGb: 1000,
+    storageUsedPercent: 71,
+    storageInodePercent: 61,
+    swapPercent: 4,
+    networkInMbps: 18,
+    networkOutMbps: 10,
+    dbSessions: 34,
+    sshSessions: 4,
+    processCount: 214,
+    services: ORACLE_CLOUD_SERVICES,
+    listeningPorts: ORACLE_CLOUD_LISTENING_PORTS,
+    serviceLogs: ORACLE_CLOUD_SERVICE_LOGS,
+    uptimeHours: 2_136,
+  },
 };
 
 function asString(value: unknown, fallback = ""): string {
@@ -222,6 +454,7 @@ function parseStatePayload(raw: string | null): StorageState | null {
 function isView(value: unknown): value is ViewId {
   return (
     value === "overview" ||
+    value === "system-status" ||
     value === "auth-gateways" ||
     value === "mfe-management" ||
     value === "settings" ||
@@ -624,12 +857,26 @@ const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
 let mfeRegistryConfig = parseMfeManagerState(readStorageState(MFE_REGISTRY_STATE_KEY)) ?? defaultMfeRegistryConfig;
 let authGatewayConfig = parseAuthGatewayManagerState(readStorageState(AUTH_GATEWAY_STATE_KEY)) ?? defaultAuthGatewayConfig;
 let mfeListLoading = false;
+let mfeListLoaded = false;
+let mfeListLoadSequence = 0;
+let mfeDetailsLoading = false;
+let mfeDetailsLoadingModuleKey: string | null = null;
+let mfeDetailsLoadSequence = 0;
 let mfeRegistryDetails: RegistryModuleDetails | null = null;
 let authGatewayAppsLoading = false;
 let authGatewayApps: RegistryAuthGatewayApp[] = [];
 let authGatewayAppsTotal = 0;
 let authGatewayAppsFilter: AuthAppFilter = "all";
 let editingAuthGatewayAppSlug: string | null = null;
+let monitoredSystems: VmSystemProfile[] = [];
+let systemStatusSystemsLoading = false;
+let systemStatusSystemsLoaded = false;
+let systemStatusSelectedId: string | null = ORACLE_CLOUD_DIRECTUS_VM.id;
+let systemStatusSelectedServiceId: string | null = null;
+let systemStatusLoading = false;
+let systemStatusError: string | null = null;
+let systemStatusBySystem: Record<string, VmSystemStats> = {};
+
 type PublishToProdDialogState = {
   moduleKey: string;
   moduleVersion: string;
@@ -646,11 +893,233 @@ function isMobileViewport(): boolean {
   return window.matchMedia(MFE_MOBILE_BREAKPOINT_QUERY).matches;
 }
 
+function clampNumber(value: number, min: number, max: number): number {
+  if (Number.isNaN(value)) {
+    return min;
+  }
+  return Math.min(max, Math.max(min, value));
+}
+
+function jitterPercent(base: number, variance = 0.09): number {
+  const scale = base * variance;
+  const offset = (Math.random() * (scale * 2)) - scale;
+  return Number(clampNumber(base + offset, 0, 100).toFixed(1));
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+const vmMonitoringService: VmMonitoringService = {
+  async listSystems() {
+    await wait(SYSTEM_STATUS_SERVICE_DELAY_MS);
+    return [ORACLE_CLOUD_DIRECTUS_VM];
+  },
+  async fetchLatestStats(systemId: string) {
+    await wait(SYSTEM_STATUS_SERVICE_DELAY_MS);
+    const baseline = SYSTEM_STATUS_BASELINE_STATS[systemId];
+    if (!baseline) {
+      throw new Error(`No system profile configured for ${systemId}.`);
+    }
+
+    const cpuPercent = jitterPercent(baseline.cpuPercent);
+    const memoryPercent = jitterPercent(baseline.memoryPercent);
+    const swapPercent = jitterPercent(baseline.swapPercent, 0.25);
+    const storageUsedPercent = jitterPercent(baseline.storageUsedPercent, 0.05);
+    const storageInodePercent = jitterPercent(baseline.storageInodePercent, 0.08);
+    const rawLoad = baseline.loadAverage + (Math.random() * 0.6 - 0.3);
+    const rawNetworkIn = baseline.networkInMbps + (Math.random() * 6 - 3);
+    const rawNetworkOut = baseline.networkOutMbps + (Math.random() * 4 - 2);
+    const rawDbSessions = baseline.dbSessions + Math.round(Math.random() * 8 - 4);
+    const rawSshSessions = baseline.sshSessions + Math.round(Math.random() * 2 - 1);
+    const rawProcessCount = baseline.processCount + Math.round(Math.random() * 10 - 5);
+    const storageUsedGb = Number(
+      (baseline.storageTotalGb * (clampNumber(storageUsedPercent, 0, 100) / 100)).toFixed(1),
+    );
+    const storageTotalGb = baseline.storageTotalGb;
+    const safeServices = baseline.services.map((service) => {
+      const healthRoll = Math.random();
+      const pidJitter = healthRoll > 0.95 ? Math.round((Math.random() * 20) - 10) : 0;
+      return {
+        ...service,
+        status: healthRoll > 0.92 ? "degraded" as VmServiceRuntimeState : "running" as VmServiceRuntimeState,
+        pid: Math.max(1, service.pid + pidJitter),
+      };
+    });
+    const now = Date.now();
+    const refreshedLogs: Record<string, VmServiceLogLine[]> = {};
+    for (const [serviceId, lines] of Object.entries(baseline.serviceLogs)) {
+      refreshedLogs[serviceId] = lines.map((entry, index) => {
+        const ageMinutes = (lines.length - index) + Math.random();
+        return {
+          ...entry,
+          timestamp: new Date(now - (ageMinutes * 60_000)).toISOString(),
+        };
+      });
+    }
+
+    return {
+      systemId,
+      collectedAt: nowStamp(),
+      status: storageUsedPercent > 92 || memoryPercent > 90 || cpuPercent > 92
+        ? "critical"
+        : storageUsedPercent > 82 || memoryPercent > 80 || cpuPercent > 82
+        ? "warning"
+        : "healthy",
+      cpuPercent: clampNumber(cpuPercent, 0, 100),
+      loadAverage: Number(Math.max(0.05, rawLoad).toFixed(2)),
+      memoryPercent: clampNumber(memoryPercent, 0, 100),
+      diskPercent: clampNumber(storageUsedPercent, 0, 100),
+      swapPercent: clampNumber(swapPercent, 0, 100),
+      storageUsedPercent: clampNumber(storageUsedPercent, 0, 100),
+      storageTotalGb: clampNumber(storageTotalGb, 1, Number.MAX_SAFE_INTEGER),
+      storageUsedGb: Math.min(storageUsedGb, storageTotalGb),
+      storageInodePercent: clampNumber(storageInodePercent, 0, 100),
+      dbSessions: Math.max(0, rawDbSessions),
+      sshSessions: Math.max(0, rawSshSessions),
+      services: safeServices,
+      listeningPorts: baseline.listeningPorts,
+      serviceLogs: refreshedLogs,
+      networkInMbps: Number(Math.max(0, rawNetworkIn).toFixed(1)),
+      networkOutMbps: Number(Math.max(0, rawNetworkOut).toFixed(1)),
+      processCount: Math.max(1, rawProcessCount),
+      uptimeHours: baseline.uptimeHours + Math.round(Math.random() * 10),
+    };
+  },
+};
+
 function clearSelectedMfeModule(): void {
   setConfigValue("selectedModuleKey", "");
   persistRegistryFilters();
+  mfeDetailsLoading = false;
+  mfeDetailsLoadingModuleKey = null;
   mfeRegistryDetails = null;
   render();
+}
+
+function getSystemStatusSystems(): VmSystemProfile[] {
+  return monitoredSystems;
+}
+
+function getActiveSystemStatusId(): string | null {
+  return systemStatusSelectedId;
+}
+
+function getActiveSystemStatusProfile(): VmSystemProfile | null {
+  const activeId = getActiveSystemStatusId();
+  if (!activeId) {
+    return null;
+  }
+  return monitoredSystems.find((entry) => entry.id === activeId) ?? null;
+}
+
+function getActiveSystemStatusSnapshot(): VmSystemStats | null {
+  const activeId = getActiveSystemStatusId();
+  return activeId ? systemStatusBySystem[activeId] ?? null : null;
+}
+
+function getSystemStatusServices(): VmSystemService[] {
+  const selectedSnapshot = getActiveSystemStatusSnapshot();
+  return selectedSnapshot?.services ?? [];
+}
+
+function syncSystemStatusSelectedService(snapshot: VmSystemStats | null): void {
+  if (!snapshot || snapshot.services.length === 0) {
+    systemStatusSelectedServiceId = null;
+    return;
+  }
+
+  const isSelectionValid = snapshot.services.some((entry) => entry.id === systemStatusSelectedServiceId);
+  if (!isSelectionValid) {
+    systemStatusSelectedServiceId = snapshot.services[0].id;
+  }
+}
+
+function setSystemStatusSelectedService(serviceId: string): void {
+  if (systemStatusSelectedServiceId === serviceId) {
+    return;
+  }
+  systemStatusSelectedServiceId = serviceId;
+  render();
+}
+
+function setActiveSystemStatusId(systemId: string): void {
+  const exists = monitoredSystems.some((entry) => entry.id === systemId);
+  if (!exists) {
+    return;
+  }
+  if (systemStatusSelectedId === systemId) {
+    syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
+    void loadSystemStatusSnapshot(systemId);
+    return;
+  }
+
+  systemStatusSelectedId = systemId;
+  systemStatusSelectedServiceId = null;
+  syncSystemStatusSelectedService(systemStatusBySystem[systemId] ?? null);
+  render();
+  void loadSystemStatusSnapshot(systemId);
+}
+
+function ensureSystemStatusSelectedFallback(): void {
+  if (systemStatusSelectedId && monitoredSystems.length === 0) {
+    systemStatusSelectedId = null;
+    return;
+  }
+  if (!systemStatusSelectedId && monitoredSystems.length > 0) {
+    systemStatusSelectedId = monitoredSystems[0].id;
+  }
+  if (systemStatusSelectedId && systemStatusBySystem[systemStatusSelectedId] === undefined) {
+    void loadSystemStatusSnapshot(systemStatusSelectedId);
+    return;
+  }
+  if (systemStatusSelectedId && systemStatusBySystem[systemStatusSelectedId]) {
+    syncSystemStatusSelectedService(systemStatusBySystem[systemStatusSelectedId]);
+  }
+}
+
+async function loadSystemStatusCatalog(): Promise<void> {
+  if (systemStatusSystemsLoading) {
+    return;
+  }
+  systemStatusSystemsLoading = true;
+  systemStatusError = null;
+  render();
+
+  try {
+    monitoredSystems = await vmMonitoringService.listSystems();
+    systemStatusSystemsLoaded = true;
+    ensureSystemStatusSelectedFallback();
+  } catch (error) {
+    systemStatusError = error instanceof Error ? error.message : "Failed to load monitored systems.";
+  } finally {
+    systemStatusSystemsLoading = false;
+    render();
+  }
+}
+
+async function loadSystemStatusSnapshot(systemId: string | null): Promise<void> {
+  if (!systemId || systemStatusLoading) {
+    return;
+  }
+  systemStatusLoading = true;
+  systemStatusError = null;
+  render();
+
+  try {
+    const snapshot = await vmMonitoringService.fetchLatestStats(systemId);
+    systemStatusBySystem[systemId] = snapshot;
+    if (systemStatusSelectedId === systemId) {
+      syncSystemStatusSelectedService(snapshot);
+    }
+  } catch (error) {
+    systemStatusError = error instanceof Error ? error.message : "Failed to load system status.";
+  } finally {
+    systemStatusLoading = false;
+    render();
+  }
 }
 
 function openPublishToProdDialog(dialog: PublishToProdDialogState): void {
@@ -783,9 +1252,15 @@ function isAuthGatewayConfigured(): boolean {
 
 let editingAuthAccountId: string | null = null;
 let mfeSearchDebounceHandle: number | null = null;
-let toastState: { message: string; tone: "info" | "error" | "success" } = {
-  message: "Loading operations workspace...",
+const TOAST_DISPLAY_DURATION_MS = 10_000;
+let toastSequence = 0;
+let toastHideHandle: number | null = null;
+let toastHideFinalizeHandle: number | null = null;
+const TOAST_SLIDE_DURATION_MS = 420;
+let toastState: { message: string; tone: "info" | "error" | "success"; hiding: boolean } = {
+  message: "",
   tone: "info",
+  hiding: false,
 };
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
@@ -1240,8 +1715,38 @@ function saveState(): void {
 }
 
 function setToast(message: string, tone: "info" | "error" | "success" = "info"): void {
-  toastState = { message, tone };
+  if (toastHideHandle !== null) {
+    window.clearTimeout(toastHideHandle);
+  }
+  if (toastHideFinalizeHandle !== null) {
+    window.clearTimeout(toastHideFinalizeHandle);
+  }
+  toastHideHandle = null;
+  toastHideFinalizeHandle = null;
+
+  const requestId = ++toastSequence;
+  toastState = { message, tone, hiding: false };
   render();
+
+  if (!message) {
+    return;
+  }
+
+  toastHideHandle = window.setTimeout(() => {
+    if (toastSequence !== requestId) {
+      return;
+    }
+    toastState = { message, tone, hiding: true };
+    render();
+
+    toastHideFinalizeHandle = window.setTimeout(() => {
+      if (toastSequence !== requestId) {
+        return;
+      }
+      toastState = { message: "", tone, hiding: false };
+      render();
+    }, TOAST_SLIDE_DURATION_MS);
+  }, TOAST_DISPLAY_DURATION_MS);
 }
 
 function getHttpStatusFromError(error: unknown): number | null {
@@ -1261,13 +1766,46 @@ function getHttpStatusFromError(error: unknown): number | null {
 }
 
 function setView(view: ViewId): void {
+  if (state.activeView === view) {
+    if (view === "mfe-management" && !mfeListLoaded && !mfeListLoading) {
+      void loadMfeCatalog();
+    }
+    if (view === "system-status") {
+      if (!systemStatusSystemsLoaded) {
+        void loadSystemStatusCatalog();
+      } else {
+        ensureSystemStatusSelectedFallback();
+      }
+    }
+    if (view === "auth-gateways") {
+      if (isAuthGatewayConfigured()) {
+        void loadAuthGatewayApps();
+      } else {
+        authGatewayApps = [];
+        authGatewayAppsTotal = 0;
+        editingAuthGatewayAppSlug = null;
+        setToast("Auth gateway backend is not configured; skipping auth app load.", "info");
+      }
+    }
+    return;
+  }
+
   state.activeView = view;
   editingAuthAccountId = null;
   saveState();
   render();
 
   if (view === "mfe-management") {
-    void loadMfeCatalog();
+    if (!mfeListLoaded && !mfeListLoading) {
+      void loadMfeCatalog();
+    }
+  }
+  if (view === "system-status") {
+    if (!systemStatusSystemsLoaded) {
+      void loadSystemStatusCatalog();
+    } else {
+      ensureSystemStatusSelectedFallback();
+    }
   }
   if (view === "auth-gateways") {
     if (isAuthGatewayConfigured()) {
@@ -1545,7 +2083,35 @@ function findAuthGatewayApp(slug: string): RegistryAuthGatewayApp | null {
 }
 
 function isBusy(): boolean {
-  return mfeListLoading || authGatewayAppsLoading;
+  return (
+    mfeListLoading
+    || mfeDetailsLoading
+    || authGatewayAppsLoading
+    || systemStatusLoading
+    || systemStatusSystemsLoading
+  );
+}
+
+function isMfeModuleDetailsLoading(moduleKey: string | null): boolean {
+  return Boolean(moduleKey && mfeDetailsLoading && mfeDetailsLoadingModuleKey === moduleKey);
+}
+
+function createLoadingIndicator(message: string): HTMLElement {
+  return createElement("div", (row) => {
+    row.className = "loading-indicator";
+    row.setAttribute("role", "status");
+    row.setAttribute("aria-live", "polite");
+    row.append(
+      createElement("span", (spinner) => {
+        spinner.className = "loading-indicator__spinner";
+        spinner.setAttribute("aria-hidden", "true");
+      }),
+      createElement("span", (label) => {
+        label.className = "loading-indicator__text";
+        label.textContent = message;
+      }),
+    );
+  });
 }
 
 function createIdempotencyKey(prefix: string): string {
@@ -1556,9 +2122,12 @@ function createIdempotencyKey(prefix: string): string {
   if (mfeListLoading) {
     return;
   }
+  const requestId = ++mfeListLoadSequence;
   mfeListLoading = true;
+  mfeListLoaded = false;
   persistRegistryFilters();
   setToast("Loading module list from registry...", "info");
+  render();
 
   try {
     const params = new URLSearchParams();
@@ -1595,22 +2164,40 @@ function createIdempotencyKey(prefix: string): string {
       mfeRegistryDetails = null;
       }
 
+    if (requestId !== mfeListLoadSequence) {
+      return;
+    }
     persistMfeRegistryConfig();
+    mfeListLoaded = true;
     setToast(`Loaded ${response.items.length} module(s).`, "success");
   } catch (error) {
+    if (requestId !== mfeListLoadSequence) {
+      return;
+    }
     setToast(error instanceof Error ? error.message : "Failed to load module catalog.", "error");
   } finally {
+    if (requestId !== mfeListLoadSequence) {
+      return;
+    }
     mfeListLoading = false;
     render();
   }
 }
 
   async function loadMfeDetails(moduleKey: string, keepSelection = false): Promise<void> {
+  const requestId = ++mfeDetailsLoadSequence;
+  mfeDetailsLoading = true;
+  mfeDetailsLoadingModuleKey = moduleKey;
+    render();
+
   try {
     const data = await requestMfeRegistryJson<RegistryModuleResponse>(
       `/api/modules/${encodeURIComponent(moduleKey)}`,
       { method: "GET" },
     );
+    if (requestId !== mfeDetailsLoadSequence) {
+      return;
+    }
     mfeRegistryDetails = normalizeMfeDetails(data);
     if (!keepSelection) {
       setToast(`Loaded details for ${moduleKey}.`, "success");
@@ -1619,9 +2206,22 @@ function createIdempotencyKey(prefix: string): string {
       setConfigValue("selectedModuleKey", moduleKey);
     }
   } catch (error) {
+    if (requestId !== mfeDetailsLoadSequence) {
+      return;
+    }
     setToast(error instanceof Error ? error.message : "Failed to load module details.", "error");
+    if (!keepSelection) {
+      setConfigValue("selectedModuleKey", "");
+      persistRegistryFilters();
+      mfeRegistryDetails = null;
+    }
     mfeRegistryDetails = null;
   } finally {
+    if (requestId !== mfeDetailsLoadSequence) {
+      return;
+    }
+    mfeDetailsLoading = false;
+    mfeDetailsLoadingModuleKey = null;
     render();
   }
 }
@@ -2445,6 +3045,497 @@ function createOverviewPage(): HTMLElement {
 }
 
 
+function createSystemStatusPage(): HTMLElement {
+  const systems = getSystemStatusSystems();
+  const selectedSystem = getActiveSystemStatusProfile();
+  const selectedSnapshot = getActiveSystemStatusSnapshot();
+  const selectedServices = getSystemStatusServices();
+  const selectedService = selectedServices.find((entry) => entry.id === systemStatusSelectedServiceId) ?? selectedServices[0];
+  const selectedServiceLogs = selectedSnapshot && selectedService ? selectedSnapshot.serviceLogs[selectedService.id] ?? [] : [];
+  const isLoading = systemStatusLoading || systemStatusSystemsLoading;
+  const isCritical = selectedSnapshot?.status === "critical";
+  const isWarning = selectedSnapshot?.status === "warning";
+  const storageTone = selectedSnapshot
+    ? selectedSnapshot.storageUsedPercent > 92 || selectedSnapshot.storageInodePercent > 92
+      ? "error"
+      : selectedSnapshot.storageUsedPercent > 84 || selectedSnapshot.storageInodePercent > 84
+        ? "warning"
+        : "success"
+    : "success";
+
+  const storageSpaceRemaining =
+    selectedSnapshot ? Math.max(0, selectedSnapshot.storageTotalGb - selectedSnapshot.storageUsedGb) : 0;
+
+  return createElement("section", (section) => {
+    section.className = "section-card";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap";
+        titleWrap.append(
+          createElement("h2", (h2) => {
+            h2.textContent = "System status";
+          }),
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = isBusy()
+              ? "Loading latest system data..."
+              : "Monitor VM health and resource usage for critical systems.";
+          }),
+        );
+      }),
+      createElement("div", (layout) => {
+        layout.className = "system-status-grid";
+
+        layout.append(
+          createElement("article", (systemListCard) => {
+            systemListCard.className = "record-card";
+            systemListCard.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Monitored systems";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = systems.length > 0
+                  ? `${systems.length} system${systems.length === 1 ? "" : "s"} configured`
+                  : "No systems configured.";
+              }),
+            );
+
+            if (systemStatusError && systems.length === 0) {
+              systemListCard.append(
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = `Unable to load systems: ${systemStatusError}`;
+                }),
+              );
+            }
+
+            const listWrap = createElement("div", (list) => {
+              list.className = "system-status__system-list";
+
+              if (systems.length === 0) {
+                list.append(
+                  createElement("p", (p) => {
+                    p.className = "section-muted";
+                    p.textContent = "No systems discovered yet.";
+                  }),
+                );
+                return;
+              }
+
+              for (const system of systems) {
+                const isActive = system.id === selectedSystem?.id;
+                list.append(
+                  createElement("button", (option) => {
+                    option.type = "button";
+                    option.className = `system-status__system-option${isActive ? " system-status__system-option--active" : ""}`;
+                    option.addEventListener("click", () => {
+                      setActiveSystemStatusId(system.id);
+                    });
+
+                    option.append(
+                      createElement("span", (name) => {
+                        name.className = "system-status__system-name";
+                        name.textContent = system.name;
+                      }),
+                      createElement("p", (meta) => {
+                        meta.className = "system-status__system-meta";
+                        meta.textContent = `${system.provider} · ${system.region}`;
+                      }),
+                      createElement("p", (meta) => {
+                        meta.className = "system-status__system-meta";
+                        meta.textContent = `${system.role} (${system.environment})`;
+                      }),
+                    );
+                    if (system.critical) {
+                      const criticalTag = createElement("span", (tag) => {
+                        tag.className = "chip chip--warning";
+                        tag.textContent = "Critical";
+                      });
+                      option.append(criticalTag);
+                    }
+                  }),
+                );
+              }
+            });
+            systemListCard.append(listWrap);
+          }),
+
+          createElement("article", (detailCard) => {
+            detailCard.className = "record-card";
+            detailCard.append(
+              createElement("div", (headerRow) => {
+                headerRow.className = "system-status__detail-head section-title-wrap";
+                headerRow.append(
+                  createElement("h3", (h3) => {
+                    h3.textContent = selectedSystem ? selectedSystem.name : "System details";
+                  }),
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.textContent = isLoading
+                      ? "Refreshing..."
+                      : "Refresh";
+                    button.disabled = isLoading;
+                    button.addEventListener("click", () => {
+                      void loadSystemStatusSnapshot(selectedSystem?.id ?? null);
+                    });
+                  }),
+                );
+              }),
+            );
+
+            if (systemStatusSystemsLoading) {
+              detailCard.append(
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = "Loading monitor catalog...";
+                }),
+              );
+              return;
+            }
+
+            if (!selectedSystem) {
+              detailCard.append(
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = "No system selected.";
+                }),
+              );
+              return;
+            }
+
+            if (!selectedSnapshot && !isLoading) {
+              detailCard.append(
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = "Select a system and click Refresh to pull latest stats.";
+                }),
+              );
+            }
+
+            if (systemStatusError) {
+              detailCard.append(
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = `Unable to load status: ${systemStatusError}`;
+                }),
+              );
+            }
+
+            detailCard.append(
+              createElement("p", (meta) => {
+                meta.className = "section-muted";
+                meta.textContent = `${selectedSystem.provider} · ${selectedSystem.hostname} · ${selectedSystem.environment}`;
+              }),
+              createElement("p", (meta) => {
+                meta.className = "section-muted";
+                meta.textContent = `Specs: ${selectedSystem.cpuCores} vCPU · ${selectedSystem.memoryGb} GB RAM · ${selectedSystem.diskGb} GB disk`;
+              }),
+            );
+
+            if (selectedSnapshot) {
+              const statusChip = createElement("span", (chip) => {
+                chip.className = `chip chip--${isCritical ? "error" : isWarning ? "pending" : "success"}`;
+                chip.textContent = selectedSnapshot.status.toUpperCase();
+              });
+
+              detailCard.append(
+                createElement("div", (statusRow) => {
+                  statusRow.className = "system-status__status-row";
+                  statusRow.append(
+                    createElement("strong", (label) => {
+                      label.textContent = "Current status";
+                    }),
+                    statusChip,
+                    createElement("span", (age) => {
+                      age.className = "section-muted";
+                      age.textContent = `Updated ${formatStamp(selectedSnapshot.collectedAt)}`;
+                    }),
+                  );
+                }),
+
+                createElement("div", (kpiGrid) => {
+                  kpiGrid.className = "system-status__value-grid";
+                  kpiGrid.append(
+                    createSystemStatusKpi(
+                      "Storage used",
+                      `${selectedSnapshot.storageUsedPercent}%`,
+                      `${selectedSnapshot.storageUsedGb} GB used · ${storageSpaceRemaining.toFixed(1)} GB free`,
+                      storageTone,
+                    ),
+                    createSystemStatusKpi("Storage inodes", `${selectedSnapshot.storageInodePercent}%`, "filesystem inode usage", storageTone),
+                    createSystemStatusKpi("DB sessions", `${selectedSnapshot.dbSessions}`, "Postgres sessions"),
+                    createSystemStatusKpi("SSH sessions", `${selectedSnapshot.sshSessions}`, "remote shell sessions"),
+                    createSystemStatusKpi("Uptime", `${Math.round(selectedSnapshot.uptimeHours)}h`, "observed uptime"),
+                    createSystemStatusKpi("CPU", `${selectedSnapshot.cpuPercent}%`, `${selectedSystem.cpuCores} vCPU`),
+                    createSystemStatusKpi("Memory", `${selectedSnapshot.memoryPercent}%`, `${selectedSystem.memoryGb} GB total`),
+                    createSystemStatusKpi("Disk", `${selectedSnapshot.diskPercent}%`, `${selectedSystem.diskGb} GB disk`),
+                    createSystemStatusKpi("Network in", `${selectedSnapshot.networkInMbps} Mbps`, "Inbound"),
+                    createSystemStatusKpi("Network out", `${selectedSnapshot.networkOutMbps} Mbps`, "Outbound"),
+                    createSystemStatusKpi("Swap", `${selectedSnapshot.swapPercent}%`, "in use"),
+                    createSystemStatusKpi("Processes", `${selectedSnapshot.processCount}`, "active processes"),
+                  );
+                }),
+
+                createElement("p", (notes) => {
+                  notes.className = "section-muted";
+                  notes.textContent = selectedSystem.notes;
+                }),
+
+                createElement("section", (serviceSection) => {
+                  serviceSection.className = "system-status__subsection";
+                  serviceSection.append(
+                    createElement("h4", (title) => {
+                      title.className = "system-status__subsection-title";
+                      title.textContent = "Services";
+                    }),
+                    createElement("div", (serviceList) => {
+                      serviceList.className = "system-status__services-list";
+                      if (selectedServices.length === 0) {
+                        serviceList.append(
+                          createElement("p", (p) => {
+                            p.className = "section-muted";
+                            p.textContent = "No service data available.";
+                          }),
+                        );
+                        return;
+                      }
+
+                      for (const service of selectedServices) {
+                        const isActive = selectedService?.id === service.id;
+                        serviceList.append(
+                          createElement("article", (serviceItem) => {
+                            serviceItem.className = `system-status__service-item${isActive ? " system-status__service-item--active" : ""}`;
+                            serviceItem.append(
+                              createElement("div", (serviceHead) => {
+                                serviceHead.className = "system-status__service-item-head";
+                                serviceHead.append(
+                                  createElement("h5", (h5) => {
+                                    h5.className = "system-status__service-name";
+                                    h5.textContent = service.name;
+                                  }),
+                                  createElement("span", (statusChip) => {
+                                    statusChip.className = `chip chip--${
+                                      service.status === "running"
+                                        ? "success"
+                                        : service.status === "degraded"
+                                          ? "pending"
+                                          : "disabled"
+                                    }`;
+                                    statusChip.textContent = service.status.toUpperCase();
+                                  }),
+                                );
+                              }),
+                              createElement("p", (meta) => {
+                                meta.className = "system-status__service-meta";
+                                meta.textContent = `PID ${service.pid} · ${service.command}`;
+                              }),
+                              createElement("p", (meta) => {
+                                meta.className = "system-status__service-meta";
+                                meta.textContent = service.description;
+                              }),
+                              createElement("div", (actions) => {
+                                actions.className = "system-status__service-actions";
+                                actions.append(
+                                  createElement("button", (button) => {
+                                    button.type = "button";
+                                    button.className = "secondary";
+                                    button.textContent = isActive ? "Viewing logs" : "View logs";
+                                    button.disabled = isActive;
+                                    button.addEventListener("click", () => {
+                                      setSystemStatusSelectedService(service.id);
+                                    });
+                                  }),
+                                );
+                              }),
+                            );
+                          }),
+                        );
+                      }
+                    }),
+                  );
+                }),
+
+                createElement("section", (portsSection) => {
+                  portsSection.className = "system-status__subsection";
+                  portsSection.append(
+                    createElement("h4", (title) => {
+                      title.className = "system-status__subsection-title";
+                      title.textContent = "Listening ports";
+                    }),
+                    createElement("div", (ports) => {
+                      ports.className = "system-status__ports-list";
+                      const listeningPorts = selectedSnapshot.listeningPorts;
+                      if (listeningPorts.length === 0) {
+                        ports.append(
+                          createElement("p", (p) => {
+                            p.className = "section-muted";
+                            p.textContent = "No open listening ports are being reported.";
+                          }),
+                        );
+                        return;
+                      }
+
+                      const sortedPorts = [...listeningPorts].sort((lhs, rhs) => {
+                        const lhsRank = `${lhs.protocol}-${lhs.port.toString().padStart(5, "0")}`;
+                        const rhsRank = `${rhs.protocol}-${rhs.port.toString().padStart(5, "0")}`;
+                        return lhsRank.localeCompare(rhsRank);
+                      });
+                      const portHeader = createElement("div", (header) => {
+                        header.className = "system-status__ports-header";
+                        header.append(
+                          createElement("span", (item) => {
+                            item.textContent = "Proto";
+                          }),
+                          createElement("span", (item) => {
+                            item.textContent = "Local endpoint";
+                          }),
+                          createElement("span", (item) => {
+                            item.textContent = "Process (PID)";
+                          }),
+                          createElement("span", (item) => {
+                            item.textContent = "Service";
+                          }),
+                        );
+                      });
+                      ports.append(portHeader);
+
+                      for (const port of sortedPorts) {
+                        const processText = `${port.processName} (${port.pid})`;
+                        const ownsService = selectedSnapshot.services.find((candidate) => candidate.id === port.serviceId);
+                        const owner = ownsService ? ownsService.name : port.serviceId;
+
+                        ports.append(
+                          createElement("article", (portItem) => {
+                            portItem.className = "system-status__port-row";
+                            portItem.append(
+                              createElement("div", (protoWrap) => {
+                                protoWrap.className = "system-status__port-grid";
+                                protoWrap.append(
+                                  createElement("span", (proto) => {
+                                    proto.className = "system-status__port-protocol";
+                                    proto.textContent = port.protocol.toUpperCase();
+                                  }),
+                                  createElement("span", (endpoint) => {
+                                    endpoint.className = "system-status__port-endpoint";
+                                    endpoint.textContent = `${port.localAddress}:${port.port}`;
+                                  }),
+                                  createElement("span", (processLine) => {
+                                    processLine.className = "system-status__port-process";
+                                    processLine.textContent = processText;
+                                  }),
+                                  createElement("span", (serviceLine) => {
+                                    serviceLine.className = "system-status__port-owner";
+                                    serviceLine.textContent = owner;
+                                  }),
+                                );
+                              }),
+                              createElement("p", (desc) => {
+                                desc.className = "system-status__port-description";
+                                desc.textContent = port.description;
+                              }),
+                            );
+                          }),
+                        );
+                      }
+                    }),
+                  );
+                }),
+
+                createElement("section", (logSection) => {
+                  logSection.className = "system-status__subsection";
+                  logSection.append(
+                    createElement("h4", (title) => {
+                      title.className = "system-status__subsection-title";
+                      title.textContent = selectedService
+                        ? `Service logs: ${selectedService.name}`
+                        : "Service logs";
+                    }),
+                    createElement("div", (logList) => {
+                      logList.className = "system-status__log-list";
+                      if (!selectedService) {
+                        logList.append(
+                          createElement("p", (p) => {
+                            p.className = "section-muted";
+                            p.textContent = "Select a service to view recent logs.";
+                          }),
+                        );
+                        return;
+                      }
+
+                      if (selectedServiceLogs.length === 0) {
+                        logList.append(
+                          createElement("p", (p) => {
+                            p.className = "section-muted";
+                            p.textContent = "No log entries available.";
+                          }),
+                        );
+                        return;
+                      }
+
+                      for (const logLine of selectedServiceLogs) {
+                        logList.append(
+                          createElement("article", (entry) => {
+                            entry.className = `system-status__log-entry system-status__log-entry--${logLine.severity}`;
+                            entry.append(
+                              createElement("div", (meta) => {
+                                meta.className = "system-status__log-meta";
+                                meta.append(
+                                  createElement("span", (severity) => {
+                                    severity.className = "system-status__log-severity";
+                                    severity.textContent = logLine.severity.toUpperCase();
+                                  }),
+                                  createElement("span", (time) => {
+                                    time.className = "section-muted";
+                                    time.textContent = formatStamp(logLine.timestamp);
+                                  }),
+                                );
+                              }),
+                              createElement("p", (message) => {
+                                message.className = "system-status__log-message";
+                                message.textContent = logLine.message;
+                              }),
+                            );
+                          }),
+                        );
+                      }
+                    }),
+                  );
+                }),
+              );
+            }
+          }),
+        );
+      }),
+    );
+  });
+
+  function createSystemStatusKpi(
+    label: string,
+    value: string,
+    detail: string,
+    tone: "error" | "warning" | "success" = "success",
+  ): HTMLElement {
+    return createElement("article", (card) => {
+      card.className = `system-status__value-card system-status__value-card--${tone}`;
+      card.append(
+        createElement("h4", (header) => {
+          header.textContent = label;
+        }),
+        createElement("p", (valueText) => {
+          valueText.textContent = value;
+        }),
+        createElement("p", (small) => {
+          small.className = "section-muted";
+          small.textContent = detail;
+        }),
+      );
+    });
+  }
+}
+
+
 function createAuthGatewayPage(): HTMLElement {
   const accounts = getActiveAuthAccounts();
   const activeRecord = getActiveFormAccount();
@@ -2948,6 +4039,7 @@ https://internal.example.backup"></textarea>
 function createMfeManagementPage(): HTMLElement {
   const selectedModuleKey = mfeRegistryConfig.selectedModuleKey;
   const isMobileDetailView = isMobileViewport();
+  const selectedModuleDetailsLoading = isMfeModuleDetailsLoading(selectedModuleKey);
   const selectedDetails =
     selectedModuleKey && mfeRegistryDetails && mfeRegistryDetails.module.module_key === selectedModuleKey
       ? mfeRegistryDetails
@@ -3045,7 +4137,7 @@ function createMfeManagementPage(): HTMLElement {
       }),
 
       createElement("article", (listPanel) => {
-        const isInlineDetailMode = Boolean(selectedModuleKey && selectedDetails && !isMobileDetailView);
+        const isInlineDetailMode = Boolean(selectedModuleKey && !isMobileDetailView);
         const isDetailMode = Boolean(selectedModuleKey);
         listPanel.className = `record-card module-browser-list${isDetailMode ? " module-browser-list--details-open" : ""}`;
         listPanel.append(
@@ -3057,7 +4149,9 @@ function createMfeManagementPage(): HTMLElement {
               }),
               createElement("span", (meta) => {
                 meta.className = "section-muted";
-                meta.textContent = `Showing ${state.mfeCatalog.length} module(s)`;
+                meta.textContent = mfeListLoading
+                  ? "Loading module list..."
+                  : `Showing ${state.mfeCatalog.length} module(s)`;
               }),
             );
           }),
@@ -3066,6 +4160,10 @@ function createMfeManagementPage(): HTMLElement {
         const list = createElement("div", (container) => {
           container.className = "module-browser-list__items";
           if (state.mfeCatalog.length === 0) {
+            if (mfeListLoading) {
+              container.append(createLoadingIndicator("Loading modules from registry..."));
+              return;
+            }
             container.append(
               createElement("p", (p) => {
                 p.className = "section-muted";
@@ -3118,10 +4216,18 @@ function createMfeManagementPage(): HTMLElement {
                     actions.append(
                       createElement("button", (button) => {
                         button.type = "button";
-                        button.textContent = detailsLoaded ? "Hide details" : "View details";
+                        if (isMfeModuleDetailsLoading(module.module_key)) {
+                          button.disabled = true;
+                          button.textContent = "Loading details...";
+                        } else {
+                          button.textContent = detailsLoaded ? "Hide details" : "View details";
+                        }
                         button.addEventListener("click", () => {
                           if (detailsLoaded) {
                             clearSelectedMfeModule();
+                            return;
+                          }
+                          if (isMfeModuleDetailsLoading(module.module_key)) {
                             return;
                           }
                           setConfigValue("selectedModuleKey", module.module_key);
@@ -3177,12 +4283,16 @@ function createMfeManagementPage(): HTMLElement {
                       }),
                     );
                   } else {
-                    entryCard.append(
-                      createElement("p", (p) => {
-                        p.className = "section-muted";
-                        p.textContent = "Select this module again to refresh details.";
-                      }),
-                    );
+                    if (selectedModuleDetailsLoading && isSelected) {
+                      entryCard.append(createLoadingIndicator("Loading module details..."));
+                    } else {
+                      entryCard.append(
+                        createElement("p", (p) => {
+                          p.className = "section-muted";
+                          p.textContent = "Select this module again to refresh details.";
+                        }),
+                      );
+                    }
                   }
                 }
               }),
@@ -3236,6 +4346,10 @@ function createMfeManagementPage(): HTMLElement {
             }),
             createElement("div", (body) => {
               body.className = "module-detail-dialog__body";
+              if (!details && selectedModuleDetailsLoading && selectedModuleKey) {
+                body.append(createLoadingIndicator("Loading module details..."));
+                return;
+              }
               if (!details) {
                 body.append(
                   createElement("p", (p) => {
@@ -3363,6 +4477,8 @@ function createMfeManagementPage(): HTMLElement {
 
 function createContent(): HTMLElement {
   switch (state.activeView) {
+    case "system-status":
+      return createSystemStatusPage();
     case "auth-gateways":
       return createAuthGatewayPage();
     case "mfe-management":
@@ -3497,10 +4613,15 @@ function render(): void {
   const scrollState = captureMfeManagementScrollState();
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
-  const toast = createElement("div", (toastNode) => {
-    toastNode.className = `${buildStatusTag(toastState.tone)} toast`;
-    toastNode.textContent = toastState.message;
-  });
+  const showToast = toastState.message.length > 0;
+  const toast = showToast
+    ? createElement("div", (toastNode) => {
+      toastNode.className = `${buildStatusTag(toastState.tone)} toast${toastState.hiding ? " toast--hiding" : " toast--visible"}`;
+      toastNode.setAttribute("role", "status");
+      toastNode.setAttribute("aria-live", "polite");
+      toastNode.textContent = toastState.message;
+    })
+    : null;
   const touchNavigation = navMode === "touch"
     ? (document.getElementById(TOUCH_NAV_PORTAL_ID) as HTMLElement | null)
     : null;
@@ -3521,19 +4642,27 @@ function render(): void {
       shell.className = "app-shell";
       const content = createElement("main", (contentContainer) => {
         contentContainer.className = "page-content";
-        if (navMode === "desktop") {
-          if (desktopNavigation) {
-            contentContainer.append(desktopNavigation);
-          }
-        }
         contentContainer.append(createContent());
       });
 
-      shell.append(content, toast);
+      if (navMode === "desktop" && desktopNavigation) {
+        shell.append(desktopNavigation, content);
+        if (toast) {
+          shell.append(toast);
+        }
+      } else {
+        shell.append(content);
+        if (toast) {
+          shell.append(toast);
+        }
+      }
+
       if (navMode === "touch") {
         shell.classList.add("app-shell--touch");
+        shell.classList.remove("app-shell--desktop");
       } else {
         shell.classList.remove("app-shell--touch");
+        shell.classList.add("app-shell--desktop");
       }
     }),
   );
@@ -3590,7 +4719,9 @@ export function mountInternalOperationsMfe(
   setModuleRegistryConfigFromProps(rawProps);
   setAuthGatewayConfigFromProps(rawProps);
   render();
-  void loadMfeCatalog(true);
+  if (state.activeView === "mfe-management" && !mfeListLoaded && !mfeListLoading) {
+    void loadMfeCatalog();
+  }
   if (isAuthGatewayConfigured()) {
     void loadAuthGatewayApps(true);
   }
@@ -3601,6 +4732,9 @@ export function mountInternalOperationsMfe(
         mfeSearchDebounceHandle = null;
       }
       mfeListLoading = false;
+      mfeDetailsLoading = false;
+      mfeDetailsLoadingModuleKey = null;
+      mfeDetailsLoadSequence = 0;
       authGatewayAppsLoading = false;
       removeTouchNavigationPortal();
       if (appRoot) {
