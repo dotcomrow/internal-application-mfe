@@ -415,6 +415,7 @@ const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
 const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v1";
+const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
 const DEFAULT_AUTH_UPSERT_PATH = "/v1/auth/apps/upsert";
@@ -1002,7 +1003,7 @@ function parseAuthGatewayManagerState(raw: string | null): AuthGatewayBackendCon
     const rawAppPath = asString(parsed.appPath, DEFAULT_AUTH_APP_PATH);
     const rawUpsertPath = asString(parsed.upsertPath, DEFAULT_AUTH_UPSERT_PATH);
     return {
-      baseUrl: sanitizeConfiguredBaseUrl(asString(parsed.baseUrl)),
+      baseUrl: sanitizeConfiguredBaseUrl(asString(parsed.baseUrl)) || DEFAULT_AUTH_GATEWAY_BASE_URL,
       appsPath: normalizeBasePath(rawAppsPath, DEFAULT_AUTH_APPS_PATH),
       appPath: normalizeBasePath(rawAppPath, DEFAULT_AUTH_APP_PATH),
       upsertPath: normalizeBasePath(rawUpsertPath, DEFAULT_AUTH_UPSERT_PATH),
@@ -1311,7 +1312,7 @@ const defaultMfeRegistryConfig: MfeRegistryConfig = {
 };
 
 const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
-  baseUrl: "",
+  baseUrl: DEFAULT_AUTH_GATEWAY_BASE_URL,
   appsPath: DEFAULT_AUTH_APPS_PATH,
   appPath: DEFAULT_AUTH_APP_PATH,
   upsertPath: DEFAULT_AUTH_UPSERT_PATH,
@@ -2155,13 +2156,24 @@ function getConfiguredAuthGatewayBaseUrl(): string {
     return configured;
   }
 
-  throw new Error(
-    "Auth gateway base URL is not configured. Set authGateway.baseUrl in module props.",
-  );
+  const shellBaseUrl = readShellAuthGatewayBaseUrl();
+  if (shellBaseUrl) {
+    return shellBaseUrl;
+  }
+
+  if (DEFAULT_AUTH_GATEWAY_BASE_URL) {
+    return DEFAULT_AUTH_GATEWAY_BASE_URL;
+  }
+
+  throw new Error("Auth gateway base URL is not configured.");
 }
 
 function isAuthGatewayConfigured(): boolean {
-  return Boolean(sanitizeConfiguredBaseUrl(authGatewayConfig.baseUrl));
+  return Boolean(
+    sanitizeConfiguredBaseUrl(authGatewayConfig.baseUrl) ||
+      readShellAuthGatewayBaseUrl() ||
+      DEFAULT_AUTH_GATEWAY_BASE_URL,
+  );
 }
 
 let editingAuthAccountId: string | null = null;
@@ -2279,6 +2291,10 @@ type SuncoastShellRuntime = {
     getAccessToken?: () => string;
     getIdToken?: () => string;
     getRefreshToken?: () => string;
+    baseUrl?: string;
+    apiUrl?: string;
+    base_url?: string;
+    getBaseUrl?: () => string;
   };
   graphql?: {
     httpUrl?: string;
@@ -2372,6 +2388,32 @@ function readShellGraphqlEndpoint(): string {
   const runtimeGraphql = asRecord(shellRuntime?.graphql);
 
   return sanitizeConfiguredBaseUrl(asString(runtimeGraphql?.httpUrl));
+}
+
+function readShellAuthGatewayBaseUrl(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+
+  const shellGlobal = window as {
+    __SUNCOAST_AUTH__?: SuncoastShellAuth;
+    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
+  };
+  const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
+  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
+  const runtimeAuthApi = asRecord(shellRuntime?.authApi);
+
+  const shellAuthBaseUrl = sanitizeConfiguredBaseUrl(
+    asString(runtimeAuthApi?.baseUrl) ||
+      asString(runtimeAuthApi?.apiUrl) ||
+      asString(runtimeAuthApi?.base_url) ||
+      safeCallString(runtimeAuthApi?.getBaseUrl, runtimeAuthApi),
+  );
+  if (shellAuthBaseUrl) {
+    return shellAuthBaseUrl;
+  }
+
+  return sanitizeConfiguredBaseUrl(asString((shellAuth as { baseUrl?: unknown })?.baseUrl));
 }
 
 function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<string> {
@@ -2644,7 +2686,6 @@ function setAuthGatewayConfigFromProps(rawProps: unknown): void {
 
   const source = authGateway;
   if (!source) {
-    setAuthGatewayConfigValue("baseUrl", "");
     persistAuthGatewayConfig();
     return;
   }
@@ -2653,7 +2694,10 @@ function setAuthGatewayConfigFromProps(rawProps: unknown): void {
   if (baseUrl) {
     setAuthGatewayConfigValue("baseUrl", baseUrl);
   } else {
-    setAuthGatewayConfigValue("baseUrl", "");
+    setAuthGatewayConfigValue(
+      "baseUrl",
+      readShellAuthGatewayBaseUrl() || DEFAULT_AUTH_GATEWAY_BASE_URL,
+    );
   }
 
   const sourceAppsPath = asString((source as { appsPath?: unknown }).appsPath);

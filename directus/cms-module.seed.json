@@ -23,7 +23,8 @@
             "type": "string",
             "title": "Registry Base URL",
             "format": "uri",
-            "description": "Base URL for the module registry service."
+            "description": "Base URL for the module registry service.",
+            "default": "https://cloudflare-mfe-module-registry-service.suncoast.systems"
           },
           "defaultChannel": {
             "type": "string",
@@ -115,38 +116,6 @@
           "authGatewayUpsertPath"
         ]
       },
-      "authGateway": {
-        "type": "object",
-        "title": "Auth Gateway Service",
-        "description": "Configuration for the auth-gateway backend used by this MFE.",
-        "additionalProperties": false,
-        "properties": {
-          "baseUrl": {
-            "type": "string",
-            "title": "Auth Gateway Base URL",
-            "format": "uri",
-            "description": "Base URL for the auth-gateway service."
-          },
-          "appsPath": {
-            "type": "string",
-            "title": "Auth Gateway Apps Path",
-            "description": "Path used to list and inspect auth-gateway apps.",
-            "default": "/api/auth/apps"
-          },
-          "appPath": {
-            "type": "string",
-            "title": "Auth App Details Path",
-            "description": "Template path for loading a single auth app by slug.",
-            "default": "/api/auth/apps/{slug}"
-          },
-          "upsertPath": {
-            "type": "string",
-            "title": "Auth App Upsert Path",
-            "description": "Endpoint used to create or update auth-gateway app records.",
-            "default": "/v1/auth/apps/upsert"
-          }
-        }
-      },
       "vmStats": {
         "type": "object",
         "title": "VM Stats Service",
@@ -159,23 +128,11 @@
             "default": "/vm-stats",
             "description": "Base URL for VM stats endpoints."
           },
-          "base_url": {
-            "type": "string",
-            "title": "VM Stats Base URL (snake_case)",
-            "default": "/vm-stats",
-            "description": "Base URL for VM stats endpoints (snake_case alias)."
-          },
           "systemsPath": {
             "type": "string",
             "title": "Systems Path",
             "default": "/stats/systems",
             "description": "Path used to query monitored systems."
-          },
-          "systems_path": {
-            "type": "string",
-            "title": "Systems Path (snake_case)",
-            "default": "/stats/systems",
-            "description": "Path used to query monitored systems (snake_case alias)."
           },
           "snapshotPath": {
             "type": "string",
@@ -183,23 +140,11 @@
             "default": "/stats/snapshot",
             "description": "Path used for REST snapshot fallback."
           },
-          "snapshot_path": {
-            "type": "string",
-            "title": "Snapshot Path (snake_case)",
-            "default": "/stats/snapshot",
-            "description": "Path used for REST snapshot fallback (snake_case alias)."
-          },
           "actionPath": {
             "type": "string",
             "title": "Hasura Action Path",
             "default": "/hasura/actions/stats",
             "description": "Relative endpoint path for Hasura action-based fetches."
-          },
-          "action_path": {
-            "type": "string",
-            "title": "Hasura Action Path (snake_case)",
-            "default": "/hasura/actions/stats",
-            "description": "Relative endpoint path for Hasura action-based fetches (snake_case alias)."
           },
           "graphqlEndpoint": {
             "type": "string",
@@ -208,35 +153,24 @@
             "default": "https://graphql.internal/graphql",
             "description": "GraphQL endpoint for proxied action calls."
           },
-          "graphql_endpoint": {
-            "type": "string",
-            "title": "GraphQL Endpoint (snake_case)",
-            "format": "uri",
-            "default": "https://graphql.internal/graphql",
-            "description": "GraphQL endpoint for proxied action calls (snake_case alias)."
-          },
           "hasuraActionName": {
             "type": "string",
             "title": "Hasura Action Name",
-            "description": "Explicit Hasura action mutation name to use."
-          },
-          "hasura_action_name": {
-            "type": "string",
-            "title": "Hasura Action Name (snake_case)",
-            "description": "Explicit Hasura action mutation name to use (snake_case alias)."
+            "description": "Explicit Hasura action mutation name to use.",
+            "default": ""
           },
           "hasuraActionCandidates": {
             "type": "array",
             "title": "Hasura Action Candidates",
             "description": "Ordered candidate action names used if the explicit name is missing.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "hasura_action_candidates": {
-            "type": "array",
-            "title": "Hasura Action Candidates (snake_case)",
-            "description": "Ordered candidate action names used if the explicit name is missing (snake_case alias).",
+            "default": [
+              "gravitee_vm_stats_api_hasura_actions_stats_post",
+              "gravitee_vmstats_api_hasura_actions_stats_post",
+              "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
+              "gravitee_directus_vm_stats_api_directus_vm_stats_hasura_actions_stats_post",
+              "hasura_actions_stats",
+              "stats"
+            ],
             "items": {
               "type": "string"
             }
@@ -244,13 +178,6 @@
           "requestTimeoutMs": {
             "type": "integer",
             "title": "Request Timeout (ms)",
-            "minimum": 250,
-            "maximum": 120000,
-            "default": 20000
-          },
-          "request_timeout_ms": {
-            "type": "integer",
-            "title": "Request Timeout (ms, snake_case)",
             "minimum": 250,
             "maximum": 120000,
             "default": 20000
@@ -266,140 +193,6 @@
             "title": "Use GraphQL Action",
             "default": true,
             "description": "Prefer GraphQL proxy + Hasura action before REST snapshot."
-          },
-          "use_graphql": {
-            "type": "boolean",
-            "title": "Use GraphQL Action (snake_case)",
-            "default": true,
-            "description": "Prefer GraphQL proxy + Hasura action before REST snapshot (snake_case alias)."
-          }
-        }
-      },
-      "vm_stats": {
-        "type": "object",
-        "title": "VM Stats Service (snake_case)",
-        "description": "Snake_case variant of the VM stats service configuration.",
-        "additionalProperties": false,
-        "properties": {
-          "baseUrl": {
-            "type": "string",
-            "title": "VM Stats Base URL",
-            "default": "/vm-stats",
-            "description": "Base URL for VM stats endpoints."
-          },
-          "base_url": {
-            "type": "string",
-            "title": "VM Stats Base URL (snake_case)",
-            "default": "/vm-stats",
-            "description": "Base URL for VM stats endpoints (snake_case alias)."
-          },
-          "systemsPath": {
-            "type": "string",
-            "title": "Systems Path",
-            "default": "/stats/systems",
-            "description": "Path used to query monitored systems."
-          },
-          "systems_path": {
-            "type": "string",
-            "title": "Systems Path (snake_case)",
-            "default": "/stats/systems",
-            "description": "Path used to query monitored systems (snake_case alias)."
-          },
-          "snapshotPath": {
-            "type": "string",
-            "title": "Snapshot Path",
-            "default": "/stats/snapshot",
-            "description": "Path used for REST snapshot fallback."
-          },
-          "snapshot_path": {
-            "type": "string",
-            "title": "Snapshot Path (snake_case)",
-            "default": "/stats/snapshot",
-            "description": "Path used for REST snapshot fallback (snake_case alias)."
-          },
-          "actionPath": {
-            "type": "string",
-            "title": "Hasura Action Path",
-            "default": "/hasura/actions/stats",
-            "description": "Relative endpoint path for Hasura action-based fetches."
-          },
-          "action_path": {
-            "type": "string",
-            "title": "Hasura Action Path (snake_case)",
-            "default": "/hasura/actions/stats",
-            "description": "Relative endpoint path for Hasura action-based fetches (snake_case alias)."
-          },
-          "graphqlEndpoint": {
-            "type": "string",
-            "title": "GraphQL Endpoint",
-            "format": "uri",
-            "default": "https://graphql.internal/graphql",
-            "description": "GraphQL endpoint for proxied action calls."
-          },
-          "graphql_endpoint": {
-            "type": "string",
-            "title": "GraphQL Endpoint (snake_case)",
-            "format": "uri",
-            "default": "https://graphql.internal/graphql",
-            "description": "GraphQL endpoint for proxied action calls (snake_case alias)."
-          },
-          "hasuraActionName": {
-            "type": "string",
-            "title": "Hasura Action Name",
-            "description": "Explicit Hasura action mutation name to use."
-          },
-          "hasura_action_name": {
-            "type": "string",
-            "title": "Hasura Action Name (snake_case)",
-            "description": "Explicit Hasura action mutation name to use (snake_case alias)."
-          },
-          "hasuraActionCandidates": {
-            "type": "array",
-            "title": "Hasura Action Candidates",
-            "description": "Ordered candidate action names used if the explicit name is missing.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "hasura_action_candidates": {
-            "type": "array",
-            "title": "Hasura Action Candidates (snake_case)",
-            "description": "Ordered candidate action names used if the explicit name is missing (snake_case alias).",
-            "items": {
-              "type": "string"
-            }
-          },
-          "requestTimeoutMs": {
-            "type": "integer",
-            "title": "Request Timeout (ms)",
-            "minimum": 250,
-            "maximum": 120000,
-            "default": 20000
-          },
-          "request_timeout_ms": {
-            "type": "integer",
-            "title": "Request Timeout (ms, snake_case)",
-            "minimum": 250,
-            "maximum": 120000,
-            "default": 20000
-          },
-          "sections": {
-            "type": "string",
-            "title": "Sections",
-            "description": "Comma-separated section list for VM stats snapshots.",
-            "default": "quick,storage,processes,services,ports,sessions,logs"
-          },
-          "useGraphql": {
-            "type": "boolean",
-            "title": "Use GraphQL Action",
-            "default": true,
-            "description": "Prefer GraphQL proxy + Hasura action before REST snapshot."
-          },
-          "use_graphql": {
-            "type": "boolean",
-            "title": "Use GraphQL Action (snake_case)",
-            "default": true,
-            "description": "Prefer GraphQL proxy + Hasura action before REST snapshot (snake_case alias)."
           }
         }
       }
@@ -423,65 +216,24 @@
       "moduleListLimit": 250,
       "authAppListLimit": 500
     },
-    "authGateway": {
-      "baseUrl": "",
-      "appsPath": "/api/auth/apps",
-      "appPath": "/api/auth/apps/{slug}",
-      "upsertPath": "/v1/auth/apps/upsert"
-    },
     "vmStats": {
       "baseUrl": "/vm-stats",
-      "base_url": "/vm-stats",
       "systemsPath": "/stats/systems",
-      "systems_path": "/stats/systems",
       "snapshotPath": "/stats/snapshot",
-      "snapshot_path": "/stats/snapshot",
       "actionPath": "/hasura/actions/stats",
-      "action_path": "/hasura/actions/stats",
       "graphqlEndpoint": "https://graphql.internal/graphql",
-      "graphql_endpoint": "https://graphql.internal/graphql",
       "hasuraActionName": "",
-      "hasura_action_name": "",
       "hasuraActionCandidates": [
-        "vmStatsAction",
-        "statsVmAction"
-      ],
-      "hasura_action_candidates": [
-        "vmStatsAction",
-        "statsVmAction"
+        "gravitee_vm_stats_api_hasura_actions_stats_post",
+        "gravitee_vmstats_api_hasura_actions_stats_post",
+        "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
+        "gravitee_directus_vm_stats_api_directus_vm_stats_hasura_actions_stats_post",
+        "hasura_actions_stats",
+        "stats"
       ],
       "requestTimeoutMs": 20000,
-      "request_timeout_ms": 20000,
       "sections": "quick,storage,processes,services,ports,sessions,logs",
-      "useGraphql": true,
-      "use_graphql": true
-    },
-    "vm_stats": {
-      "baseUrl": "/vm-stats",
-      "base_url": "/vm-stats",
-      "systemsPath": "/stats/systems",
-      "systems_path": "/stats/systems",
-      "snapshotPath": "/stats/snapshot",
-      "snapshot_path": "/stats/snapshot",
-      "actionPath": "/hasura/actions/stats",
-      "action_path": "/hasura/actions/stats",
-      "graphqlEndpoint": "https://graphql.internal/graphql",
-      "graphql_endpoint": "https://graphql.internal/graphql",
-      "hasuraActionName": "",
-      "hasura_action_name": "",
-      "hasuraActionCandidates": [
-        "vmStatsAction",
-        "statsVmAction"
-      ],
-      "hasura_action_candidates": [
-        "vmStatsAction",
-        "statsVmAction"
-      ],
-      "requestTimeoutMs": 20000,
-      "request_timeout_ms": 20000,
-      "sections": "quick,storage,processes,services,ports,sessions,logs",
-      "useGraphql": true,
-      "use_graphql": true
+      "useGraphql": true
     }
   }
 }
