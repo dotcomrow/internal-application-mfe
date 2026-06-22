@@ -121,6 +121,25 @@
         "title": "VM Stats Service",
         "description": "Configuration for the VM stats service used by the systems page.",
         "additionalProperties": false,
+        "default": {
+          "baseUrl": "/vm-stats",
+          "systemsPath": "/stats/systems",
+          "snapshotPath": "/stats/snapshot",
+          "actionPath": "/hasura/actions/stats",
+          "graphqlEndpoint": "https://graphql.internal/graphql",
+          "hasuraActionName": "",
+          "hasuraActionCandidates": [
+            "gravitee_vm_stats_api_hasura_actions_stats_post",
+            "gravitee_vmstats_api_hasura_actions_stats_post",
+            "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
+            "gravitee_directus_vm_stats_api_directus_vm_stats_hasura_actions_stats_post",
+            "hasura_actions_stats",
+            "stats"
+          ],
+          "requestTimeoutMs": 20000,
+          "sections": "quick,storage,processes,services,ports,sessions,logs",
+          "useGraphql": true
+        },
         "properties": {
           "baseUrl": {
             "type": "string",
@@ -198,7 +217,8 @@
       }
     },
     "required": [
-      "moduleRegistry"
+      "moduleRegistry",
+      "vmStats"
     ]
   },
   "default_props": {
