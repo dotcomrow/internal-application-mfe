@@ -231,12 +231,16 @@ type GraphQLSchemaField = {
   type: GraphQLFieldTypeRef;
 };
 
+type GraphQLIntrospectionTypeFields = {
+  fields: GraphQLSchemaField[];
+};
+
 type GraphQLIntrospectionPayload = {
-  queryType?: {
-    fields: GraphQLSchemaField[];
-  };
-  mutationType?: {
-    fields: GraphQLSchemaField[];
+  data?: {
+    __schema?: {
+      mutationType?: GraphQLIntrospectionTypeFields;
+      queryType?: GraphQLIntrospectionTypeFields;
+    };
   };
 };
 
@@ -819,7 +823,7 @@ function normalizeVmStatsSections(rawSections: unknown, fallback: string): strin
 }
 
 function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceConfig): VmStatsServiceConfig {
-  const parsed = asRecord(source);
+  const parsed = asRecord(source) ?? {};
   const normalizedSource: Record<string, unknown> = {
     ...parsed,
     baseUrl: asString(parsed.baseUrl, asString(parsed.base_url, defaults.baseUrl)),
@@ -947,7 +951,7 @@ function isAuthAppFilter(value: unknown): value is AuthAppFilter {
   return value === "all" || value === "enabled" || value === "disabled";
 }
 
-function createId(prefix: "acct"): string {
+function createId(prefix: "acct" | "svc"): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
@@ -1534,7 +1538,7 @@ async function discoverVmStatsActionName(headers: Headers, endpoint: string): Pr
   }
 
   const fields = (
-    introspectionPayload.data?.mutationType?.fields ?? []
+    introspectionPayload.data?.__schema?.mutationType?.fields ?? []
   ).map((field) => (field?.name ?? "").trim())
     .filter((name) => name.length > 0)
     .map((name) => name.trim());
@@ -1562,14 +1566,14 @@ function parseVmStatsStatus(statusValue: unknown): VmHealthState {
   return "healthy";
 }
 
-function parseVmHealthFromPercent(value: number): VmHealthState {
+function parseVmHealthFromPercent(value: number): number {
   if (value >= VM_STATS_HEALTH_CRITICAL_PERCENT) {
-    return "critical";
+    return VM_STATS_HEALTH_CRITICAL_PERCENT;
   }
   if (value >= VM_STATS_HEALTH_WARNING_PERCENT) {
-    return "warning";
+    return VM_STATS_HEALTH_WARNING_PERCENT;
   }
-  return "healthy";
+  return 0;
 }
 
 function normalizeVmServiceStatus(value: unknown): VmServiceRuntimeState {
@@ -1581,7 +1585,7 @@ function normalizeVmServiceStatus(value: unknown): VmServiceRuntimeState {
 }
 
 function normalizeVmService(raw: unknown): VmSystemService {
-  const source = asRecord(raw);
+  const source = asRecord(raw) ?? {};
   const pid = asPositiveIntegerValue(source.pid, 1);
   return {
     id: asString(source.id, asString(source.name, createId("svc"))),
@@ -1594,7 +1598,7 @@ function normalizeVmService(raw: unknown): VmSystemService {
 }
 
 function normalizeVmListeningPort(raw: unknown): VmListeningPort {
-  const source = asRecord(raw);
+  const source = asRecord(raw) ?? {};
   const rawProtocol = asString(source.protocol, "tcp").toLowerCase();
   const protocol = rawProtocol === "udp" ? "udp" : "tcp";
   return {
@@ -1620,7 +1624,7 @@ function normalizeVmServiceLogSeverity(value: unknown): VmServiceLogSeverity {
 }
 
 function normalizeVmServiceLogLine(raw: unknown): VmServiceLogLine {
-  const source = asRecord(raw);
+  const source = asRecord(raw) ?? {};
   return {
     timestamp: asString(source.timestamp, nowStamp()),
     severity: normalizeVmServiceLogSeverity(source.severity),
@@ -1678,7 +1682,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
       : asNumberValue(snapshot.storageUsedPercent, 0);
   const uptimeHours = Math.max(0, asNumberValue(snapshot.uptimeHours, 0));
 
-  const serviceLogsRecord = asRecord(snapshot.serviceLogs);
+  const serviceLogsRecord = asRecord(snapshot.serviceLogs) ?? {};
   const serviceLogs: Record<string, VmServiceLogLine[]> = {};
   Object.entries(serviceLogsRecord).forEach(([serviceId, rawEntries]) => {
     const entries = asArray(rawEntries)
@@ -1747,16 +1751,16 @@ async function fetchVmStatsViaGraphQL(systemId: string): Promise<VmSystemStats> 
 
       const graphQLErrors = responsePayload.errors;
       if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
-        const message = graphQLErrors
+        const messageCandidates = graphQLErrors
           .map((entry) => (entry?.message ?? "").trim())
-          .filter((entry) => entry.length > 0)
-          .at(0) ?? "GraphQL action returned an unknown error.";
-        lastErrorMessage = message;
-        if (isVmStatsActionMissingFieldError(message, actionName) || isVmStatsActionMissingFieldError(message, VM_STATS_GRAPHQL_MUTATION_FIELD)) {
+          .filter((entry) => entry.length > 0);
+        const resolvedMessage = messageCandidates[0] ?? "GraphQL action returned an unknown error.";
+        lastErrorMessage = resolvedMessage;
+        if (isVmStatsActionMissingFieldError(resolvedMessage, actionName) || isVmStatsActionMissingFieldError(resolvedMessage, VM_STATS_GRAPHQL_MUTATION_FIELD)) {
           missingFieldErrorSeen = true;
           continue;
         }
-        throw new Error(message);
+        throw new Error(resolvedMessage);
       }
 
       const actionResult = responsePayload.data?.[VM_STATS_GRAPHQL_MUTATION_FIELD];
@@ -1802,11 +1806,11 @@ async function fetchVmStatsViaGraphQL(systemId: string): Promise<VmSystemStats> 
           headers,
         });
         if (Array.isArray(responsePayload.errors) && responsePayload.errors.length > 0) {
-          lastErrorMessage =
-            responsePayload.errors
-              .map((entry) => (entry?.message ?? "").trim())
-              .filter((entry) => entry.length > 0)
-              .at(0) ?? "GraphQL action returned an unknown error.";
+          const discoveredErrors = responsePayload.errors ?? [];
+          const discoveredMessages = discoveredErrors
+            .map((entry) => (entry?.message ?? "").trim())
+            .filter((entry) => entry.length > 0);
+          lastErrorMessage = discoveredMessages[0] ?? "GraphQL action returned an unknown error.";
           throw new Error(lastErrorMessage);
         }
 
@@ -2367,7 +2371,7 @@ function readShellGraphqlEndpoint(): string {
   const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
   const runtimeGraphql = asRecord(shellRuntime?.graphql);
 
-  return sanitizeConfiguredBaseUrl(asString(runtimeGraphql.httpUrl));
+  return sanitizeConfiguredBaseUrl(asString(runtimeGraphql?.httpUrl));
 }
 
 function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<string> {
