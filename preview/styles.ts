@@ -183,7 +183,7 @@ body {
 }
 .app-shell--desktop .page-content {
   gap: 0.32rem !important;
-  margin-top: 0.25rem !important;
+  margin-top: 1rem !important;
   padding-top: 0 !important;
 }
 
