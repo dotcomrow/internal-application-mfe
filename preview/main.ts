@@ -195,9 +195,149 @@ interface VmSystemStats {
   uptimeHours: number;
 }
 
+type GraphQLEnvelope<TData> = {
+  data?: TData;
+  errors?: Array<{
+    message?: string;
+  }>;
+};
+
+type VmStatsActionAttemptResult = {
+  ok: true;
+  payload: GraphQLHasuraResult;
+  actionName: string;
+  attemptedField: string;
+} | {
+  ok: false;
+  message: string;
+  missingField: boolean;
+  actionName: string;
+  attemptedField: string;
+};
+
+type GraphQLArg = {
+  name: string;
+};
+
+type GraphQLFieldTypeRef = {
+  kind: string;
+  name?: string;
+  ofType?: GraphQLFieldTypeRef;
+};
+
+type GraphQLSchemaField = {
+  name: string;
+  args: GraphQLArg[];
+  type: GraphQLFieldTypeRef;
+};
+
+type GraphQLIntrospectionPayload = {
+  queryType?: {
+    fields: GraphQLSchemaField[];
+  };
+  mutationType?: {
+    fields: GraphQLSchemaField[];
+  };
+};
+
+type GraphQLSystemTarget = {
+  system_id?: string;
+  ssh_host?: string | null;
+  db_host?: string;
+  db_port?: number;
+  has_db_password?: boolean;
+};
+
+type VmStatsCollectorResult = {
+  id: string;
+  status: string;
+  payload?: Record<string, unknown> | null;
+};
+
+type VmStatsSystemRecord = {
+  id: string;
+  name: string;
+  ssh_host?: string | null;
+  db_host?: string | null;
+  db_port?: number | null;
+  sections?: unknown[];
+  provider?: string;
+  region?: string;
+  role?: string;
+  environment?: string;
+  notes?: string;
+  cpuCores?: number;
+  memoryGb?: number;
+  diskGb?: number;
+  critical?: boolean;
+};
+
+type VmStatsSystemListEnvelope = {
+  systems?: VmStatsSystemRecord[];
+};
+
+type GraphQLHasuraResult = {
+  all_ok?: boolean;
+  requested?: string[];
+  ran_at?: string;
+  target?: GraphQLSystemTarget;
+  results?: VmStatsCollectorResult[];
+  collectors?: VmStatsCollectorResult[];
+  snapshot?: VmStatsSnapshot;
+};
+
+type VmStatsSnapshot = {
+  system_id?: string;
+  systemId?: string;
+  ran_at?: string;
+  collectedAt?: string;
+  status?: VmHealthState | string;
+  cpuPercent?: number;
+  loadAverage?: number;
+  memoryPercent?: number;
+  swapPercent?: number;
+  diskPercent?: number;
+  networkInMbps?: number;
+  networkOutMbps?: number;
+  storageUsedGb?: number;
+  storageTotalGb?: number;
+  storageUsedPercent?: number;
+  storageInodePercent?: number;
+  dbSessions?: number;
+  sshSessions?: number;
+  processCount?: number;
+  services?: VmSystemService[];
+  listeningPorts?: VmListeningPort[];
+  serviceLogs?: Record<string, VmServiceLogLine[]>;
+  uptimeHours?: number;
+};
+
+type VmStatsSnapshotEnvelope = {
+  all_ok?: boolean;
+  requested?: string[];
+  ran_at?: string;
+  target?: GraphQLSystemTarget;
+  snapshot?: VmStatsSnapshot;
+  results?: VmStatsCollectorResult[];
+  collectors?: VmStatsCollectorResult[];
+};
+
 interface VmMonitoringService {
   listSystems(): Promise<VmSystemProfile[]>;
   fetchLatestStats(systemId: string): Promise<VmSystemStats>;
+}
+
+interface VmStatsServiceConfig {
+  baseUrl: string;
+  systemsPath: string;
+  snapshotPath: string;
+  graphqlEndpoint: string;
+  actionPath: string;
+  hasuraActionName: string;
+  hasuraActionCandidates: string[];
+  requestTimeoutMs: number;
+  sections: string;
+  useGraphql: boolean;
 }
 
 interface MfeRegistryConfig {
@@ -270,13 +410,52 @@ const AUTH_APP_LIST_LIMIT = 500;
 const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
+const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v1";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
 const DEFAULT_AUTH_UPSERT_PATH = "/v1/auth/apps/upsert";
-const SYSTEM_STATUS_SERVICE_DELAY_MS = 450;
+const DEFAULT_VM_STATS_BASE_URL = "/vm-stats";
+const DEFAULT_VM_STATS_SYSTEMS_PATH = "/stats/systems";
+const DEFAULT_VM_STATS_SNAPSHOT_PATH = "/stats/snapshot";
+const DEFAULT_VM_STATS_HASURA_ACTION_PATH = "/hasura/actions/stats";
+const DEFAULT_VM_STATS_GRAPHQL_ENDPOINT = "https://graphql.internal/graphql";
+const DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS = 20_000;
+const DEFAULT_VM_STATS_QUERY_SECTIONS = "quick,storage,processes,services,ports,sessions,logs";
+const DEFAULT_VM_STATS_ACTION_CANDIDATES = [
+  "gravitee_vm_stats_api_hasura_actions_stats_post",
+  "gravitee_vmstats_api_hasura_actions_stats_post",
+  "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
+  "gravitee_directus_vm_stats_api_directus_vm_stats_hasura_actions_stats_post",
+  "hasura_actions_stats",
+  "stats",
+];
+const VM_STATS_GRAPHQL_FIELD_NOT_FOUND_PATTERN =
+  /field '([^']+)' not found in type:\s*'mutation_root'/i;
+const VM_STATS_ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
+const VM_STATS_GRAPHQL_IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const VM_STATS_DEFAULT_STATUSES = new Set(["healthy", "warning", "critical"]);
+const VM_STATS_HEALTH_WARNING_PERCENT = 80;
+const VM_STATS_HEALTH_CRITICAL_PERCENT = 90;
+const VM_STATS_MAX_PORT_LISTENERS = 128;
+const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
+const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
+  baseUrl: DEFAULT_VM_STATS_BASE_URL,
+  systemsPath: DEFAULT_VM_STATS_SYSTEMS_PATH,
+  snapshotPath: DEFAULT_VM_STATS_SNAPSHOT_PATH,
+  graphqlEndpoint: DEFAULT_VM_STATS_GRAPHQL_ENDPOINT,
+  actionPath: DEFAULT_VM_STATS_HASURA_ACTION_PATH,
+  hasuraActionName: "",
+  hasuraActionCandidates: [...DEFAULT_VM_STATS_ACTION_CANDIDATES],
+  requestTimeoutMs: DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS,
+  sections: DEFAULT_VM_STATS_QUERY_SECTIONS,
+  useGraphql: true,
+};
+
+let discoveredVmStatsHasuraActionName: string | null = null;
+let vmStatsActionDiscoveryAttemptMs = 0;
 
 const ORACLE_CLOUD_DIRECTUS_VM: VmSystemProfile = {
-  id: "oracle-cloud-directus-db-01",
+  id: "oracle-db",
   name: "Oracle Cloud VM - Directus DB",
   hostname: "directus-oracle-prod.internal",
   provider: "Oracle Cloud Infrastructure",
@@ -432,12 +611,292 @@ const SYSTEM_STATUS_BASELINE_STATS: Record<string, Omit<VmSystemStats, "systemId
   },
 };
 
+function isLocalVmStatsDevHost(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return (
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1" ||
+    window.location.hostname === "::1"
+  );
+}
+
+function isLocalVmStatsFallbackEnabled(): boolean {
+  if (!isLocalVmStatsDevHost()) {
+    return false;
+  }
+
+  const baseUrl = sanitizeConfiguredBaseUrl(vmStatsConfig.baseUrl) || DEFAULT_VM_STATS_BASE_URL;
+  return baseUrl.startsWith("/") || baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1") || baseUrl.includes("::1");
+}
+
+function getHttpStatusFromError(error: unknown): number | null {
+  const candidate = asStringRecord(error);
+  if (!candidate) {
+    return null;
+  }
+  const rawStatus = candidate.status;
+  if (typeof rawStatus === "number" && Number.isFinite(rawStatus)) {
+    return rawStatus;
+  }
+  return null;
+}
+
+function shouldUseLocalVmStatsFallback(error: unknown): boolean {
+  if (!isLocalVmStatsFallbackEnabled()) {
+    return false;
+  }
+
+  const status = getHttpStatusFromError(error);
+  if (status === null) {
+    return true;
+  }
+
+  return status >= 400 && status < 600;
+}
+
+function getLocalVmStatsFallbackSystems(): VmSystemProfile[] {
+  return [ORACLE_CLOUD_DIRECTUS_VM];
+}
+
+function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
+  const snapshot = SYSTEM_STATUS_BASELINE_STATS[systemId] ??
+    SYSTEM_STATUS_BASELINE_STATS[ORACLE_CLOUD_DIRECTUS_VM.id] ??
+    {
+      status: "healthy" as VmHealthState,
+      cpuPercent: 35,
+      loadAverage: 1.2,
+      memoryPercent: 58,
+      swapPercent: 7,
+      diskPercent: 60,
+      networkInMbps: 18,
+      networkOutMbps: 9,
+      storageUsedGb: 710,
+      storageTotalGb: 1000,
+      storageUsedPercent: 71,
+      storageInodePercent: 61,
+      dbSessions: 32,
+      sshSessions: 3,
+      processCount: 214,
+      services: [],
+      listeningPorts: [],
+      serviceLogs: {},
+      uptimeHours: 2_136,
+    };
+
+  const timestamp = nowStamp();
+  return {
+    systemId,
+    collectedAt: timestamp,
+    status: snapshot.status,
+    cpuPercent: snapshot.cpuPercent,
+    loadAverage: snapshot.loadAverage,
+    memoryPercent: snapshot.memoryPercent,
+    swapPercent: snapshot.swapPercent,
+    diskPercent: snapshot.diskPercent,
+    networkInMbps: snapshot.networkInMbps,
+    networkOutMbps: snapshot.networkOutMbps,
+    storageUsedGb: snapshot.storageUsedGb,
+    storageTotalGb: snapshot.storageTotalGb,
+    storageUsedPercent: snapshot.storageUsedPercent,
+    storageInodePercent: snapshot.storageInodePercent,
+    dbSessions: snapshot.dbSessions,
+    sshSessions: snapshot.sshSessions,
+    processCount: snapshot.processCount,
+    services: snapshot.services.map((service) => ({ ...service })),
+    listeningPorts: snapshot.listeningPorts.map((entry) => ({ ...entry })),
+    serviceLogs: Object.fromEntries(
+      Object.entries(snapshot.serviceLogs).map(([serviceId, entries]) => [
+        serviceId,
+        entries.map((entry) => ({
+          ...entry,
+          timestamp,
+        })),
+      ]),
+    ),
+    uptimeHours: snapshot.uptimeHours,
+  };
+}
+
 function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value.trim() : fallback;
 }
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+function asBooleanValue(value: unknown): boolean | null {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const raw = asString(value).trim().toLowerCase();
+  if (!raw) {
+    return null;
+  }
+  if (raw === "true" || raw === "1" || raw === "yes" || raw === "on") {
+    return true;
+  }
+  if (raw === "false" || raw === "0" || raw === "no" || raw === "off") {
+    return false;
+  }
+  return null;
+}
+
+function asNumberValue(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  const normalized = asString(value).trim();
+  if (!normalized) {
+    return fallback;
+  }
+  const parsed = Number.parseFloat(normalized);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function asPositiveIntegerValue(value: unknown, fallback: number): number {
+  const parsed = asNumberValue(value);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return fallback;
+  }
+  const rounded = Math.floor(parsed);
+  if (rounded < 1) {
+    return fallback;
+  }
+  return rounded;
+}
+
+function asStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .flatMap((entry) => (typeof entry === "string" ? entry.split(",") : []))
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  }
+
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  }
+
+  return [];
+}
+
+function dedupePreserveOrder(values: string[]): string[] {
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const value of values) {
+    if (seen.has(value)) {
+      continue;
+    }
+    seen.add(value);
+    deduped.push(value);
+  }
+  return deduped;
+}
+
+function normalizeGraphQLActionName(value: unknown, fallback: string = ""): string {
+  const normalized = asString(value, fallback).trim();
+  if (!normalized) {
+    return fallback;
+  }
+  if (!VM_STATS_GRAPHQL_IDENTIFIER_PATTERN.test(normalized)) {
+    return fallback;
+  }
+  return normalized;
+}
+
+function normalizeVmStatsSections(rawSections: unknown, fallback: string): string {
+  const sections = dedupePreserveOrder(asStringList(rawSections));
+  if (sections.length > 0) {
+    return sections.join(",");
+  }
+  return fallback;
+}
+
+function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceConfig): VmStatsServiceConfig {
+  const parsed = asRecord(source);
+  const normalizedSource: Record<string, unknown> = {
+    ...parsed,
+    baseUrl: asString(parsed.baseUrl, asString(parsed.base_url, defaults.baseUrl)),
+    systemsPath: asString(parsed.systemsPath, asString(parsed.systems_path, defaults.systemsPath)),
+    snapshotPath: asString(parsed.snapshotPath, asString(parsed.snapshot_path, defaults.snapshotPath)),
+    actionPath: asString(parsed.actionPath, asString(parsed.action_path, defaults.actionPath)),
+    graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
+    hasuraActionName: asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
+    hasuraActionCandidates: parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates,
+    requestTimeoutMs: parsed.requestTimeoutMs ?? parsed.request_timeout_ms,
+    sections: asString(parsed.sections, defaults.sections),
+    useGraphql: parsed.useGraphql ?? parsed.use_graphql,
+  };
+  const configuredBaseUrl = sanitizeConfiguredBaseUrl(asString(normalizedSource.baseUrl, defaults.baseUrl));
+  const systemsPath = normalizeBasePath(asString(normalizedSource.systemsPath, defaults.systemsPath), defaults.systemsPath);
+  const snapshotPath = normalizeBasePath(asString(normalizedSource.snapshotPath, defaults.snapshotPath), defaults.snapshotPath);
+  const actionPath = normalizeBasePath(asString(normalizedSource.actionPath, defaults.actionPath), defaults.actionPath);
+  const rawCandidates = asStringList(normalizedSource.hasuraActionCandidates);
+  const hasuraActionCandidates = dedupePreserveOrder(rawCandidates.length > 0
+    ? rawCandidates.map((candidate) => normalizeGraphQLActionName(candidate, candidate))
+    : [...defaults.hasuraActionCandidates]);
+  const normalizedConfiguredEndpoint = normalizeGraphQLEndpoint(asString(normalizedSource.graphqlEndpoint, defaults.graphqlEndpoint));
+
+  return {
+    baseUrl: configuredBaseUrl || defaults.baseUrl,
+    systemsPath,
+    snapshotPath,
+    graphqlEndpoint: normalizedConfiguredEndpoint,
+    actionPath,
+    hasuraActionName: normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
+    hasuraActionCandidates: hasuraActionCandidates.length > 0 ? hasuraActionCandidates : [...defaults.hasuraActionCandidates],
+    requestTimeoutMs: Math.max(1000, asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs)),
+    sections: normalizeVmStatsSections(normalizedSource.sections, defaults.sections),
+    useGraphql: (() => {
+      const configured = asBooleanValue(normalizedSource.useGraphql);
+      return configured === null ? defaults.useGraphql : configured;
+    })(),
+  };
+}
+
+function parseVmStatsManagerState(raw: string | null): VmStatsServiceConfig | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return parseVmStatsConfigFromSource(JSON.parse(raw), DEFAULT_VM_STATS_CONFIG);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeGraphQLEndpoint(rawEndpoint: string): string {
+  const trimmed = asString(rawEndpoint, DEFAULT_VM_STATS_GRAPHQL_ENDPOINT).trim();
+  if (!trimmed) {
+    return DEFAULT_VM_STATS_GRAPHQL_ENDPOINT;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const pathname = parsed.pathname || "/";
+    if (pathname === "/") {
+      parsed.pathname = "/graphql";
+    } else if (!pathname.endsWith("/graphql") && !pathname.endsWith("/graphql/")) {
+      parsed.pathname = pathname.endsWith("/") ? `${pathname}graphql` : `${pathname}/graphql`;
+    }
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    const endpoint = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    const normalizedEndpoint = endpoint.replace(/\/+$/, "");
+    if (normalizedEndpoint.endsWith("/graphql")) {
+      return normalizedEndpoint;
+    }
+    if (!normalizedEndpoint.endsWith("/graphql")) {
+      return `${normalizedEndpoint}/graphql`;
+    }
+    return normalizedEndpoint;
+  }
 }
 
 function parseStatePayload(raw: string | null): StorageState | null {
@@ -854,8 +1313,11 @@ const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
   upsertPath: DEFAULT_AUTH_UPSERT_PATH,
 };
 
+const defaultVmStatsConfig: VmStatsServiceConfig = parseVmStatsConfigFromSource({}, DEFAULT_VM_STATS_CONFIG);
+
 let mfeRegistryConfig = parseMfeManagerState(readStorageState(MFE_REGISTRY_STATE_KEY)) ?? defaultMfeRegistryConfig;
 let authGatewayConfig = parseAuthGatewayManagerState(readStorageState(AUTH_GATEWAY_STATE_KEY)) ?? defaultAuthGatewayConfig;
+let vmStatsConfig = parseVmStatsManagerState(readStorageState(VM_STATS_CONFIG_STATE_KEY)) ?? defaultVmStatsConfig;
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -900,93 +1362,541 @@ function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function jitterPercent(base: number, variance = 0.09): number {
-  const scale = base * variance;
-  const offset = (Math.random() * (scale * 2)) - scale;
-  return Number(clampNumber(base + offset, 0, 100).toFixed(1));
+function buildVmStatsUrl(path: string, params?: URLSearchParams): string {
+  const base = normalizeVmStatsBaseUrl();
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const query = params && params.toString().length > 0 ? `?${params.toString()}` : "";
+
+  if (/^https?:\/\//i.test(base)) {
+    return `${new URL(`${normalizedPath}${query}`, base).toString()}`;
+  }
+
+  if (base.startsWith("/")) {
+    return `${base}${normalizedPath}${query}`;
+  }
+
+  return `${window.location.origin}/${base.replace(/\/+$/, "")}${normalizedPath}${query}`;
 }
 
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+function normalizeVmStatsBaseUrl(): string {
+  const configured = sanitizeConfiguredBaseUrl(vmStatsConfig.baseUrl);
+  return configured || DEFAULT_VM_STATS_BASE_URL;
+}
+
+function normalizeVmStatsActionPath(): string {
+  const configured = vmStatsConfig.actionPath;
+  return configured || DEFAULT_VM_STATS_HASURA_ACTION_PATH;
+}
+
+function resolveVmStatsSystemsPath(): string {
+  return vmStatsConfig.systemsPath || DEFAULT_VM_STATS_SYSTEMS_PATH;
+}
+
+function resolveVmStatsSnapshotPath(): string {
+  return vmStatsConfig.snapshotPath || DEFAULT_VM_STATS_SNAPSHOT_PATH;
+}
+
+function resolveVmStatsGraphQLEndpoint(): string {
+  const runtimeGraphqlEndpoint = readShellGraphqlEndpoint();
+  return normalizeGraphQLEndpoint(runtimeGraphqlEndpoint || vmStatsConfig.graphqlEndpoint || DEFAULT_VM_STATS_GRAPHQL_ENDPOINT);
+}
+
+async function buildVmStatsHeaders(): Promise<Headers> {
+  const token = await readShellAuthTokenWithRetry();
+  const headers = new Headers({
+    accept: "application/json",
+    "content-type": "application/json",
   });
+  if (token) {
+    headers.set("authorization", `Bearer ${token}`);
+  }
+  return headers;
+}
+
+function combineVmStatsHeaders(existing: Headers | Record<string, string>): void {
+  const headers = new Headers(existing);
+  headers.set("accept", "application/json");
+  headers.set("content-type", "application/json");
+  const token = readShellAuthToken();
+  if (token && !headers.has("authorization")) {
+    headers.set("authorization", `Bearer ${token}`);
+  }
+}
+
+async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = await buildVmStatsHeaders();
+  if (init.headers) {
+    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
+  }
+
+  const timeoutMs = Math.max(250, vmStatsConfig.requestTimeoutMs);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      ...init,
+      credentials: "omit",
+      headers,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    const payload = parseJsonPayload(text);
+    if (!response.ok) {
+      const message = payload ? extractErrorMessage(payload, `Request failed (${response.status}).`) : `Request failed (${response.status}).`;
+      throw createHttpError(response.status, message);
+    }
+    if (payload === null) {
+      throw createHttpError(response.status, `Request returned a non-JSON response (${response.status}).`);
+    }
+    return payload as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw createHttpError(408, `VM stats request timed out after ${timeoutMs}ms.`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isVmStatsActionMissingFieldError(message: string, attemptedField?: string): boolean {
+  const match = message.match(VM_STATS_GRAPHQL_FIELD_NOT_FOUND_PATTERN);
+  if (!match) {
+    return false;
+  }
+  if (!attemptedField) {
+    return true;
+  }
+  return (match[1] ?? "").toLowerCase() === attemptedField.toLowerCase();
+}
+
+function getVmStatsActionNameCandidates(): string[] {
+  const configuredName = normalizeGraphQLActionName(vmStatsConfig.hasuraActionName, "");
+  const configuredCandidates = dedupePreserveOrder(
+    asStringList(vmStatsConfig.hasuraActionCandidates)
+      .map((candidate) => normalizeGraphQLActionName(candidate, candidate))
+      .filter((candidate) => candidate.length > 0),
+  );
+  const fallbackCandidates = dedupePreserveOrder(DEFAULT_VM_STATS_ACTION_CANDIDATES);
+  return dedupePreserveOrder([
+    ...(discoveredVmStatsHasuraActionName ? [discoveredVmStatsHasuraActionName] : []),
+    ...(configuredName ? [configuredName] : []),
+    ...configuredCandidates,
+    ...fallbackCandidates,
+  ]);
+}
+
+function scoreVmStatsActionCandidate(name: string): number {
+  const normalized = name.toLowerCase();
+  let score = 0;
+  if (normalized.includes("hasura") && normalized.includes("action")) {
+    score += 100;
+  }
+  if (normalized.includes("stats")) {
+    score += 80;
+  }
+  if (normalized.includes("_post")) {
+    score += 20;
+  }
+  if (normalized.includes("action")) {
+    score += 10;
+  }
+  return score;
+}
+
+async function discoverVmStatsActionName(headers: Headers, endpoint: string): Promise<string | null> {
+  if (discoveredVmStatsHasuraActionName) {
+    return discoveredVmStatsHasuraActionName;
+  }
+
+  const now = Date.now();
+  if (now - vmStatsActionDiscoveryAttemptMs < VM_STATS_ACTION_DISCOVERY_COOLDOWN_MS) {
+    return null;
+  }
+  vmStatsActionDiscoveryAttemptMs = now;
+
+  const payload = {
+    query: "query DiscoverMutationFields { __schema { mutationType { fields { name } } } }",
+  };
+
+  let introspectionPayload: GraphQLIntrospectionPayload;
+  try {
+    introspectionPayload = await requestVmStatsJson<GraphQLIntrospectionPayload>(endpoint, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers,
+    });
+  } catch {
+    return null;
+  }
+
+  const fields = (
+    introspectionPayload.data?.mutationType?.fields ?? []
+  ).map((field) => (field?.name ?? "").trim())
+    .filter((name) => name.length > 0)
+    .map((name) => name.trim());
+  const scored = fields
+    .filter((name) => VM_STATS_GRAPHQL_IDENTIFIER_PATTERN.test(name))
+    .map((name) => ({
+      name,
+      score: scoreVmStatsActionCandidate(name),
+    }))
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name));
+
+  const topMatch = scored.find((entry) => entry.score > 0);
+  if (!topMatch) {
+    return null;
+  }
+  discoveredVmStatsHasuraActionName = topMatch.name;
+  return discoveredVmStatsHasuraActionName;
+}
+
+function parseVmStatsStatus(statusValue: unknown): VmHealthState {
+  const normalized = asString(statusValue, "healthy").toLowerCase();
+  if (VM_STATS_DEFAULT_STATUSES.has(normalized)) {
+    return normalized as VmHealthState;
+  }
+  return "healthy";
+}
+
+function parseVmHealthFromPercent(value: number): VmHealthState {
+  if (value >= VM_STATS_HEALTH_CRITICAL_PERCENT) {
+    return "critical";
+  }
+  if (value >= VM_STATS_HEALTH_WARNING_PERCENT) {
+    return "warning";
+  }
+  return "healthy";
+}
+
+function normalizeVmServiceStatus(value: unknown): VmServiceRuntimeState {
+  const normalized = asString(value, "running").toLowerCase();
+  if (normalized === "degraded" || normalized === "stopped") {
+    return normalized;
+  }
+  return "running";
+}
+
+function normalizeVmService(raw: unknown): VmSystemService {
+  const source = asRecord(raw);
+  const pid = asPositiveIntegerValue(source.pid, 1);
+  return {
+    id: asString(source.id, asString(source.name, createId("svc"))),
+    name: asString(source.name, asString(source.id, "service")),
+    status: normalizeVmServiceStatus(source.status),
+    pid,
+    command: asString(source.command, ""),
+    description: asString(source.description, ""),
+  };
+}
+
+function normalizeVmListeningPort(raw: unknown): VmListeningPort {
+  const source = asRecord(raw);
+  const rawProtocol = asString(source.protocol, "tcp").toLowerCase();
+  const protocol = rawProtocol === "udp" ? "udp" : "tcp";
+  return {
+    protocol: protocol,
+    localAddress: asString(source.localAddress, "0.0.0.0"),
+    port: asPositiveIntegerValue(source.port, 0),
+    serviceId: asString(source.serviceId, ""),
+    processName: asString(source.processName, ""),
+    pid: asPositiveIntegerValue(source.pid, 0),
+    description: asString(source.description, ""),
+  };
+}
+
+function normalizeVmServiceLogSeverity(value: unknown): VmServiceLogSeverity {
+  const normalized = asString(value, "info").toLowerCase();
+  if (normalized === "warn" || normalized === "warning") {
+    return "warn";
+  }
+  if (normalized === "error") {
+    return "error";
+  }
+  return "info";
+}
+
+function normalizeVmServiceLogLine(raw: unknown): VmServiceLogLine {
+  const source = asRecord(raw);
+  return {
+    timestamp: asString(source.timestamp, nowStamp()),
+    severity: normalizeVmServiceLogSeverity(source.severity),
+    message: asString(source.message, "No message"),
+  };
+}
+
+function normalizeVmSystemProfile(raw: unknown): VmSystemProfile | null {
+  const source = asRecord(raw);
+  if (!source) {
+    return null;
+  }
+  const id = asString(source.id);
+  if (!id) {
+    return null;
+  }
+  return {
+    id,
+    name: asString(source.name, id),
+    hostname: asString(source.ssh_host, asString(source.db_host, id)),
+    provider: asString(source.provider, "VM"),
+    region: asString(source.region, "Unknown"),
+    role: asString(source.role, "Virtual Machine"),
+    environment: asString(source.environment, "Production"),
+    cpuCores: asPositiveIntegerValue(source.cpuCores, 0),
+    memoryGb: asPositiveIntegerValue(source.memoryGb, 0),
+    diskGb: asPositiveIntegerValue(source.diskGb, 0),
+    critical: asBooleanValue(source.critical) ?? false,
+    notes: asString(source.notes, asString(source.id, "No notes available.")),
+  };
+}
+
+function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: string): VmSystemStats {
+  const status = parseVmStatsStatus(snapshot.status);
+  const statusPercent = (() => {
+    if (typeof snapshot.storageUsedPercent === "number") {
+      return snapshot.storageUsedPercent;
+    }
+    if (typeof snapshot.cpuPercent === "number" && typeof snapshot.memoryPercent === "number") {
+      const maxUsage = Math.max(snapshot.cpuPercent, snapshot.memoryPercent);
+      if (Number.isFinite(maxUsage)) {
+        return maxUsage;
+      }
+    }
+    return parseVmHealthFromPercent(VM_STATS_DEFAULT_STATUSES.has(status) ? 70 : 20);
+  })();
+
+  const targetStorageTotal = asNumberValue(snapshot.storageTotalGb);
+  const targetStorageUsed = asNumberValue(snapshot.storageUsedGb);
+  const storageUsedPercentSource = asNumberValue(snapshot.storageUsedPercent);
+  const storageUsedPercent = Number.isFinite(storageUsedPercentSource as number)
+    ? storageUsedPercentSource as number
+    : targetStorageTotal && targetStorageUsed !== null && targetStorageTotal > 0
+      ? clampNumber((targetStorageUsed / targetStorageTotal) * 100, 0, 100)
+      : asNumberValue(snapshot.storageUsedPercent, 0);
+  const uptimeHours = Math.max(0, asNumberValue(snapshot.uptimeHours, 0));
+
+  const serviceLogsRecord = asRecord(snapshot.serviceLogs);
+  const serviceLogs: Record<string, VmServiceLogLine[]> = {};
+  Object.entries(serviceLogsRecord).forEach(([serviceId, rawEntries]) => {
+    const entries = asArray(rawEntries)
+      .map((entry) => normalizeVmServiceLogLine(entry));
+    serviceLogs[asString(serviceId, createId("svc"))] = entries;
+  });
+
+  return {
+    systemId: asString(snapshot.systemId, asString(snapshot.system_id, systemIdFallback)),
+    collectedAt: asString(snapshot.collectedAt, nowStamp()),
+    status: status === "healthy" && statusPercent >= VM_STATS_HEALTH_CRITICAL_PERCENT
+      ? "critical"
+      : status === "healthy" && statusPercent >= VM_STATS_HEALTH_WARNING_PERCENT
+        ? "warning"
+        : status,
+    cpuPercent: clampNumber(asNumberValue(snapshot.cpuPercent, 0), 0, 100),
+    loadAverage: clampNumber(asNumberValue(snapshot.loadAverage, 0), 0, Number.MAX_SAFE_INTEGER),
+    memoryPercent: clampNumber(asNumberValue(snapshot.memoryPercent, 0), 0, 100),
+    swapPercent: clampNumber(asNumberValue(snapshot.swapPercent, 0), 0, 100),
+    diskPercent: clampNumber(asNumberValue(snapshot.diskPercent, storageUsedPercent ?? 0), 0, 100),
+    networkInMbps: Math.max(0, asNumberValue(snapshot.networkInMbps, 0)),
+    networkOutMbps: Math.max(0, asNumberValue(snapshot.networkOutMbps, 0)),
+    storageUsedGb: asNumberValue(snapshot.storageUsedGb, 0),
+    storageTotalGb: Math.max(0, asNumberValue(snapshot.storageTotalGb, 0)),
+    storageUsedPercent: clampNumber(asNumberValue(storageUsedPercent, 0), 0, 100),
+    storageInodePercent: clampNumber(asNumberValue(snapshot.storageInodePercent, 0), 0, 100),
+    dbSessions: asPositiveIntegerValue(snapshot.dbSessions, 0),
+    sshSessions: asPositiveIntegerValue(snapshot.sshSessions, 0),
+    processCount: asPositiveIntegerValue(snapshot.processCount, 0),
+    services: asArray(snapshot.services).map(normalizeVmService),
+    listeningPorts: asArray(snapshot.listeningPorts)
+      .map(normalizeVmListeningPort)
+      .slice(0, VM_STATS_MAX_PORT_LISTENERS),
+    serviceLogs,
+    uptimeHours,
+  };
+}
+
+async function fetchVmStatsViaGraphQL(systemId: string): Promise<VmSystemStats> {
+  const headers = await buildVmStatsHeaders();
+  const endpoint = resolveVmStatsGraphQLEndpoint();
+
+  const actionPayload = {
+    input: {
+      sections: vmStatsConfig.sections,
+      system_id: systemId,
+    },
+  };
+
+  const actionCandidates = getVmStatsActionNameCandidates();
+  let lastErrorMessage = "VM stats GraphQL action request failed.";
+  let missingFieldErrorSeen = false;
+
+  for (const actionName of actionCandidates) {
+    try {
+      const payload = {
+        query: `mutation VmStatsAction($input: json!) { ${VM_STATS_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input) }`,
+        variables: actionPayload,
+      };
+
+      const responsePayload = await requestVmStatsJson<GraphQLEnvelope<{ vmStatsAction?: unknown }>>(endpoint, {
+        method: "POST",
+        body: JSON.stringify(payload),
+        headers,
+      });
+
+      const graphQLErrors = responsePayload.errors;
+      if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
+        const message = graphQLErrors
+          .map((entry) => (entry?.message ?? "").trim())
+          .filter((entry) => entry.length > 0)
+          .at(0) ?? "GraphQL action returned an unknown error.";
+        lastErrorMessage = message;
+        if (isVmStatsActionMissingFieldError(message, actionName) || isVmStatsActionMissingFieldError(message, VM_STATS_GRAPHQL_MUTATION_FIELD)) {
+          missingFieldErrorSeen = true;
+          continue;
+        }
+        throw new Error(message);
+      }
+
+      const actionResult = responsePayload.data?.[VM_STATS_GRAPHQL_MUTATION_FIELD];
+      if (!actionResult) {
+        const message = `GraphQL response for ${actionName} did not return ${VM_STATS_GRAPHQL_MUTATION_FIELD}.`;
+        lastErrorMessage = message;
+        missingFieldErrorSeen = true;
+        continue;
+      }
+
+      const resolved = asRecord(actionResult);
+      const snapshot = asRecord(resolved?.snapshot) as VmStatsSnapshot;
+      if (!snapshot) {
+        lastErrorMessage = `GraphQL action ${actionName} returned payload without snapshot.`;
+        throw new Error(lastErrorMessage);
+      }
+
+      discoveredVmStatsHasuraActionName = actionName;
+      return normalizeVmStatsSnapshot(snapshot as VmStatsSnapshot, systemId);
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+      if (isVmStatsActionMissingFieldError(lastErrorMessage, actionName)) {
+        missingFieldErrorSeen = true;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (missingFieldErrorSeen) {
+    try {
+      const discoveredName = await discoverVmStatsActionName(headers, endpoint);
+      if (discoveredName && !actionCandidates.includes(discoveredName)) {
+        const payload = {
+          query: `mutation VmStatsAction($input: json!) { ${VM_STATS_GRAPHQL_MUTATION_FIELD}: ${discoveredName}(input: $input) }`,
+          variables: actionPayload,
+        };
+        const responsePayload = await requestVmStatsJson<GraphQLEnvelope<{ vmStatsAction?: unknown }>>(endpoint, {
+          method: "POST",
+          body: JSON.stringify(payload),
+          headers,
+        });
+        if (Array.isArray(responsePayload.errors) && responsePayload.errors.length > 0) {
+          lastErrorMessage =
+            responsePayload.errors
+              .map((entry) => (entry?.message ?? "").trim())
+              .filter((entry) => entry.length > 0)
+              .at(0) ?? "GraphQL action returned an unknown error.";
+          throw new Error(lastErrorMessage);
+        }
+
+        const actionResult = responsePayload.data?.[VM_STATS_GRAPHQL_MUTATION_FIELD];
+        if (!actionResult) {
+          throw new Error(`Discovered GraphQL action ${discoveredName} returned empty payload.`);
+        }
+        const resolved = asRecord(actionResult);
+        const snapshot = asRecord(resolved?.snapshot) as VmStatsSnapshot;
+        if (!snapshot) {
+          throw new Error(`Discovered GraphQL action ${discoveredName} returned payload without snapshot.`);
+        }
+        return normalizeVmStatsSnapshot(snapshot as VmStatsSnapshot, systemId);
+      }
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+    }
+  }
+
+  throw new Error(lastErrorMessage);
+}
+
+async function fetchVmStatsViaSnapshot(systemId: string): Promise<VmSystemStats> {
+  const params = new URLSearchParams({
+    sections: vmStatsConfig.sections,
+    system_id: systemId,
+  });
+  try {
+    const response = await requestVmStatsJson<VmStatsSnapshotEnvelope>(
+      buildVmStatsUrl(resolveVmStatsSnapshotPath(), params),
+      {
+        method: "GET",
+      },
+    );
+
+    const snapshot = asRecord(response.snapshot);
+    if (!snapshot) {
+      throw createHttpError(422, "Snapshot response missing payload.");
+    }
+    return normalizeVmStatsSnapshot(snapshot as VmStatsSnapshot, systemId);
+  } catch (error) {
+    if (shouldUseLocalVmStatsFallback(error)) {
+      return getLocalVmStatsFallbackSnapshot(systemId);
+    }
+    throw error;
+  }
+}
+
+async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
+  try {
+    const response = await requestVmStatsJson<VmStatsSystemListEnvelope>(
+      buildVmStatsUrl(resolveVmStatsSystemsPath()),
+      {
+        method: "GET",
+      },
+    );
+
+    const systems = asArray(response?.systems).map(normalizeVmSystemProfile).filter((system): system is VmSystemProfile =>
+      Boolean(system),
+    );
+    if (systems.length > 0) {
+      return systems;
+    }
+
+    return [ORACLE_CLOUD_DIRECTUS_VM];
+  } catch (error) {
+    if (shouldUseLocalVmStatsFallback(error)) {
+      return getLocalVmStatsFallbackSystems();
+    }
+    throw error;
+  }
 }
 
 const vmMonitoringService: VmMonitoringService = {
   async listSystems() {
-    await wait(SYSTEM_STATUS_SERVICE_DELAY_MS);
-    return [ORACLE_CLOUD_DIRECTUS_VM];
+    return listVmStatsSystems();
   },
   async fetchLatestStats(systemId: string) {
-    await wait(SYSTEM_STATUS_SERVICE_DELAY_MS);
-    const baseline = SYSTEM_STATUS_BASELINE_STATS[systemId];
-    if (!baseline) {
-      throw new Error(`No system profile configured for ${systemId}.`);
+    if (vmStatsConfig.useGraphql) {
+      try {
+        return await fetchVmStatsViaGraphQL(systemId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "GraphQL action failed.";
+        systemStatusError = `VM stats GraphQL error: ${message}`;
+      }
     }
 
-    const cpuPercent = jitterPercent(baseline.cpuPercent);
-    const memoryPercent = jitterPercent(baseline.memoryPercent);
-    const swapPercent = jitterPercent(baseline.swapPercent, 0.25);
-    const storageUsedPercent = jitterPercent(baseline.storageUsedPercent, 0.05);
-    const storageInodePercent = jitterPercent(baseline.storageInodePercent, 0.08);
-    const rawLoad = baseline.loadAverage + (Math.random() * 0.6 - 0.3);
-    const rawNetworkIn = baseline.networkInMbps + (Math.random() * 6 - 3);
-    const rawNetworkOut = baseline.networkOutMbps + (Math.random() * 4 - 2);
-    const rawDbSessions = baseline.dbSessions + Math.round(Math.random() * 8 - 4);
-    const rawSshSessions = baseline.sshSessions + Math.round(Math.random() * 2 - 1);
-    const rawProcessCount = baseline.processCount + Math.round(Math.random() * 10 - 5);
-    const storageUsedGb = Number(
-      (baseline.storageTotalGb * (clampNumber(storageUsedPercent, 0, 100) / 100)).toFixed(1),
-    );
-    const storageTotalGb = baseline.storageTotalGb;
-    const safeServices = baseline.services.map((service) => {
-      const healthRoll = Math.random();
-      const pidJitter = healthRoll > 0.95 ? Math.round((Math.random() * 20) - 10) : 0;
-      return {
-        ...service,
-        status: healthRoll > 0.92 ? "degraded" as VmServiceRuntimeState : "running" as VmServiceRuntimeState,
-        pid: Math.max(1, service.pid + pidJitter),
-      };
-    });
-    const now = Date.now();
-    const refreshedLogs: Record<string, VmServiceLogLine[]> = {};
-    for (const [serviceId, lines] of Object.entries(baseline.serviceLogs)) {
-      refreshedLogs[serviceId] = lines.map((entry, index) => {
-        const ageMinutes = (lines.length - index) + Math.random();
-        return {
-          ...entry,
-          timestamp: new Date(now - (ageMinutes * 60_000)).toISOString(),
-        };
-      });
-    }
-
-    return {
-      systemId,
-      collectedAt: nowStamp(),
-      status: storageUsedPercent > 92 || memoryPercent > 90 || cpuPercent > 92
-        ? "critical"
-        : storageUsedPercent > 82 || memoryPercent > 80 || cpuPercent > 82
-        ? "warning"
-        : "healthy",
-      cpuPercent: clampNumber(cpuPercent, 0, 100),
-      loadAverage: Number(Math.max(0.05, rawLoad).toFixed(2)),
-      memoryPercent: clampNumber(memoryPercent, 0, 100),
-      diskPercent: clampNumber(storageUsedPercent, 0, 100),
-      swapPercent: clampNumber(swapPercent, 0, 100),
-      storageUsedPercent: clampNumber(storageUsedPercent, 0, 100),
-      storageTotalGb: clampNumber(storageTotalGb, 1, Number.MAX_SAFE_INTEGER),
-      storageUsedGb: Math.min(storageUsedGb, storageTotalGb),
-      storageInodePercent: clampNumber(storageInodePercent, 0, 100),
-      dbSessions: Math.max(0, rawDbSessions),
-      sshSessions: Math.max(0, rawSshSessions),
-      services: safeServices,
-      listeningPorts: baseline.listeningPorts,
-      serviceLogs: refreshedLogs,
-      networkInMbps: Number(Math.max(0, rawNetworkIn).toFixed(1)),
-      networkOutMbps: Number(Math.max(0, rawNetworkOut).toFixed(1)),
-      processCount: Math.max(1, rawProcessCount),
-      uptimeHours: baseline.uptimeHours + Math.round(Math.random() * 10),
-    };
+    return fetchVmStatsViaSnapshot(systemId);
   },
 };
 
@@ -1366,6 +2276,11 @@ type SuncoastShellRuntime = {
     getIdToken?: () => string;
     getRefreshToken?: () => string;
   };
+  graphql?: {
+    httpUrl?: string;
+    wsUrl?: string;
+    authToken?: string;
+  };
   auth?: {
     accessToken?: string;
     isAuthenticated?: boolean;
@@ -1439,6 +2354,20 @@ function readShellAuthToken(): string {
   }
 
   return "";
+}
+
+function readShellGraphqlEndpoint(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+
+  const shellGlobal = window as {
+    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
+  };
+  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
+  const runtimeGraphql = asRecord(shellRuntime?.graphql);
+
+  return sanitizeConfiguredBaseUrl(asString(runtimeGraphql.httpUrl));
 }
 
 function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<string> {
@@ -1602,6 +2531,48 @@ type MfeManagerProps = {
     appPath?: string;
     upsertPath?: string;
   };
+  vmStats?: {
+    baseUrl?: string;
+    base_url?: string;
+    systemsPath?: string;
+    systems_path?: string;
+    snapshotPath?: string;
+    snapshot_path?: string;
+    actionPath?: string;
+    action_path?: string;
+    graphqlEndpoint?: string;
+    graphql_endpoint?: string;
+    hasuraActionName?: string;
+    hasura_action_name?: string;
+    hasuraActionCandidates?: string | string[];
+    hasura_action_candidates?: string | string[];
+    requestTimeoutMs?: number;
+    request_timeout_ms?: number;
+    sections?: string;
+    useGraphql?: boolean;
+    use_graphql?: boolean;
+  };
+  vm_stats?: {
+    baseUrl?: string;
+    base_url?: string;
+    systemsPath?: string;
+    systems_path?: string;
+    snapshotPath?: string;
+    snapshot_path?: string;
+    actionPath?: string;
+    action_path?: string;
+    graphqlEndpoint?: string;
+    graphql_endpoint?: string;
+    hasuraActionName?: string;
+    hasura_action_name?: string;
+    hasuraActionCandidates?: string | string[];
+    hasura_action_candidates?: string | string[];
+    requestTimeoutMs?: number;
+    request_timeout_ms?: number;
+    sections?: string;
+    useGraphql?: boolean;
+    use_graphql?: boolean;
+  };
 };
 
 function setModuleRegistryConfigFromProps(rawProps: unknown): void {
@@ -1699,6 +2670,76 @@ function setAuthGatewayConfigFromProps(rawProps: unknown): void {
   persistAuthGatewayConfig();
 }
 
+function persistVmStatsConfig(): void {
+  writeStorageState(
+    VM_STATS_CONFIG_STATE_KEY,
+    JSON.stringify({
+      baseUrl: vmStatsConfig.baseUrl,
+      systemsPath: vmStatsConfig.systemsPath,
+      snapshotPath: vmStatsConfig.snapshotPath,
+      graphqlEndpoint: vmStatsConfig.graphqlEndpoint,
+      actionPath: vmStatsConfig.actionPath,
+      hasuraActionName: vmStatsConfig.hasuraActionName,
+      hasuraActionCandidates: vmStatsConfig.hasuraActionCandidates,
+      requestTimeoutMs: vmStatsConfig.requestTimeoutMs,
+      sections: vmStatsConfig.sections,
+      useGraphql: vmStatsConfig.useGraphql,
+    }),
+  );
+}
+
+function setVmStatsConfigFromProps(rawProps: unknown): void {
+  const moduleProps = asRecord(rawProps);
+  const properties = asRecord(moduleProps?.properties);
+  const vmStats =
+    firstRecordValue(moduleProps, [
+      "vmStats",
+      "vm_stats",
+      "vmStatsConfig",
+      "vm_stats_config",
+      "vmStatsService",
+      "vm_stats_service",
+    ]) ??
+    firstRecordValue(properties, [
+      "vmStats",
+      "vm_stats",
+      "vmStatsConfig",
+      "vm_stats_config",
+      "vmStatsService",
+      "vm_stats_service",
+    ]) ??
+    asRecord(moduleProps?.vmStats) ??
+    asRecord(moduleProps?.vm_stats) ??
+    asRecord(properties?.vmStats) ??
+    asRecord(properties?.vm_stats) ??
+    null;
+
+  if (!vmStats) {
+    persistVmStatsConfig();
+    return;
+  }
+
+  const normalizedSource: Record<string, unknown> = {
+    ...vmStats,
+    baseUrl: asString(vmStats.baseUrl, asString(vmStats.base_url)),
+    systemsPath: asString(vmStats.systemsPath, asString(vmStats.systems_path)),
+    snapshotPath: asString(vmStats.snapshotPath, asString(vmStats.snapshot_path)),
+    actionPath: asString(vmStats.actionPath, asString(vmStats.action_path)),
+    graphqlEndpoint: asString(vmStats.graphqlEndpoint, asString(vmStats.graphql_endpoint)),
+    hasuraActionName: asString(vmStats.hasuraActionName, asString(vmStats.hasura_action_name)),
+    hasuraActionCandidates:
+      vmStats.hasuraActionCandidates ?? vmStats.hasura_action_candidates,
+    requestTimeoutMs: vmStats.requestTimeoutMs ?? vmStats.request_timeout_ms,
+    sections: asString(vmStats.sections, ""),
+    useGraphql: vmStats.useGraphql ?? vmStats.use_graphql,
+  };
+
+  vmStatsConfig = parseVmStatsConfigFromSource(normalizedSource, vmStatsConfig);
+  discoveredVmStatsHasuraActionName = null;
+  vmStatsActionDiscoveryAttemptMs = 0;
+  persistVmStatsConfig();
+}
+
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   init?: (element: HTMLElementTagNameMap[K]) => void,
@@ -1747,22 +2788,6 @@ function setToast(message: string, tone: "info" | "error" | "success" = "info"):
       render();
     }, TOAST_SLIDE_DURATION_MS);
   }, TOAST_DISPLAY_DURATION_MS);
-}
-
-function getHttpStatusFromError(error: unknown): number | null {
-  if (error instanceof Error && "status" in error) {
-    const statusValue = (error as { status: unknown }).status;
-    if (typeof statusValue === "number" && Number.isInteger(statusValue)) {
-      return statusValue;
-    }
-  }
-  const message = `${error instanceof Error ? error.message : String(error)}`.trim();
-  const match = message.match(/\((\d{3})\)/);
-  if (!match) {
-    return null;
-  }
-  const parsed = Number.parseInt(match[1], 10);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function setView(view: ViewId): void {
@@ -4718,6 +5743,7 @@ export function mountInternalOperationsMfe(
 
   setModuleRegistryConfigFromProps(rawProps);
   setAuthGatewayConfigFromProps(rawProps);
+  setVmStatsConfigFromProps(rawProps);
   render();
   if (state.activeView === "mfe-management" && !mfeListLoaded && !mfeListLoading) {
     void loadMfeCatalog();
@@ -4742,6 +5768,7 @@ export function mountInternalOperationsMfe(
       }
       persistMfeRegistryConfig();
       persistAuthGatewayConfig();
+      persistVmStatsConfig();
       if (runtimeProfileListener && typeof window !== "undefined") {
         runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
         if (runtimeProfileListenerCount === 0) {
