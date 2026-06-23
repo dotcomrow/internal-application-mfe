@@ -213,7 +213,17 @@
             "default": true,
             "description": "Prefer GraphQL proxy + Hasura action before REST snapshot."
           }
-        }
+        },
+        "required": [
+          "baseUrl",
+          "systemsPath",
+          "snapshotPath",
+          "actionPath",
+          "graphqlEndpoint",
+          "requestTimeoutMs",
+          "sections",
+          "useGraphql"
+        ]
       }
     },
     "required": [
@@ -221,6 +231,8 @@
       "vmStats"
     ]
   },
+  "events_out": [],
+  "commands_in": [],
   "default_props": {
     "moduleRegistry": {
       "baseUrl": "https://cloudflare-mfe-module-registry-service.suncoast.systems",
