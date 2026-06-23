@@ -194,7 +194,7 @@ body {
   justify-self: start;
   margin: 0 !important;
 }
-.app-shell--desktop .page-content > .function-nav--desktop {
+.app-shell--desktop > .function-nav--desktop {
   margin: 0.7rem 0 0 !important;
 }
 .function-selector {
