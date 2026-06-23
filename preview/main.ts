@@ -2840,26 +2840,7 @@ function setToast(message: string, tone: "info" | "error" | "success" = "info"):
 
 function setView(view: ViewId): void {
   if (state.activeView === view) {
-    if (view === "mfe-management" && !mfeListLoaded && !mfeListLoading) {
-      void loadMfeCatalog();
-    }
-    if (view === "system-status") {
-      if (!systemStatusSystemsLoaded) {
-        void loadSystemStatusCatalog();
-      } else {
-        ensureSystemStatusSelectedFallback();
-      }
-    }
-    if (view === "auth-gateways") {
-      if (isAuthGatewayConfigured()) {
-        void loadAuthGatewayApps();
-      } else {
-        authGatewayApps = [];
-        authGatewayAppsTotal = 0;
-        editingAuthGatewayAppSlug = null;
-        setToast("Auth gateway backend is not configured; skipping auth app load.", "info");
-      }
-    }
+    maybeLoadDataForActiveView(view);
     return;
   }
 
@@ -2867,28 +2848,38 @@ function setView(view: ViewId): void {
   editingAuthAccountId = null;
   saveState();
   render();
+  maybeLoadDataForActiveView(view);
+}
 
+function maybeLoadDataForActiveView(view: ViewId): void {
   if (view === "mfe-management") {
     if (!mfeListLoaded && !mfeListLoading) {
       void loadMfeCatalog();
     }
+    return;
   }
+
   if (view === "system-status") {
     if (!systemStatusSystemsLoaded) {
       void loadSystemStatusCatalog();
     } else {
       ensureSystemStatusSelectedFallback();
     }
+    return;
   }
+
   if (view === "auth-gateways") {
     if (isAuthGatewayConfigured()) {
-      void loadAuthGatewayApps();
-    } else {
-      authGatewayApps = [];
-      authGatewayAppsTotal = 0;
-      editingAuthGatewayAppSlug = null;
-      setToast("Auth gateway backend is not configured; skipping auth app load.", "info");
+      if (!authGatewayAppsLoading) {
+        void loadAuthGatewayApps();
+      }
+      return;
     }
+
+    authGatewayApps = [];
+    authGatewayAppsTotal = 0;
+    editingAuthGatewayAppSlug = null;
+    setToast("Auth gateway backend is not configured; skipping auth app load.", "info");
   }
 }
 
@@ -5793,12 +5784,7 @@ export function mountInternalOperationsMfe(
   setAuthGatewayConfigFromProps(rawProps);
   setVmStatsConfigFromProps(rawProps);
   render();
-  if (state.activeView === "mfe-management" && !mfeListLoaded && !mfeListLoading) {
-    void loadMfeCatalog();
-  }
-  if (isAuthGatewayConfigured()) {
-    void loadAuthGatewayApps(true);
-  }
+  maybeLoadDataForActiveView(state.activeView);
   return {
     unmount() {
       if (mfeSearchDebounceHandle !== null) {
