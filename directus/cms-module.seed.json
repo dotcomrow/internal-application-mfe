@@ -220,6 +220,8 @@
           "snapshotPath",
           "actionPath",
           "graphqlEndpoint",
+          "hasuraActionName",
+          "hasuraActionCandidates",
           "requestTimeoutMs",
           "sections",
           "useGraphql"
