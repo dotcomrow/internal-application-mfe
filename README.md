@@ -203,8 +203,6 @@ The bundle also self-registers at:
 - `npm run dev` - local preview server with live rebuild + preview harness
 - `npm run publish:registry` - generate local publish manifest from built artifacts
 - `npm run notify:catalog` - upload built bundle + publish manifest to module registry API
-- `npm run sync:directus` - direct Directus upsert (optional; only if network access exists)
-
 ## GitHub Actions
 
 Workflows included:
