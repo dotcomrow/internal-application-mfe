@@ -79,7 +79,6 @@ Supported env vars:
 - `MFE_PREVIEW_VM_STATS_BASE_URL` (optional, e.g. `http://localhost:8787/vm-stats` or `https://vm-stats.internal/vm-stats`)
 - `MFE_PREVIEW_VM_STATS_SYSTEMS_PATH` (optional override for systems endpoint path, default `/stats/systems`)
 - `MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH` (optional override for snapshot endpoint path, default `/stats/snapshot`)
-- `MFE_PREVIEW_VM_STATS_GRAPHQL_ENDPOINT` (optional override for GraphQL proxy endpoint)
 
 ## Local Preview Login
 

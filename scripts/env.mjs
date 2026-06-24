@@ -41,8 +41,6 @@ export function readEnvironment(mode = "production") {
       process.env.MFE_PREVIEW_VM_STATS_SYSTEMS_PATH ?? loaded.MFE_PREVIEW_VM_STATS_SYSTEMS_PATH ?? "",
     MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH:
       process.env.MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH ?? loaded.MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH ?? "",
-    MFE_PREVIEW_VM_STATS_GRAPHQL_ENDPOINT:
-      process.env.MFE_PREVIEW_VM_STATS_GRAPHQL_ENDPOINT ?? loaded.MFE_PREVIEW_VM_STATS_GRAPHQL_ENDPOINT ?? "",
   };
 }
 
@@ -62,7 +60,6 @@ export function asEsbuildDefines(env, buildMeta = {}) {
     __MFE_PREVIEW_VM_STATS_BASE_URL__: JSON.stringify(env.MFE_PREVIEW_VM_STATS_BASE_URL),
     __MFE_PREVIEW_VM_STATS_SYSTEMS_PATH__: JSON.stringify(env.MFE_PREVIEW_VM_STATS_SYSTEMS_PATH),
     __MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH__: JSON.stringify(env.MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH),
-    __MFE_PREVIEW_VM_STATS_GRAPHQL_ENDPOINT__: JSON.stringify(env.MFE_PREVIEW_VM_STATS_GRAPHQL_ENDPOINT),
     __MFE_BUILD_VERSION__: JSON.stringify(buildVersion),
     __MFE_BUILD_COMMIT__: JSON.stringify(buildCommit),
     __MFE_BUILD_TIMESTAMP__: JSON.stringify(buildTimestamp),

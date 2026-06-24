@@ -122,13 +122,12 @@
           "description": "Configuration for the VM stats service used by the systems page.",
           "additionalProperties": false,
           "default": {
-            "baseUrl": "/vm-stats",
-            "systemsPath": "/stats/systems",
-            "snapshotPath": "/stats/snapshot",
-            "actionPath": "/hasura/actions/stats",
-            "graphqlEndpoint": "https://graphql.internal/graphql",
-            "hasuraActionName": "",
-            "hasuraActionCandidates": [
+        "baseUrl": "/vm-stats",
+        "systemsPath": "/stats/systems",
+        "snapshotPath": "/stats/snapshot",
+        "actionPath": "/hasura/actions/stats",
+        "hasuraActionName": "",
+        "hasuraActionCandidates": [
               "gravitee_vm_stats_api_hasura_actions_stats_post",
               "gravitee_vmstats_api_hasura_actions_stats_post",
               "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
@@ -164,13 +163,6 @@
             "title": "Hasura Action Path",
             "default": "/hasura/actions/stats",
             "description": "Relative endpoint path for Hasura action-based fetches."
-          },
-          "graphqlEndpoint": {
-            "type": "string",
-            "title": "GraphQL Endpoint",
-            "format": "uri",
-            "default": "https://graphql.internal/graphql",
-            "description": "GraphQL endpoint for proxied action calls."
           },
           "hasuraActionName": {
             "type": "string",
@@ -219,7 +211,6 @@
           "systemsPath",
           "snapshotPath",
           "actionPath",
-          "graphqlEndpoint",
           "requestTimeoutMs",
           "sections",
           "useGraphql"
@@ -253,7 +244,6 @@
       "systemsPath": "/stats/systems",
       "snapshotPath": "/stats/snapshot",
       "actionPath": "/hasura/actions/stats",
-      "graphqlEndpoint": "https://graphql.internal/graphql",
       "hasuraActionName": "",
       "hasuraActionCandidates": [
         "gravitee_vm_stats_api_hasura_actions_stats_post",

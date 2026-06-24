@@ -335,7 +335,6 @@ interface VmStatsServiceConfig {
   baseUrl: string;
   systemsPath: string;
   snapshotPath: string;
-  graphqlEndpoint: string;
   actionPath: string;
   hasuraActionName: string;
   hasuraActionCandidates: string[];
@@ -423,7 +422,6 @@ const DEFAULT_VM_STATS_BASE_URL = "/vm-stats";
 const DEFAULT_VM_STATS_SYSTEMS_PATH = "/stats/systems";
 const DEFAULT_VM_STATS_SNAPSHOT_PATH = "/stats/snapshot";
 const DEFAULT_VM_STATS_HASURA_ACTION_PATH = "/hasura/actions/stats";
-const DEFAULT_VM_STATS_GRAPHQL_ENDPOINT = "https://graphql.internal/graphql";
 const DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS = 20_000;
 const DEFAULT_VM_STATS_QUERY_SECTIONS = "quick,storage,processes,services,ports,sessions,logs";
 const DEFAULT_VM_STATS_ACTION_CANDIDATES = [
@@ -443,11 +441,11 @@ const VM_STATS_HEALTH_WARNING_PERCENT = 80;
 const VM_STATS_HEALTH_CRITICAL_PERCENT = 90;
 const VM_STATS_MAX_PORT_LISTENERS = 128;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
+const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   baseUrl: DEFAULT_VM_STATS_BASE_URL,
   systemsPath: DEFAULT_VM_STATS_SYSTEMS_PATH,
   snapshotPath: DEFAULT_VM_STATS_SNAPSHOT_PATH,
-  graphqlEndpoint: DEFAULT_VM_STATS_GRAPHQL_ENDPOINT,
   actionPath: DEFAULT_VM_STATS_HASURA_ACTION_PATH,
   hasuraActionName: "",
   hasuraActionCandidates: [...DEFAULT_VM_STATS_ACTION_CANDIDATES],
@@ -831,7 +829,6 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     systemsPath: asString(parsed.systemsPath, asString(parsed.systems_path, defaults.systemsPath)),
     snapshotPath: asString(parsed.snapshotPath, asString(parsed.snapshot_path, defaults.snapshotPath)),
     actionPath: asString(parsed.actionPath, asString(parsed.action_path, defaults.actionPath)),
-    graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
     hasuraActionName: asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
     hasuraActionCandidates: parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates,
     requestTimeoutMs: parsed.requestTimeoutMs ?? parsed.request_timeout_ms,
@@ -846,13 +843,11 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
   const hasuraActionCandidates = dedupePreserveOrder(rawCandidates.length > 0
     ? rawCandidates.map((candidate) => normalizeGraphQLActionName(candidate, candidate))
     : [...defaults.hasuraActionCandidates]);
-  const normalizedConfiguredEndpoint = normalizeGraphQLEndpoint(asString(normalizedSource.graphqlEndpoint, defaults.graphqlEndpoint));
 
   return {
     baseUrl: configuredBaseUrl || defaults.baseUrl,
     systemsPath,
     snapshotPath,
-    graphqlEndpoint: normalizedConfiguredEndpoint,
     actionPath,
     hasuraActionName: normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
     hasuraActionCandidates: hasuraActionCandidates.length > 0 ? hasuraActionCandidates : [...defaults.hasuraActionCandidates],
@@ -877,9 +872,9 @@ function parseVmStatsManagerState(raw: string | null): VmStatsServiceConfig | nu
 }
 
 function normalizeGraphQLEndpoint(rawEndpoint: string): string {
-  const trimmed = asString(rawEndpoint, DEFAULT_VM_STATS_GRAPHQL_ENDPOINT).trim();
+  const trimmed = asString(rawEndpoint, SHELL_GRAPHQL_ENDPOINT_FALLBACK).trim();
   if (!trimmed) {
-    return DEFAULT_VM_STATS_GRAPHQL_ENDPOINT;
+    return SHELL_GRAPHQL_ENDPOINT_FALLBACK;
   }
 
   try {
@@ -1403,7 +1398,7 @@ function resolveVmStatsSnapshotPath(): string {
 
 function resolveVmStatsGraphQLEndpoint(): string {
   const runtimeGraphqlEndpoint = readShellGraphqlEndpoint();
-  return normalizeGraphQLEndpoint(runtimeGraphqlEndpoint || vmStatsConfig.graphqlEndpoint || DEFAULT_VM_STATS_GRAPHQL_ENDPOINT);
+  return normalizeGraphQLEndpoint(runtimeGraphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK);
 }
 
 async function buildVmStatsHeaders(): Promise<Headers> {
@@ -2386,8 +2381,14 @@ function readShellGraphqlEndpoint(): string {
   };
   const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
   const runtimeGraphql = asRecord(shellRuntime?.graphql);
+  const shellGraphql = sanitizeConfiguredBaseUrl(asString(runtimeGraphql?.httpUrl));
+  if (shellGraphql) {
+    return shellGraphql;
+  }
 
-  return sanitizeConfiguredBaseUrl(asString(runtimeGraphql?.httpUrl));
+  const root = document.getElementById("cms-root");
+  const datasetGraphql = asString(root?.dataset?.graphqlHttpUrl);
+  return sanitizeConfiguredBaseUrl(datasetGraphql);
 }
 
 function readShellAuthGatewayBaseUrl(): string {
@@ -2586,8 +2587,6 @@ type MfeManagerProps = {
     snapshot_path?: string;
     actionPath?: string;
     action_path?: string;
-    graphqlEndpoint?: string;
-    graphql_endpoint?: string;
     hasuraActionName?: string;
     hasura_action_name?: string;
     hasuraActionCandidates?: string | string[];
@@ -2607,8 +2606,6 @@ type MfeManagerProps = {
     snapshot_path?: string;
     actionPath?: string;
     action_path?: string;
-    graphqlEndpoint?: string;
-    graphql_endpoint?: string;
     hasuraActionName?: string;
     hasura_action_name?: string;
     hasuraActionCandidates?: string | string[];
@@ -2725,7 +2722,6 @@ function persistVmStatsConfig(): void {
       baseUrl: vmStatsConfig.baseUrl,
       systemsPath: vmStatsConfig.systemsPath,
       snapshotPath: vmStatsConfig.snapshotPath,
-      graphqlEndpoint: vmStatsConfig.graphqlEndpoint,
       actionPath: vmStatsConfig.actionPath,
       hasuraActionName: vmStatsConfig.hasuraActionName,
       hasuraActionCandidates: vmStatsConfig.hasuraActionCandidates,
@@ -2773,7 +2769,6 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
     systemsPath: asString(vmStats.systemsPath, asString(vmStats.systems_path)),
     snapshotPath: asString(vmStats.snapshotPath, asString(vmStats.snapshot_path)),
     actionPath: asString(vmStats.actionPath, asString(vmStats.action_path)),
-    graphqlEndpoint: asString(vmStats.graphqlEndpoint, asString(vmStats.graphql_endpoint)),
     hasuraActionName: asString(vmStats.hasuraActionName, asString(vmStats.hasura_action_name)),
     hasuraActionCandidates:
       vmStats.hasuraActionCandidates ?? vmStats.hasura_action_candidates,

@@ -18,7 +18,6 @@
     "systemsPath": "/stats/systems",
     "snapshotPath": "/stats/snapshot",
     "actionPath": "/hasura/actions/stats",
-    "graphqlEndpoint": "https://graphql.internal/graphql",
     "hasuraActionName": "",
     "hasuraActionCandidates": [
       "gravitee_vm_stats_api_hasura_actions_stats_post",
