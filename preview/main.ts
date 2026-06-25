@@ -346,6 +346,13 @@ type VmStatsSnapshotEnvelope = {
   collectors?: VmStatsCollectorResult[];
 };
 
+type VmStatsSectionDefinition = {
+  id: string;
+  description: string;
+  collectors: string[];
+  cadence: string;
+};
+
 interface VmMonitoringService {
   listSystems(): Promise<VmSystemProfile[]>;
   fetchLatestStats(systemId: string, onPartialUpdate?: (snapshot: VmSystemStats) => void): Promise<VmSystemStats>;
@@ -2415,6 +2422,23 @@ function normalizeVmServiceLogLine(raw: unknown): VmServiceLogLine {
   };
 }
 
+function normalizeVmStatsSectionDefinition(raw: unknown): VmStatsSectionDefinition | null {
+  const source = asRecord(raw);
+  if (!source) {
+    return null;
+  }
+  const id = asString(source.id);
+  if (!id) {
+    return null;
+  }
+  return {
+    id,
+    description: asString(source.description, id),
+    collectors: asStringList(source.collectors),
+    cadence: asString(source.cadence, "normal"),
+  };
+}
+
 function normalizeVmSystemProfile(raw: unknown): VmSystemProfile | null {
   const source = asRecord(raw);
   if (!source) {
@@ -2424,6 +2448,12 @@ function normalizeVmSystemProfile(raw: unknown): VmSystemProfile | null {
   if (!id) {
     return null;
   }
+  const sshHost = asString(source.ssh_host);
+  const dbHost = asString(source.db_host);
+  const dbPort = asPositiveIntegerValue(source.db_port, 0);
+  const sections = asArray(source.sections)
+    .map(normalizeVmStatsSectionDefinition)
+    .filter((section): section is VmStatsSectionDefinition => Boolean(section));
   return {
     id,
     name: asString(source.name, id),
@@ -2436,7 +2466,18 @@ function normalizeVmSystemProfile(raw: unknown): VmSystemProfile | null {
     memoryGb: asPositiveIntegerValue(source.memoryGb, 0),
     diskGb: asPositiveIntegerValue(source.diskGb, 0),
     critical: asBooleanValue(source.critical) ?? false,
-    notes: asString(source.notes, asString(source.id, "No notes available.")),
+    notes: asString(source.notes, sshHost || dbHost
+      ? `SSH ${sshHost || "not configured"} · DB ${dbHost || "not configured"}${dbPort ? `:${dbPort}` : ""}`
+      : asString(source.id, "No notes available.")),
+    sshHost,
+    dbHost,
+    dbPort,
+    sections,
+  } as VmSystemProfile & {
+    sshHost: string;
+    dbHost: string;
+    dbPort: number;
+    sections: VmStatsSectionDefinition[];
   };
 }
 
@@ -2502,6 +2543,27 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     serviceLogs,
     uptimeHours,
   };
+}
+
+function withVmStatsLoadedSections(stats: VmSystemStats, sections: string[]): VmSystemStats {
+  (stats as Record<string, unknown>).loadedSections = dedupePreserveOrder(sections);
+  return stats;
+}
+
+function getVmStatsLoadedSections(snapshot: VmSystemStats | null): string[] {
+  if (!snapshot) {
+    return [];
+  }
+  return asStringList((snapshot as Record<string, unknown>).loadedSections);
+}
+
+function hasVmStatsLoadedSection(snapshot: VmSystemStats | null, section: string): boolean {
+  const loadedSections = getVmStatsLoadedSections(snapshot);
+  if (loadedSections.length === 0 || loadedSections.includes("all")) {
+    return true;
+  }
+  const normalized = section.toLowerCase();
+  return loadedSections.some((entry) => entry.toLowerCase() === normalized);
 }
 
 type VmStatsSectionSnapshotResult = {
@@ -2810,7 +2872,10 @@ async function fetchVmStatsViaGraphQL(
 
   if (!shouldSplitSections) {
     const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, normalizedSections, headers, endpoint);
-    return normalizeVmStatsSnapshot(snapshot, systemId);
+    return withVmStatsLoadedSections(
+      normalizeVmStatsSnapshot(snapshot, systemId),
+      sectionList.length > 0 ? sectionList : [normalizedSections].filter(Boolean),
+    );
   }
 
   const partialSnapshots = new Map<string, VmStatsSnapshot>();
@@ -2824,7 +2889,13 @@ async function fetchVmStatsViaGraphQL(
     if (!onPartialUpdate || partialSnapshots.size === 0) {
       return;
     }
-    onPartialUpdate(normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, buildOrderedSnapshotParts()), systemId));
+    const parts = buildOrderedSnapshotParts();
+    onPartialUpdate(
+      withVmStatsLoadedSections(
+        normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, parts), systemId),
+        parts.map((part) => part.section),
+      ),
+    );
   };
 
   const settled = await Promise.all(
@@ -2872,7 +2943,10 @@ async function fetchVmStatsViaGraphQL(
     throw new Error(sectionErrors[0] || "Unable to load system stats via GraphQL");
   }
 
-  return normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, snapshots), systemId);
+  return withVmStatsLoadedSections(
+    normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, snapshots), systemId),
+    snapshots.map((part) => part.section),
+  );
 }
 
 async function listVmStatsSystemsViaGraphQL(): Promise<VmSystemProfile[]> {
@@ -3106,6 +3180,36 @@ function clearSelectedMfeModule(): void {
 
 function getSystemStatusSystems(): VmSystemProfile[] {
   return monitoredSystems;
+}
+
+function getVmSystemProfileSections(profile: VmSystemProfile | null): VmStatsSectionDefinition[] {
+  const record = asRecord(profile);
+  return asArray(record?.sections)
+    .map(normalizeVmStatsSectionDefinition)
+    .filter((section): section is VmStatsSectionDefinition => Boolean(section));
+}
+
+function getVmSystemEndpointSummary(profile: VmSystemProfile | null): string {
+  const record = asRecord(profile);
+  if (!record) {
+    return "";
+  }
+  const sshHost = asString(record.sshHost, asString(record.ssh_host, profile?.hostname ?? ""));
+  const dbHost = asString(record.dbHost, asString(record.db_host));
+  const dbPort = asPositiveIntegerValue(record.dbPort ?? record.db_port, 0);
+  const parts = [
+    sshHost ? `SSH ${sshHost}` : "",
+    dbHost ? `DB ${dbHost}${dbPort ? `:${dbPort}` : ""}` : "",
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function hasAnyVmStatsLoadedSection(snapshot: VmSystemStats | null, sections: string[]): boolean {
+  return sections.some((section) => hasVmStatsLoadedSection(snapshot, section));
+}
+
+function formatVmStatsLoadedValue(snapshot: VmSystemStats | null, sections: string[], value: string): string {
+  return hasAnyVmStatsLoadedSection(snapshot, sections) ? value : "Pending";
 }
 
 function getActiveSystemStatusId(): string | null {
@@ -5474,6 +5578,9 @@ function createSystemStatusPage(): HTMLElement {
   const selectedServices = getSystemStatusServices();
   const selectedService = selectedServices.find((entry) => entry.id === systemStatusSelectedServiceId) ?? selectedServices[0];
   const selectedServiceLogs = selectedSnapshot && selectedService ? selectedSnapshot.serviceLogs[selectedService.id] ?? [] : [];
+  const selectedSystemSections = getVmSystemProfileSections(selectedSystem);
+  const selectedEndpointSummary = getVmSystemEndpointSummary(selectedSystem);
+  const loadedSections = getVmStatsLoadedSections(selectedSnapshot);
   const isLoading = systemStatusLoading || systemStatusSystemsLoading;
   const isCritical = selectedSnapshot?.status === "critical";
   const isWarning = selectedSnapshot?.status === "warning";
@@ -5547,6 +5654,7 @@ function createSystemStatusPage(): HTMLElement {
 
               for (const system of systems) {
                 const isActive = system.id === selectedSystem?.id;
+                const availableSections = getVmSystemProfileSections(system);
                 list.append(
                   createElement("button", (option) => {
                     option.type = "button";
@@ -5567,6 +5675,12 @@ function createSystemStatusPage(): HTMLElement {
                       createElement("p", (meta) => {
                         meta.className = "system-status__system-meta";
                         meta.textContent = `${system.role} (${system.environment})`;
+                      }),
+                      createElement("p", (meta) => {
+                        meta.className = "system-status__system-meta";
+                        meta.textContent = availableSections.length > 0
+                          ? `${availableSections.length} telemetry sections: ${availableSections.map((sectionItem) => sectionItem.id).join(", ")}`
+                          : "No telemetry sections advertised";
                       }),
                     );
                     if (system.critical) {
@@ -5648,13 +5762,57 @@ function createSystemStatusPage(): HTMLElement {
             detailCard.append(
               createElement("p", (meta) => {
                 meta.className = "section-muted";
-                meta.textContent = `${selectedSystem.provider} · ${selectedSystem.hostname} · ${selectedSystem.environment}`;
+                meta.textContent = selectedEndpointSummary || `${selectedSystem.provider} · ${selectedSystem.hostname} · ${selectedSystem.environment}`;
               }),
               createElement("p", (meta) => {
                 meta.className = "section-muted";
-                meta.textContent = `Specs: ${selectedSystem.cpuCores} vCPU · ${selectedSystem.memoryGb} GB RAM · ${selectedSystem.diskGb} GB disk`;
+                const hasSpecs = selectedSystem.cpuCores > 0 || selectedSystem.memoryGb > 0 || selectedSystem.diskGb > 0;
+                meta.textContent = hasSpecs
+                  ? `Specs: ${selectedSystem.cpuCores} vCPU · ${selectedSystem.memoryGb} GB RAM · ${selectedSystem.diskGb} GB disk`
+                  : `${selectedSystemSections.length} telemetry section${selectedSystemSections.length === 1 ? "" : "s"} available from GraphQL`;
               }),
             );
+
+            if (selectedSystemSections.length > 0) {
+              detailCard.append(
+                createElement("section", (sectionList) => {
+                  sectionList.className = "system-status__subsection";
+                  sectionList.append(
+                    createElement("h4", (title) => {
+                      title.className = "system-status__subsection-title";
+                      title.textContent = "Available telemetry";
+                    }),
+                    createElement("div", (sectionGrid) => {
+                      sectionGrid.className = "system-status__value-grid";
+                      for (const sectionItem of selectedSystemSections) {
+                        const sectionReturned = hasVmStatsLoadedSection(selectedSnapshot, sectionItem.id)
+                          || hasVmStatsLoadedSection(selectedSnapshot, `${sectionItem.id}:db`)
+                          || hasVmStatsLoadedSection(selectedSnapshot, `${sectionItem.id}:ssh`);
+                        sectionGrid.append(
+                          createSystemStatusKpi(
+                            sectionItem.id,
+                            sectionReturned ? "Returned" : isLoading ? "Loading" : "Not loaded",
+                            `${sectionItem.cadence} · ${sectionItem.collectors.join(", ") || "no collectors"} · ${sectionItem.description}`,
+                            sectionReturned ? "success" : "warning",
+                          ),
+                        );
+                      }
+                    }),
+                  );
+                }),
+              );
+            }
+
+            if (selectedSnapshot && isLoading) {
+              detailCard.append(
+                createElement("p", (notice) => {
+                  notice.className = "section-muted";
+                  notice.textContent = loadedSections.length > 0
+                    ? `Showing returned sections: ${loadedSections.join(", ")}. Remaining sections will fill in as they return.`
+                    : "Waiting for the first telemetry section to return.";
+                }),
+              );
+            }
 
             if (selectedSnapshot) {
               const statusChip = createElement("span", (chip) => {
@@ -5682,21 +5840,66 @@ function createSystemStatusPage(): HTMLElement {
                   kpiGrid.append(
                     createSystemStatusKpi(
                       "Storage used",
-                      `${selectedSnapshot.storageUsedPercent}%`,
+                      formatVmStatsLoadedValue(selectedSnapshot, ["storage"], `${selectedSnapshot.storageUsedPercent}%`),
                       `${selectedSnapshot.storageUsedGb} GB used · ${storageSpaceRemaining.toFixed(1)} GB free`,
                       storageTone,
                     ),
-                    createSystemStatusKpi("Storage inodes", `${selectedSnapshot.storageInodePercent}%`, "filesystem inode usage", storageTone),
-                    createSystemStatusKpi("DB sessions", `${selectedSnapshot.dbSessions}`, "Postgres sessions"),
-                    createSystemStatusKpi("SSH sessions", `${selectedSnapshot.sshSessions}`, "remote shell sessions"),
-                    createSystemStatusKpi("Uptime", `${Math.round(selectedSnapshot.uptimeHours)}h`, "observed uptime"),
-                    createSystemStatusKpi("CPU", `${selectedSnapshot.cpuPercent}%`, `${selectedSystem.cpuCores} vCPU`),
-                    createSystemStatusKpi("Memory", `${selectedSnapshot.memoryPercent}%`, `${selectedSystem.memoryGb} GB total`),
-                    createSystemStatusKpi("Disk", `${selectedSnapshot.diskPercent}%`, `${selectedSystem.diskGb} GB disk`),
-                    createSystemStatusKpi("Network in", `${selectedSnapshot.networkInMbps} Mbps`, "Inbound"),
-                    createSystemStatusKpi("Network out", `${selectedSnapshot.networkOutMbps} Mbps`, "Outbound"),
-                    createSystemStatusKpi("Swap", `${selectedSnapshot.swapPercent}%`, "in use"),
-                    createSystemStatusKpi("Processes", `${selectedSnapshot.processCount}`, "active processes"),
+                    createSystemStatusKpi(
+                      "Storage inodes",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["storage"], `${selectedSnapshot.storageInodePercent}%`),
+                      "filesystem inode usage",
+                      storageTone,
+                    ),
+                    createSystemStatusKpi(
+                      "DB sessions",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["sessions", "sessions:db"], `${selectedSnapshot.dbSessions}`),
+                      "Postgres sessions",
+                    ),
+                    createSystemStatusKpi(
+                      "SSH sessions",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["sessions", "sessions:ssh"], `${selectedSnapshot.sshSessions}`),
+                      "remote shell sessions",
+                    ),
+                    createSystemStatusKpi(
+                      "Uptime",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${Math.round(selectedSnapshot.uptimeHours)}h`),
+                      "observed uptime",
+                    ),
+                    createSystemStatusKpi(
+                      "CPU",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.cpuPercent}%`),
+                      `${selectedSystem.cpuCores} vCPU`,
+                    ),
+                    createSystemStatusKpi(
+                      "Memory",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.memoryPercent}%`),
+                      `${selectedSystem.memoryGb} GB total`,
+                    ),
+                    createSystemStatusKpi(
+                      "Disk",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["storage", "quick"], `${selectedSnapshot.diskPercent}%`),
+                      `${selectedSystem.diskGb} GB disk`,
+                    ),
+                    createSystemStatusKpi(
+                      "Network in",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkInMbps} Mbps`),
+                      "Inbound",
+                    ),
+                    createSystemStatusKpi(
+                      "Network out",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkOutMbps} Mbps`),
+                      "Outbound",
+                    ),
+                    createSystemStatusKpi(
+                      "Swap",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.swapPercent}%`),
+                      "in use",
+                    ),
+                    createSystemStatusKpi(
+                      "Processes",
+                      formatVmStatsLoadedValue(selectedSnapshot, ["processes"], `${selectedSnapshot.processCount}`),
+                      "active processes",
+                    ),
                   );
                 }),
 
@@ -5718,7 +5921,9 @@ function createSystemStatusPage(): HTMLElement {
                         serviceList.append(
                           createElement("p", (p) => {
                             p.className = "section-muted";
-                            p.textContent = "No service data available.";
+                            p.textContent = hasVmStatsLoadedSection(selectedSnapshot, "services")
+                              ? "No service data available."
+                              : "Service data is still loading.";
                           }),
                         );
                         return;
@@ -5793,7 +5998,9 @@ function createSystemStatusPage(): HTMLElement {
                         ports.append(
                           createElement("p", (p) => {
                             p.className = "section-muted";
-                            p.textContent = "No open listening ports are being reported.";
+                            p.textContent = hasVmStatsLoadedSection(selectedSnapshot, "ports")
+                              ? "No open listening ports are being reported."
+                              : "Port listener data is still loading.";
                           }),
                         );
                         return;
