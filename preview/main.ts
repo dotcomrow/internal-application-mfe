@@ -1523,6 +1523,7 @@ let systemStatusSystemsLoading = false;
 let systemStatusSystemsLoaded = false;
 let systemStatusSelectedId: string | null = ORACLE_CLOUD_DIRECTUS_VM.id;
 let systemStatusSelectedServiceId: string | null = null;
+let systemStatusDetailsOpen = false;
 let systemStatusLoading = false;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
@@ -3502,6 +3503,7 @@ function setActiveSystemStatusId(systemId: string): void {
   if (!exists) {
     return;
   }
+  systemStatusDetailsOpen = true;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
     void loadSystemStatusSnapshot(systemId);
@@ -5827,16 +5829,6 @@ function createSystemStatusPage(): HTMLElement {
   const isLoading = systemStatusLoading || systemStatusSystemsLoading;
   const isCritical = selectedSnapshot?.status === "critical";
   const isWarning = selectedSnapshot?.status === "warning";
-  const storageTone = selectedSnapshot
-    ? selectedSnapshot.storageUsedPercent > 92 || selectedSnapshot.storageInodePercent > 92
-      ? "error"
-      : selectedSnapshot.storageUsedPercent > 84 || selectedSnapshot.storageInodePercent > 84
-        ? "warning"
-        : "success"
-    : "success";
-
-  const storageSpaceRemaining =
-    selectedSnapshot ? Math.max(0, selectedSnapshot.storageTotalGb - selectedSnapshot.storageUsedGb) : 0;
 
   return createElement("section", (section) => {
     section.className = "section-card";
@@ -5901,12 +5893,8 @@ function createSystemStatusPage(): HTMLElement {
                     : "disabled";
 
               overviewGrid.append(
-                createElement("button", (card) => {
-                  card.type = "button";
+                createElement("article", (card) => {
                   card.className = `record-card system-status__system-option${isActive ? " system-status__system-option--active" : ""}`;
-                  card.addEventListener("click", () => {
-                    setActiveSystemStatusId(system.id);
-                  });
                   card.append(
                     createElement("span", (name) => {
                       name.className = "system-status__system-name";
@@ -5930,21 +5918,48 @@ function createSystemStatusPage(): HTMLElement {
                         ? `${returnedSections}/${sections.length} telemetry sections returned`
                         : "No telemetry catalog advertised";
                     }),
-                    createElement("p", (meta) => {
-                      meta.className = "system-status__system-meta";
-                      meta.textContent = [
-                        `CPU ${formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.cpuPercent ?? 0}%`)}`,
-                        `Memory ${formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.memoryPercent ?? 0}%`)}`,
-                        `Storage ${formatVmStatsLoadedValue(snapshot, ["storage"], `${snapshot?.storageUsedPercent ?? 0}%`)}`,
-                      ].join(" · ");
+                    createElement("div", (metricGrid) => {
+                      metricGrid.className = "system-status__value-grid";
+                      metricGrid.append(
+                        createSystemStatusKpi(
+                          "CPU",
+                          formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.cpuPercent ?? 0}%`),
+                          "processor load",
+                        ),
+                        createSystemStatusKpi(
+                          "Memory",
+                          formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.memoryPercent ?? 0}%`),
+                          "RAM usage",
+                        ),
+                        createSystemStatusKpi(
+                          "Storage",
+                          formatVmStatsLoadedValue(snapshot, ["storage"], `${snapshot?.storageUsedPercent ?? 0}%`),
+                          "disk usage",
+                        ),
+                        createSystemStatusKpi(
+                          "DB",
+                          formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`),
+                          "sessions",
+                        ),
+                        createSystemStatusKpi(
+                          "SSH",
+                          formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:ssh"], `${snapshot?.sshSessions ?? 0}`),
+                          "sessions",
+                        ),
+                        createSystemStatusKpi(
+                          "Processes",
+                          formatVmStatsLoadedValue(snapshot, ["processes"], `${snapshot?.processCount ?? 0}`),
+                          "active",
+                        ),
+                      );
                     }),
-                    createElement("p", (meta) => {
-                      meta.className = "system-status__system-meta";
-                      meta.textContent = [
-                        `DB ${formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`)}`,
-                        `SSH ${formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:ssh"], `${snapshot?.sshSessions ?? 0}`)}`,
-                        `Processes ${formatVmStatsLoadedValue(snapshot, ["processes"], `${snapshot?.processCount ?? 0}`)}`,
-                      ].join(" · ");
+                    createElement("button", (button) => {
+                      button.type = "button";
+                      button.className = "secondary";
+                      button.textContent = isActive && systemStatusDetailsOpen ? "Refresh details" : "View details";
+                      button.addEventListener("click", () => {
+                        setActiveSystemStatusId(system.id);
+                      });
                     }),
                   );
                 }),
@@ -5959,6 +5974,10 @@ function createSystemStatusPage(): HTMLElement {
         layout.append(
           createElement("article", (detailCard) => {
             detailCard.className = "record-card";
+            if (!systemStatusDetailsOpen) {
+              detailCard.hidden = true;
+              return;
+            }
             detailCard.append(
               createElement("div", (headerRow) => {
                 headerRow.className = "system-status__detail-head section-title-wrap section-title-wrap--inline";
@@ -6062,79 +6081,6 @@ function createSystemStatusPage(): HTMLElement {
                       age.className = "section-muted";
                       age.textContent = `Updated ${formatStamp(selectedSnapshot.collectedAt)}`;
                     }),
-                  );
-                }),
-
-                createElement("h4", (title) => {
-                  title.className = "system-status__subsection-title";
-                  title.textContent = "Summary stats";
-                }),
-
-                createElement("div", (kpiGrid) => {
-                  kpiGrid.className = "system-status__value-grid";
-                  kpiGrid.append(
-                    createSystemStatusKpi(
-                      "Storage used",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["storage"], `${selectedSnapshot.storageUsedPercent}%`),
-                      `${selectedSnapshot.storageUsedGb} GB used · ${storageSpaceRemaining.toFixed(1)} GB free`,
-                      storageTone,
-                    ),
-                    createSystemStatusKpi(
-                      "Storage inodes",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["storage"], `${selectedSnapshot.storageInodePercent}%`),
-                      "filesystem inode usage",
-                      storageTone,
-                    ),
-                    createSystemStatusKpi(
-                      "DB sessions",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["sessions", "sessions:db"], `${selectedSnapshot.dbSessions}`),
-                      "Postgres sessions",
-                    ),
-                    createSystemStatusKpi(
-                      "SSH sessions",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["sessions", "sessions:ssh"], `${selectedSnapshot.sshSessions}`),
-                      "remote shell sessions",
-                    ),
-                    createSystemStatusKpi(
-                      "Uptime",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${Math.round(selectedSnapshot.uptimeHours)}h`),
-                      "observed uptime",
-                    ),
-                    createSystemStatusKpi(
-                      "CPU",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.cpuPercent}%`),
-                      `${selectedSystem.cpuCores} vCPU`,
-                    ),
-                    createSystemStatusKpi(
-                      "Memory",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.memoryPercent}%`),
-                      `${selectedSystem.memoryGb} GB total`,
-                    ),
-                    createSystemStatusKpi(
-                      "Disk",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["storage", "quick"], `${selectedSnapshot.diskPercent}%`),
-                      `${selectedSystem.diskGb} GB disk`,
-                    ),
-                    createSystemStatusKpi(
-                      "Network in",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkInMbps} Mbps`),
-                      "Inbound",
-                    ),
-                    createSystemStatusKpi(
-                      "Network out",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkOutMbps} Mbps`),
-                      "Outbound",
-                    ),
-                    createSystemStatusKpi(
-                      "Swap",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.swapPercent}%`),
-                      "in use",
-                    ),
-                    createSystemStatusKpi(
-                      "Processes",
-                      formatVmStatsLoadedValue(selectedSnapshot, ["processes"], `${selectedSnapshot.processCount}`),
-                      "active processes",
-                    ),
                   );
                 }),
 
