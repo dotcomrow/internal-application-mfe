@@ -20,12 +20,14 @@
     "actionPath": "/hasura/actions/stats",
     "hasuraActionName": "",
     "hasuraActionCandidates": [
-      "gravitee_vm_stats_api_hasura_actions_stats_post",
-      "gravitee_vmstats_api_hasura_actions_stats_post",
-      "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
-      "gravitee_directus_vm_stats_api_directus_vm_stats_hasura_actions_stats_post",
-      "hasura_actions_stats",
-      "stats"
+      "gravitee_vm_stats_api_hasurafetchstats",
+      "gravitee_vm_stats_api_getstats",
+      "gravitee_vm_stats_api_getstatssnapshot",
+      "gravitee_vm_stats_api_getstatsbysection",
+      "gravitee_vm_stats_api_getstatssnapshotbysection",
+      "gravitee_vm_stats_api_liststatscollectors",
+      "gravitee_vm_stats_api_getservicelogs",
+      "gravitee_vm_stats_api_healthz"
     ],
     "requestTimeoutMs": 20000,
     "sections": "quick,storage,processes,services,ports,sessions,logs",

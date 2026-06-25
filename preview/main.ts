@@ -476,7 +476,9 @@ const VM_STATS_HEALTH_CRITICAL_PERCENT = 90;
 const VM_STATS_MAX_PORT_LISTENERS = 128;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
-const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
+const VM_STATS_TOKEN_EXCHANGE_PATH = "/token";
+const VM_STATS_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
+const VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "mfe-internal-operations";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 type VmStatsTokenExchangeConfig = {
@@ -1586,11 +1588,14 @@ function normalizeTokenExchangePath(value: string): string {
   if (!normalized) {
     return VM_STATS_TOKEN_EXCHANGE_PATH;
   }
-  if (normalized.endsWith("/token-exchange")) {
+  if (normalized.endsWith("/token")) {
     return normalized;
   }
+  if (normalized.endsWith("/token-exchange")) {
+    return `${normalized.slice(0, -"/token-exchange".length)}/token`;
+  }
   if (normalized.endsWith("/exchange")) {
-    return `${normalized.slice(0, -"/exchange".length)}/token-exchange`;
+    return `${normalized.slice(0, -"/exchange".length)}/token`;
   }
   return normalized;
 }
@@ -1783,28 +1788,44 @@ async function requestVmStatsHasuraToken(
   }
 
   const appSlug = normalizeVmStatsTokenExchangeAppSlug();
-  const payloadAttempts: Record<string, unknown>[] = [
+  const formBody = new URLSearchParams();
+  formBody.set("grant_type", VM_STATS_TOKEN_EXCHANGE_GRANT_TYPE);
+  formBody.set("subject_token", sourceToken);
+  formBody.set("subject_token_type", VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE);
+  formBody.set("requested_token_type", VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE);
+  if (appSlug) {
+    formBody.set("audience", appSlug);
+  }
+  const jsonPayloadAttempts: Record<string, unknown>[] = [
     { app_slug: appSlug, subject_token: sourceToken, request_hasura_claims: true },
+    { subject_token: sourceToken, request_hasura_claims: true },
   ];
 
-  const fallbackPayload: Record<string, unknown> = {
-    subject_token: sourceToken,
-    request_hasura_claims: true,
-  };
-  if (JSON.stringify(fallbackPayload) !== JSON.stringify(payloadAttempts[0])) {
-    payloadAttempts.push(fallbackPayload);
-  }
-
-  for (const payload of payloadAttempts) {
-    const response = await fetch(tokenExchangeConfig.exchangeUrl, {
-      method: "POST",
-      credentials: "omit",
+  const attempts: Array<{ headers: Record<string, string>; body: string }> = [
+    {
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Bearer ${sourceToken}`,
+      },
+      body: formBody.toString(),
+    },
+    ...jsonPayloadAttempts.map((payload) => ({
       headers: {
         accept: "application/json",
         "content-type": "application/json",
         authorization: `Bearer ${sourceToken}`,
       },
       body: JSON.stringify(payload),
+    })),
+  ];
+
+  for (const attempt of attempts) {
+    const response = await fetch(tokenExchangeConfig.exchangeUrl, {
+      method: "POST",
+      credentials: "omit",
+      headers: attempt.headers,
+      body: attempt.body,
     });
 
     const text = await response.text();
@@ -1813,11 +1834,13 @@ async function requestVmStatsHasuraToken(
       continue;
     }
     if (parsed === null) {
-      throw new Error(`Token exchange failed with non-JSON response (${response.status}).`);
+      continue;
     }
 
     const next = asRecord(parsed) || {};
-    const exchangedToken = asString(next.access_token);
+    const exchangedToken = asString((next as { access_token?: unknown }).access_token)
+      || asString((next as { token?: unknown }).token)
+      || asString((next as { id_token?: unknown }).id_token);
     if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
       continue;
     }
