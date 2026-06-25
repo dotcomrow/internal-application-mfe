@@ -166,6 +166,22 @@ function extractRegistryConfig(rawProps: ModuleRecord): ModuleRecord | null {
   return moduleRegistry;
 }
 
+function extractVmStatsConfig(rawProps: ModuleRecord): ModuleRecord | null {
+  const vmStats =
+    firstRecord(rawProps, [
+      "vmStats",
+      "vm_stats",
+      "vmStatsConfig",
+      "vm_stats_config",
+      "vmStatsService",
+      "vm_stats_service",
+    ]) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).vmStats) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).vm_stats) ||
+    null;
+  return vmStats;
+}
+
 function asAsyncMode(value: unknown): MfeOperationsAsyncConfig["mode"] {
   const normalized = asString(value).trim().toLowerCase();
   if (normalized === "request-response" || normalized === "subscribe" || normalized === "mixed") {
@@ -311,6 +327,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
     const props = getMountProps();
     return {
       moduleRegistry: extractRegistryConfig(props),
+      vmStats: extractVmStatsConfig(props),
     };
   };
 

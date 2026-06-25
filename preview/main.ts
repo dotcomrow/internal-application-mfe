@@ -290,6 +290,10 @@ type GraphQLHasuraResult = {
   snapshot?: VmStatsSnapshot;
 };
 
+type GraphQLVmStatsSystemsResult = GraphQLHasuraResult & {
+  systems?: VmStatsSystemRecord[];
+};
+
 type VmStatsSnapshot = {
   system_id?: string;
   systemId?: string;
@@ -1838,6 +1842,122 @@ async function fetchVmStatsViaGraphQL(systemId: string): Promise<VmSystemStats> 
   throw new Error(lastErrorMessage);
 }
 
+async function listVmStatsSystemsViaGraphQL(): Promise<VmSystemProfile[]> {
+  const headers = await buildVmStatsHeaders();
+  const endpoint = resolveVmStatsGraphQLEndpoint();
+
+  const actionPayload = {
+    input: {
+      action: "systems",
+    },
+  };
+
+  const actionCandidates = getVmStatsActionNameCandidates();
+  let lastErrorMessage = "VM stats GraphQL systems action request failed.";
+  let missingFieldErrorSeen = false;
+
+  for (const actionName of actionCandidates) {
+    try {
+      const payload = {
+        query: `mutation VmStatsAction($input: json!) { ${VM_STATS_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input) }`,
+        variables: actionPayload,
+      };
+
+      const responsePayload = await requestVmStatsJson<GraphQLEnvelope<{ vmStatsAction?: unknown }>>(endpoint, {
+        method: "POST",
+        body: JSON.stringify(payload),
+        headers,
+      });
+
+      const graphQLErrors = responsePayload.errors;
+      if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
+        const messageCandidates = graphQLErrors
+          .map((entry) => (entry?.message ?? "").trim())
+          .filter((entry) => entry.length > 0);
+        const resolvedMessage = messageCandidates[0] ?? "GraphQL action returned an unknown error.";
+        lastErrorMessage = resolvedMessage;
+        if (isVmStatsActionMissingFieldError(resolvedMessage, actionName) || isVmStatsActionMissingFieldError(resolvedMessage, VM_STATS_GRAPHQL_MUTATION_FIELD)) {
+          missingFieldErrorSeen = true;
+          continue;
+        }
+        throw new Error(resolvedMessage);
+      }
+
+      const actionResult = responsePayload.data?.[VM_STATS_GRAPHQL_MUTATION_FIELD];
+      if (!actionResult) {
+        const message = `GraphQL response for ${actionName} did not return ${VM_STATS_GRAPHQL_MUTATION_FIELD}.`;
+        lastErrorMessage = message;
+        missingFieldErrorSeen = true;
+        continue;
+      }
+
+      const resolved = asRecord(actionResult);
+      const systems = asArray((resolved as GraphQLVmStatsSystemsResult).systems)
+        .map(normalizeVmSystemProfile)
+        .filter((system): system is VmSystemProfile => Boolean(system));
+      if (systems.length > 0) {
+        discoveredVmStatsHasuraActionName = actionName;
+        return systems;
+      }
+
+      lastErrorMessage = `GraphQL action ${actionName} returned no systems list.`;
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+      if (isVmStatsActionMissingFieldError(lastErrorMessage, actionName)) {
+        missingFieldErrorSeen = true;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (missingFieldErrorSeen) {
+    try {
+      const discoveredName = await discoverVmStatsActionName(headers, endpoint);
+      if (discoveredName && !actionCandidates.includes(discoveredName)) {
+        const payload = {
+          query: `mutation VmStatsAction($input: json!) { ${VM_STATS_GRAPHQL_MUTATION_FIELD}: ${discoveredName}(input: $input) }`,
+          variables: actionPayload,
+        };
+        const responsePayload = await requestVmStatsJson<GraphQLEnvelope<{ vmStatsAction?: unknown }>>(endpoint, {
+          method: "POST",
+          body: JSON.stringify(payload),
+          headers,
+        });
+        if (Array.isArray(responsePayload.errors) && responsePayload.errors.length > 0) {
+          const discoveredErrors = responsePayload.errors ?? [];
+          const discoveredMessages = discoveredErrors
+            .map((entry) => (entry?.message ?? "").trim())
+            .filter((entry) => entry.length > 0);
+          lastErrorMessage = discoveredMessages[0] ?? "GraphQL action returned an unknown error.";
+          throw new Error(lastErrorMessage);
+        }
+
+        const actionResult = responsePayload.data?.[VM_STATS_GRAPHQL_MUTATION_FIELD];
+        if (!actionResult) {
+          throw new Error(`Discovered GraphQL action ${discoveredName} returned empty payload.`);
+        }
+        const resolved = asRecord(actionResult);
+        const systems = asArray((resolved as GraphQLVmStatsSystemsResult).systems)
+          .map(normalizeVmSystemProfile)
+          .filter((system): system is VmSystemProfile => Boolean(system));
+        if (systems.length > 0) {
+          discoveredVmStatsHasuraActionName = discoveredName;
+          return systems;
+        }
+      }
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+    }
+  }
+
+  return [ORACLE_CLOUD_DIRECTUS_VM];
+}
+
 async function fetchVmStatsViaSnapshot(systemId: string): Promise<VmSystemStats> {
   const params = new URLSearchParams({
     sections: vmStatsConfig.sections,
@@ -1866,16 +1986,7 @@ async function fetchVmStatsViaSnapshot(systemId: string): Promise<VmSystemStats>
 
 async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
   try {
-    const response = await requestVmStatsJson<VmStatsSystemListEnvelope>(
-      buildVmStatsUrl(resolveVmStatsSystemsPath()),
-      {
-        method: "GET",
-      },
-    );
-
-    const systems = asArray(response?.systems).map(normalizeVmSystemProfile).filter((system): system is VmSystemProfile =>
-      Boolean(system),
-    );
+    const systems = await listVmStatsSystemsViaGraphQL();
     if (systems.length > 0) {
       return systems;
     }
@@ -1894,16 +2005,16 @@ const vmMonitoringService: VmMonitoringService = {
     return listVmStatsSystems();
   },
   async fetchLatestStats(systemId: string) {
-    if (vmStatsConfig.useGraphql) {
-      try {
-        return await fetchVmStatsViaGraphQL(systemId);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "GraphQL action failed.";
-        systemStatusError = `VM stats GraphQL error: ${message}`;
+    try {
+      return await fetchVmStatsViaGraphQL(systemId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "VM stats GraphQL error.";
+      systemStatusError = `VM stats GraphQL error: ${message}`;
+      if (shouldUseLocalVmStatsFallback(error)) {
+        return getLocalVmStatsFallbackSnapshot(systemId);
       }
+      throw error;
     }
-
-    return fetchVmStatsViaSnapshot(systemId);
   },
 };
 
