@@ -32,7 +32,7 @@
     "tokenExchangeUrl": "",
     "tokenExchangePath": "/v1/auth/token-exchange",
     "tokenExchangeAppSlug": "auth-gateway-exchange",
-    "tokenExchangeRequestedAudience": "",
+    "tokenExchangeRequestedAudience": "graphql-api",
     "tokenExchangeRequestedScope": "",
     "requestTimeoutMs": 20000,
     "sections": "quick,storage,processes,services,ports,sessions,logs",

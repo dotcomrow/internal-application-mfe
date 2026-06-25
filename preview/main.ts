@@ -439,7 +439,7 @@ const AUTH_APP_LIST_LIMIT = 500;
 const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
-const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v1";
+const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v3";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
@@ -480,7 +480,7 @@ const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "auth-gateway-exchange";
-const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
+const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "graphql-api";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
@@ -2822,11 +2822,10 @@ async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
   } catch (error) {
     if (isVmStatsGraphqlActionUnavailableMessage(error instanceof Error ? error.message : "")) {
       disableVmStatsGraphql(error instanceof Error ? error.message : "GraphQL unavailable for vm stats systems.");
-      return listVmStatsSystemsViaSnapshot();
     }
     throw error instanceof Error ? error : new Error("GraphQL-only vm stats systems request failed.");
   }
-  return listVmStatsSystemsViaSnapshot();
+  throw new Error("GraphQL systems action returned no systems list.");
 }
 
 async function loadLatestVmStats(systemId: string): Promise<VmSystemStats> {
@@ -2836,7 +2835,6 @@ async function loadLatestVmStats(systemId: string): Promise<VmSystemStats> {
     const message = error instanceof Error ? error.message : "GraphQL-only vm stats snapshot request failed.";
     if (isVmStatsGraphqlActionUnavailableMessage(message) || vmStatsGraphqlActionUnavailable) {
       disableVmStatsGraphql(message);
-      return fetchVmStatsViaSnapshot(systemId);
     }
     throw error instanceof Error ? error : new Error(message);
   }

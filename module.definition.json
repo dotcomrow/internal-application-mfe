@@ -36,7 +36,7 @@
         "gravitee_vm_stats_api_healthz"
       ],
       "tokenExchangeAppSlug": "auth-gateway-exchange",
-      "tokenExchangeRequestedAudience": "",
+      "tokenExchangeRequestedAudience": "graphql-api",
       "tokenExchangeRequestedScope": "",
       "requestTimeoutMs": 20000,
       "sections": "quick,storage,processes,services,ports,sessions,logs",
@@ -175,7 +175,7 @@
             "tokenExchangeUrl": "",
             "tokenExchangePath": "/v1/auth/token-exchange",
             "tokenExchangeAppSlug": "auth-gateway-exchange",
-            "tokenExchangeRequestedAudience": "",
+            "tokenExchangeRequestedAudience": "graphql-api",
             "tokenExchangeRequestedScope": "",
             "requestTimeoutMs": 20000,
             "sections": "quick,storage,processes,services,ports,sessions,logs",
@@ -274,7 +274,7 @@
               "type": "boolean",
               "title": "Use GraphQL Action",
               "default": true,
-              "description": "Prefer GraphQL proxy + Hasura action before REST snapshot."
+              "description": "Use the GraphQL proxy + Hasura action for VM stats."
             }
           },
           "required": [
