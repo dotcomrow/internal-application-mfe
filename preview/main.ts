@@ -2558,6 +2558,9 @@ function getVmStatsLoadedSections(snapshot: VmSystemStats | null): string[] {
 }
 
 function hasVmStatsLoadedSection(snapshot: VmSystemStats | null, section: string): boolean {
+  if (!snapshot) {
+    return false;
+  }
   const loadedSections = getVmStatsLoadedSections(snapshot);
   if (loadedSections.length === 0 || loadedSections.includes("all")) {
     return true;
@@ -3206,6 +3209,16 @@ function getVmSystemEndpointSummary(profile: VmSystemProfile | null): string {
 
 function hasAnyVmStatsLoadedSection(snapshot: VmSystemStats | null, sections: string[]): boolean {
   return sections.some((section) => hasVmStatsLoadedSection(snapshot, section));
+}
+
+function hasVmStatsProfileSectionReturned(snapshot: VmSystemStats | null, sectionId: string): boolean {
+  return hasVmStatsLoadedSection(snapshot, sectionId)
+    || hasVmStatsLoadedSection(snapshot, `${sectionId}:db`)
+    || hasVmStatsLoadedSection(snapshot, `${sectionId}:ssh`);
+}
+
+function countVmStatsReturnedProfileSections(snapshot: VmSystemStats | null, sections: VmStatsSectionDefinition[]): number {
+  return sections.filter((section) => hasVmStatsProfileSectionReturned(snapshot, section.id)).length;
 }
 
 function formatVmStatsLoadedValue(snapshot: VmSystemStats | null, sections: string[], value: string): string {
@@ -5612,6 +5625,100 @@ function createSystemStatusPage(): HTMLElement {
           }),
         );
       }),
+      createElement("section", (overview) => {
+        overview.className = "system-status__subsection";
+        overview.append(
+          createElement("h3", (title) => {
+            title.className = "system-status__subsection-title";
+            title.textContent = "Overview";
+          }),
+          createElement("p", (copy) => {
+            copy.className = "section-muted";
+            copy.textContent = "Click a monitored system to open the detailed telemetry view.";
+          }),
+          createElement("div", (overviewGrid) => {
+            overviewGrid.className = "system-status__value-grid";
+
+            if (systems.length === 0) {
+              overviewGrid.append(
+                createElement("p", (empty) => {
+                  empty.className = "section-muted";
+                  empty.textContent = systemStatusSystemsLoading
+                    ? "Loading monitored systems..."
+                    : "No monitored systems discovered yet.";
+                }),
+              );
+              return;
+            }
+
+            for (const system of systems) {
+              const snapshot = systemStatusBySystem[system.id] ?? null;
+              const sections = getVmSystemProfileSections(system);
+              const returnedSections = countVmStatsReturnedProfileSections(snapshot, sections);
+              const endpointSummary = getVmSystemEndpointSummary(system);
+              const isActive = system.id === selectedSystem?.id;
+              const statusText = snapshot
+                ? snapshot.status.toUpperCase()
+                : isActive && systemStatusLoading
+                  ? "LOADING"
+                  : "NOT LOADED";
+              const statusTone = snapshot?.status === "critical"
+                ? "error"
+                : snapshot?.status === "warning"
+                  ? "pending"
+                  : snapshot
+                    ? "success"
+                    : "disabled";
+
+              overviewGrid.append(
+                createElement("button", (card) => {
+                  card.type = "button";
+                  card.className = `system-status__system-option${isActive ? " system-status__system-option--active" : ""}`;
+                  card.addEventListener("click", () => {
+                    setActiveSystemStatusId(system.id);
+                  });
+                  card.append(
+                    createElement("span", (name) => {
+                      name.className = "system-status__system-name";
+                      name.textContent = system.name;
+                    }),
+                    createElement("span", (chip) => {
+                      chip.className = `chip chip--${statusTone}`;
+                      chip.textContent = statusText;
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__system-meta";
+                      meta.textContent = endpointSummary || `${system.provider} · ${system.hostname}`;
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__system-meta";
+                      meta.textContent = sections.length > 0
+                        ? `${returnedSections}/${sections.length} telemetry sections returned`
+                        : "No telemetry catalog advertised";
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__system-meta";
+                      meta.textContent = [
+                        `CPU ${formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.cpuPercent ?? 0}%`)}`,
+                        `Memory ${formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.memoryPercent ?? 0}%`)}`,
+                        `Storage ${formatVmStatsLoadedValue(snapshot, ["storage"], `${snapshot?.storageUsedPercent ?? 0}%`)}`,
+                      ].join(" · ");
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__system-meta";
+                      meta.textContent = [
+                        `DB ${formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`)}`,
+                        `SSH ${formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:ssh"], `${snapshot?.sshSessions ?? 0}`)}`,
+                        `Processes ${formatVmStatsLoadedValue(snapshot, ["processes"], `${snapshot?.processCount ?? 0}`)}`,
+                      ].join(" · ");
+                    }),
+                  );
+                }),
+              );
+            }
+          }),
+        );
+      }),
       createElement("div", (layout) => {
         layout.className = "system-status-grid";
 
@@ -5785,9 +5892,7 @@ function createSystemStatusPage(): HTMLElement {
                     createElement("div", (sectionGrid) => {
                       sectionGrid.className = "system-status__value-grid";
                       for (const sectionItem of selectedSystemSections) {
-                        const sectionReturned = hasVmStatsLoadedSection(selectedSnapshot, sectionItem.id)
-                          || hasVmStatsLoadedSection(selectedSnapshot, `${sectionItem.id}:db`)
-                          || hasVmStatsLoadedSection(selectedSnapshot, `${sectionItem.id}:ssh`);
+                        const sectionReturned = hasVmStatsProfileSectionReturned(selectedSnapshot, sectionItem.id);
                         sectionGrid.append(
                           createSystemStatusKpi(
                             sectionItem.id,
