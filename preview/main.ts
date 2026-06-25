@@ -1398,7 +1398,10 @@ function resolveVmStatsSnapshotPath(): string {
 
 function resolveVmStatsGraphQLEndpoint(): string {
   const runtimeGraphqlEndpoint = readShellGraphqlEndpoint();
-  return normalizeGraphQLEndpoint(runtimeGraphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK);
+  const configuredGraphqlEndpoint = vmStatsConfig.graphqlEndpoint;
+  return normalizeGraphQLEndpoint(
+    runtimeGraphqlEndpoint || configuredGraphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+  );
 }
 
 async function buildVmStatsHeaders(): Promise<Headers> {
@@ -2329,10 +2332,16 @@ function readShellAuthToken(): string {
   const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
   const runtimeAuth = asRecord(shellRuntime?.auth);
   const runtimeAuthApi = asRecord(shellRuntime?.authApi);
+  const runtimeGraphql = asRecord(shellRuntime?.graphql);
 
   const runtimeAccessToken = asString(runtimeAuth?.accessToken);
   if (runtimeAccessToken) {
     return runtimeAccessToken;
+  }
+
+  const runtimeGraphqlToken = asString(runtimeGraphql?.authToken);
+  if (runtimeGraphqlToken) {
+    return runtimeGraphqlToken;
   }
 
   if (shellAuth) {
