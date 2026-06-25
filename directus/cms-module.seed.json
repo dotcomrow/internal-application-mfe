@@ -137,8 +137,10 @@
             "gravitee_vm_stats_api_getservicelogs",
             "gravitee_vm_stats_api_healthz"
           ],
+          "tokenExchangeUrl": "",
           "requestTimeoutMs": 20000,
           "tokenExchangePath": "/v1/auth/token-exchange",
+          "tokenExchangeAppSlug": "",
           "sections": "quick,storage,processes,services,ports,sessions,logs",
           "useGraphql": true
         },

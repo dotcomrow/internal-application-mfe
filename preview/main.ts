@@ -477,8 +477,6 @@ const VM_STATS_MAX_PORT_LISTENERS = 128;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
-const VM_STATS_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
-const VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "mfe-internal-operations";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 type VmStatsTokenExchangeConfig = {
@@ -497,7 +495,7 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   sections: DEFAULT_VM_STATS_QUERY_SECTIONS,
   useGraphql: true,
   tokenExchangeUrl: "",
-  tokenExchangePath: "",
+  tokenExchangePath: VM_STATS_TOKEN_EXCHANGE_PATH,
   tokenExchangeAppSlug: "",
 };
 
@@ -1738,6 +1736,27 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
       VM_STATS_TOKEN_EXCHANGE_PATH,
     ]),
   );
+  const configuredAppSlug = firstNonEmptyValue([
+    asString(vmStatsConfig.tokenExchangeAppSlug),
+    asString(authConfig?.tokenExchangeAppSlug),
+    asString(authConfig?.token_exchange_app_slug),
+    asString(authConfig?.exchangeAppSlug),
+    asString(authConfig?.exchange_app_slug),
+    asString(authConfig?.appSlug),
+    asString(authConfig?.app_slug),
+    asString(authConfig?.gatewayAppSlug),
+    asString(authConfig?.gateway_app_slug),
+    asString(authConfig?.auth_app_slug),
+    asString(authConfig?.authAppSlug),
+    asString(shellGlobal?.appSlug),
+    asString(shellGlobal?.app_slug),
+    asString(shellGlobal?.mfe_app_slug),
+    asString(root?.dataset?.app_slug),
+    asString(root?.dataset?.auth_app_slug),
+    asString(root?.dataset?.authGatewayAppSlug),
+    asString(root?.dataset?.auth_gateway_app_slug),
+    normalizeVmStatsTokenExchangeAppSlug(),
+  ]);
 
   let exchangeUrl = "";
   if (explicitExchangeUrl) {
@@ -1771,7 +1790,7 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
 
   return {
     exchangeUrl,
-    appSlug: normalizeVmStatsTokenExchangeAppSlug(),
+    appSlug: configuredAppSlug,
   };
 }
 
@@ -1787,74 +1806,47 @@ async function requestVmStatsHasuraToken(
     return "";
   }
 
-  const appSlug = normalizeVmStatsTokenExchangeAppSlug();
-  const formBody = new URLSearchParams();
-  formBody.set("grant_type", VM_STATS_TOKEN_EXCHANGE_GRANT_TYPE);
-  formBody.set("subject_token", sourceToken);
-  formBody.set("subject_token_type", VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE);
-  formBody.set("requested_token_type", VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE);
-  if (appSlug) {
-    formBody.set("audience", appSlug);
+  const appSlug = asString(tokenExchangeConfig.appSlug, VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG);
+  if (!appSlug) {
+    return "";
   }
-  const jsonPayloadAttempts: Record<string, unknown>[] = [
-    { app_slug: appSlug, subject_token: sourceToken, request_hasura_claims: true },
-    { subject_token: sourceToken, request_hasura_claims: true },
-  ];
 
-  const attempts: Array<{ headers: Record<string, string>; body: string }> = [
-    {
-      headers: {
-        accept: "application/json",
-        "content-type": "application/x-www-form-urlencoded",
-        authorization: `Bearer ${sourceToken}`,
-      },
-      body: formBody.toString(),
+  const response = await fetch(tokenExchangeConfig.exchangeUrl, {
+    method: "POST",
+    credentials: "omit",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${sourceToken}`,
     },
-    ...jsonPayloadAttempts.map((payload) => ({
-      headers: {
-        accept: "application/json",
-        "content-type": "application/json",
-        authorization: `Bearer ${sourceToken}`,
-      },
-      body: JSON.stringify(payload),
-    })),
-  ];
+    body: JSON.stringify({
+      app_slug: appSlug,
+      subject_token: sourceToken,
+      request_hasura_claims: true,
+    }),
+  });
 
-  for (const attempt of attempts) {
-    const response = await fetch(tokenExchangeConfig.exchangeUrl, {
-      method: "POST",
-      credentials: "omit",
-      headers: attempt.headers,
-      body: attempt.body,
-    });
-
-    const text = await response.text();
-    const parsed = parseJsonPayload(text);
-    if (!response.ok) {
-      continue;
-    }
-    if (parsed === null) {
-      continue;
-    }
-
-    const next = asRecord(parsed) || {};
-    const exchangedToken = asString((next as { access_token?: unknown }).access_token)
-      || asString((next as { token?: unknown }).token)
-      || asString((next as { id_token?: unknown }).id_token);
-    if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
-      continue;
-    }
-
-    vmStatsHasuraExchangeTokenCache = {
-      sourceToken,
-      appSlug,
-      exchangeUrl: tokenExchangeConfig.exchangeUrl,
-      exchangedToken,
-    };
-    return exchangedToken;
+  const text = await response.text();
+  const parsed = parseJsonPayload(text);
+  if (!response.ok || parsed === null) {
+    return "";
   }
 
-  return "";
+  const next = asRecord(parsed) || {};
+  const exchangedToken = asString((next as { access_token?: unknown }).access_token)
+    || asString((next as { token?: unknown }).token)
+    || asString((next as { id_token?: unknown }).id_token);
+  if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
+    return "";
+  }
+
+  vmStatsHasuraExchangeTokenCache = {
+    sourceToken,
+    appSlug,
+    exchangeUrl: tokenExchangeConfig.exchangeUrl,
+    exchangedToken,
+  };
+  return exchangedToken;
 }
 
 async function resolveVmStatsAuthToken(): Promise<string> {
