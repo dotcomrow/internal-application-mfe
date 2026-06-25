@@ -1627,10 +1627,11 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
   const shellAuth = asRecord((window as { __SUNCOAST_AUTH__?: Record<string, unknown> }).__SUNCOAST_AUTH__);
   const authConfig = asRecord(shellAuth?.config);
   const root = document.getElementById("cms-root");
+  const vmStatsRecord = asRecord(vmStatsConfig);
   const explicitExchangeUrl = firstNonEmptyValue([
     asString(vmStatsConfig.tokenExchangeUrl),
-    asString((vmStatsConfig as Record<string, unknown>).exchangeUrl),
-    asString((vmStatsConfig as Record<string, unknown>).exchange_url),
+    asString(vmStatsRecord?.exchangeUrl),
+    asString(vmStatsRecord?.exchange_url),
     asString(authConfig?.tokenExchangeUrl),
     asString(authConfig?.token_exchange_url),
     asString(authConfig?.exchangeUrl),
