@@ -132,12 +132,16 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
      - `async.mode` (`none`, `graphql-stream`, `kafka-graphql-bridge`, `request-response`, `subscribe`, `mixed`)
      - `async.requestChannel`
      - `async.responseChannel`
-     - `async.correlationIdPath`
-   - path mappings:
-     - `graphql.submitRequestIdPath`
-     - `graphql.streamTextPath`
-     - `graphql.streamDonePath`
-     - `graphql.streamErrorPath`
+  - `async.correlationIdPath`
+  - path mappings:
+    - `graphql.submitRequestIdPath`
+    - `graphql.streamTextPath`
+    - `graphql.streamDonePath`
+    - `graphql.streamErrorPath`
+  - optional `vmStats` token exchange for systems action/authenticated routes:
+    - `vmStats.tokenExchangePath` (defaults to `/v1/auth/token-exchange`)
+    - `vmStats.tokenExchangeUrl` (absolute override URL for token exchange)
+    - `vmStats.tokenExchangeAppSlug` (app slug sent to exchange service for Hasura claims)
 
 `async.requestChannel`, `async.responseChannel`, and `async.correlationIdPath` are consumed by this example MFE and injected into submit/stream template variables and emitted events.
 

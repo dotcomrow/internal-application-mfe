@@ -476,7 +476,7 @@ const VM_STATS_HEALTH_CRITICAL_PERCENT = 90;
 const VM_STATS_MAX_PORT_LISTENERS = 128;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
-const VM_STATS_TOKEN_EXCHANGE_PATH = "/token";
+const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "mfe-internal-operations";
@@ -1591,11 +1591,11 @@ function normalizeTokenExchangePath(value: string): string {
   if (normalized.endsWith("/token")) {
     return normalized;
   }
-  if (normalized.endsWith("/token-exchange")) {
-    return `${normalized.slice(0, -"/token-exchange".length)}/token`;
-  }
   if (normalized.endsWith("/exchange")) {
-    return `${normalized.slice(0, -"/exchange".length)}/token`;
+    return `${normalized.slice(0, -"/exchange".length)}/token-exchange`;
+  }
+  if (normalized.endsWith("/token-exchange")) {
+    return normalized;
   }
   return normalized;
 }
@@ -3435,6 +3435,16 @@ type MfeManagerProps = {
     hasura_action_name?: string;
     hasuraActionCandidates?: string | string[];
     hasura_action_candidates?: string | string[];
+    tokenExchangeUrl?: string;
+    token_exchange_url?: string;
+    tokenExchangePath?: string;
+    token_exchange_path?: string;
+    tokenExchangeAppSlug?: string;
+    token_exchange_app_slug?: string;
+    exchangeUrl?: string;
+    exchange_url?: string;
+    appSlug?: string;
+    app_slug?: string;
     requestTimeoutMs?: number;
     request_timeout_ms?: number;
     sections?: string;
@@ -3454,6 +3464,16 @@ type MfeManagerProps = {
     hasura_action_name?: string;
     hasuraActionCandidates?: string | string[];
     hasura_action_candidates?: string | string[];
+    tokenExchangeUrl?: string;
+    token_exchange_url?: string;
+    tokenExchangePath?: string;
+    token_exchange_path?: string;
+    tokenExchangeAppSlug?: string;
+    token_exchange_app_slug?: string;
+    exchangeUrl?: string;
+    exchange_url?: string;
+    appSlug?: string;
+    app_slug?: string;
     requestTimeoutMs?: number;
     request_timeout_ms?: number;
     sections?: string;

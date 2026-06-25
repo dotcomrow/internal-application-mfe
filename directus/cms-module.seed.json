@@ -138,6 +138,7 @@
             "gravitee_vm_stats_api_healthz"
           ],
           "requestTimeoutMs": 20000,
+          "tokenExchangePath": "/v1/auth/token-exchange",
           "sections": "quick,storage,processes,services,ports,sessions,logs",
           "useGraphql": true
         },
@@ -189,6 +190,22 @@
             "items": {
               "type": "string"
             }
+          },
+          "tokenExchangeUrl": {
+            "type": "string",
+            "title": "Token Exchange URL",
+            "description": "Absolute token-exchange URL for VM Stats auth. If empty, this is built from the auth gateway base and tokenExchangePath."
+          },
+          "tokenExchangePath": {
+            "type": "string",
+            "title": "Token Exchange Path",
+            "default": "/v1/auth/token-exchange",
+            "description": "Path used when tokenExchangeUrl is not provided."
+          },
+          "tokenExchangeAppSlug": {
+            "type": "string",
+            "title": "Token Exchange App Slug",
+            "description": "App slug passed to the auth exchange endpoint."
           },
           "requestTimeoutMs": {
             "type": "integer",
@@ -260,6 +277,7 @@
         "gravitee_vm_stats_api_healthz"
       ],
       "requestTimeoutMs": 20000,
+      "tokenExchangePath": "/v1/auth/token-exchange",
       "sections": "quick,storage,processes,services,ports,sessions,logs",
       "useGraphql": true
     }

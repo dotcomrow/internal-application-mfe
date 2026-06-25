@@ -19,6 +19,7 @@
     "snapshotPath": "/stats/snapshot",
     "actionPath": "/hasura/actions/stats",
     "hasuraActionName": "",
+    "tokenExchangePath": "/v1/auth/token-exchange",
     "hasuraActionCandidates": [
       "gravitee_vm_stats_api_hasurafetchstats",
       "gravitee_vm_stats_api_getstats",
