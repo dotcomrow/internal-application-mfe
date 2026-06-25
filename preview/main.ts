@@ -348,7 +348,7 @@ type VmStatsSnapshotEnvelope = {
 
 interface VmMonitoringService {
   listSystems(): Promise<VmSystemProfile[]>;
-  fetchLatestStats(systemId: string): Promise<VmSystemStats>;
+  fetchLatestStats(systemId: string, onPartialUpdate?: (snapshot: VmSystemStats) => void): Promise<VmSystemStats>;
 }
 
 interface VmStatsServiceConfig {
@@ -2509,6 +2509,35 @@ type VmStatsSectionSnapshotResult = {
   snapshot: VmStatsSnapshot;
 };
 
+type VmStatsSectionRequest = {
+  key: string;
+  section: string;
+  input?: Record<string, unknown>;
+};
+
+function buildVmStatsSectionRequests(sections: string[]): VmStatsSectionRequest[] {
+  return sections.flatMap((section) => {
+    if (section.toLowerCase() !== "sessions") {
+      return [{
+        key: section,
+        section,
+      }];
+    }
+    return [
+      {
+        key: "sessions:db",
+        section: "sessions",
+        input: { scope: "db" },
+      },
+      {
+        key: "sessions:ssh",
+        section: "sessions",
+        input: { scope: "ssh" },
+      },
+    ];
+  });
+}
+
 function assignVmStatsSnapshotFields(
   target: VmStatsSnapshot,
   source: VmStatsSnapshot,
@@ -2576,6 +2605,16 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
       continue;
     }
 
+    if (section === "sessions:db") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["dbSessions"]);
+      continue;
+    }
+
+    if (section === "sessions:ssh") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["sshSessions"]);
+      continue;
+    }
+
     if (section === "services") {
       assignVmStatsSnapshotFields(merged, snapshot, ["services"]);
       continue;
@@ -2607,6 +2646,7 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
   sections?: string,
   suppliedHeaders?: Headers,
   suppliedEndpoint?: string,
+  extraInput?: Record<string, unknown>,
 ): Promise<VmStatsSnapshot> {
   const headers = suppliedHeaders ?? await buildVmStatsHeaders(true);
   const endpoint = suppliedEndpoint ?? resolveVmStatsGraphQLEndpoint();
@@ -2615,10 +2655,14 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
     : normalizeVmStatsSections(sections, "");
   const actionInput = normalizedSections
     ? {
+      ...(extraInput ?? {}),
       sections: normalizedSections,
       system_id: systemId,
     }
-    : { system_id: systemId };
+    : {
+      ...(extraInput ?? {}),
+      system_id: systemId,
+    };
 
   const actionPayload = {
     input: actionInput,
@@ -2657,7 +2701,7 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
         if (shouldRetryVmStatsWithoutLogsSection(normalizedSections, resolvedMessage, primaryGraphQLError)) {
           const reducedSections = stripVmStatsSection(normalizedSections, VM_STATS_LOGS_SECTION);
           if (reducedSections !== normalizedSections) {
-            return fetchVmStatsSnapshotViaGraphQLSingle(systemId, reducedSections, headers, endpoint);
+            return fetchVmStatsSnapshotViaGraphQLSingle(systemId, reducedSections, headers, endpoint, extraInput);
           }
         }
         throw new Error(resolvedMessage);
@@ -2718,7 +2762,7 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
           if (shouldRetryVmStatsWithoutLogsSection(normalizedSections, lastErrorMessage, discoveredPrimaryError)) {
             const reducedSections = stripVmStatsSection(normalizedSections, VM_STATS_LOGS_SECTION);
             if (reducedSections !== normalizedSections) {
-              return fetchVmStatsSnapshotViaGraphQLSingle(systemId, reducedSections, headers, endpoint);
+              return fetchVmStatsSnapshotViaGraphQLSingle(systemId, reducedSections, headers, endpoint, extraInput);
             }
           }
           throw new Error(lastErrorMessage);
@@ -2749,42 +2793,71 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
   throw new Error(lastErrorMessage);
 }
 
-async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Promise<VmSystemStats> {
+async function fetchVmStatsViaGraphQL(
+  systemId: string,
+  sections?: string,
+  onPartialUpdate?: (snapshot: VmSystemStats) => void,
+): Promise<VmSystemStats> {
   const headers = await buildVmStatsHeaders(true);
   const endpoint = resolveVmStatsGraphQLEndpoint();
   const normalizedSections = sections === undefined
     ? normalizeVmStatsSections(vmStatsConfig.sections, vmStatsConfig.sections)
     : normalizeVmStatsSections(sections, "");
   const sectionList = splitVmStatsSections(normalizedSections);
+  const sectionRequests = buildVmStatsSectionRequests(sectionList);
   const shouldSplitSections =
-    sectionList.length > 1 && !sectionList.some((section) => section.toLowerCase() === "all");
+    sectionRequests.length > 1 && !sectionList.some((section) => section.toLowerCase() === "all");
 
   if (!shouldSplitSections) {
     const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, normalizedSections, headers, endpoint);
     return normalizeVmStatsSnapshot(snapshot, systemId);
   }
 
+  const partialSnapshots = new Map<string, VmStatsSnapshot>();
+  const buildOrderedSnapshotParts = (): VmStatsSectionSnapshotResult[] => sectionRequests
+    .filter((request) => partialSnapshots.has(request.key))
+    .map((request) => ({
+      section: request.key,
+      snapshot: partialSnapshots.get(request.key) as VmStatsSnapshot,
+    }));
+  const publishPartialSnapshot = (): void => {
+    if (!onPartialUpdate || partialSnapshots.size === 0) {
+      return;
+    }
+    onPartialUpdate(normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, buildOrderedSnapshotParts()), systemId));
+  };
+
   const settled = await Promise.all(
-    sectionList
-      .map(async (section) => ({
-        status: "fulfilled" as const,
-        value: {
-          section,
-          snapshot: await fetchVmStatsSnapshotViaGraphQLSingle(systemId, section, headers, endpoint),
-        },
-      }))
+    sectionRequests
+      .map(async (request) => {
+        const value = {
+          section: request.key,
+          snapshot: await fetchVmStatsSnapshotViaGraphQLSingle(
+            systemId,
+            request.section,
+            headers,
+            endpoint,
+            request.input,
+          ),
+        };
+        partialSnapshots.set(request.key, value.snapshot);
+        publishPartialSnapshot();
+        return {
+          status: "fulfilled" as const,
+          value,
+        };
+      })
       .map((request) => request.catch((reason: unknown) => ({
         status: "rejected" as const,
         reason,
       }))),
   );
   const snapshots: VmStatsSectionSnapshotResult[] = [];
-  const blockingErrors: string[] = [];
-  const nonBlockingErrors: string[] = [];
+  const sectionErrors: string[] = [];
 
   for (let index = 0; index < settled.length; index += 1) {
     const result = settled[index];
-    const section = sectionList[index] ?? "unknown";
+    const section = sectionRequests[index]?.key ?? "unknown";
 
     if (result.status === "fulfilled") {
       snapshots.push(result.value);
@@ -2792,19 +2865,11 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
     }
 
     const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
-    if (section.toLowerCase() === VM_STATS_LOGS_SECTION) {
-      nonBlockingErrors.push(`${section}: ${message}`);
-      continue;
-    }
-    blockingErrors.push(`${section}: ${message}`);
+    sectionErrors.push(`${section}: ${message}`);
   }
 
   if (snapshots.length === 0) {
-    throw new Error(blockingErrors[0] || nonBlockingErrors[0] || "Unable to load system stats via GraphQL");
-  }
-
-  if (blockingErrors.length > 0) {
-    throw new Error(`Unable to load system stats sections: ${blockingErrors.join("; ")}`);
+    throw new Error(sectionErrors[0] || "Unable to load system stats via GraphQL");
   }
 
   return normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, snapshots), systemId);
@@ -3000,9 +3065,12 @@ async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
   throw new Error("GraphQL systems action returned no systems list.");
 }
 
-async function loadLatestVmStats(systemId: string): Promise<VmSystemStats> {
+async function loadLatestVmStats(
+  systemId: string,
+  onPartialUpdate?: (snapshot: VmSystemStats) => void,
+): Promise<VmSystemStats> {
   try {
-    return await fetchVmStatsViaGraphQL(systemId);
+    return await fetchVmStatsViaGraphQL(systemId, undefined, onPartialUpdate);
   } catch (error) {
     const message = error instanceof Error ? error.message : "GraphQL-only vm stats snapshot request failed.";
     if (isVmStatsGraphqlActionUnavailableMessage(message) || vmStatsGraphqlActionUnavailable) {
@@ -3016,9 +3084,9 @@ const vmMonitoringService: VmMonitoringService = {
   async listSystems() {
     return listVmStatsSystems();
   },
-  async fetchLatestStats(systemId: string) {
+  async fetchLatestStats(systemId: string, onPartialUpdate?: (snapshot: VmSystemStats) => void) {
     try {
-      return await loadLatestVmStats(systemId);
+      return await loadLatestVmStats(systemId, onPartialUpdate);
     } catch (error) {
       const message = error instanceof Error ? error.message : "VM stats error.";
       systemStatusError = `VM stats error: ${message}`;
@@ -3146,11 +3214,15 @@ async function loadSystemStatusSnapshot(systemId: string | null): Promise<void> 
   render();
 
   try {
-    const snapshot = await vmMonitoringService.fetchLatestStats(systemId);
-    systemStatusBySystem[systemId] = snapshot;
-    if (systemStatusSelectedId === systemId) {
-      syncSystemStatusSelectedService(snapshot);
-    }
+    const applySnapshot = (snapshot: VmSystemStats): void => {
+      systemStatusBySystem[systemId] = snapshot;
+      if (systemStatusSelectedId === systemId) {
+        syncSystemStatusSelectedService(snapshot);
+      }
+      render();
+    };
+    const snapshot = await vmMonitoringService.fetchLatestStats(systemId, applySnapshot);
+    applySnapshot(snapshot);
   } catch (error) {
     systemStatusError = error instanceof Error ? error.message : "Failed to load system status.";
   } finally {
