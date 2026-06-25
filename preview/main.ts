@@ -2765,16 +2765,18 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
   }
 
   const settled = await Promise.all(
-    sectionList.map(async (section) => ({
-      status: "fulfilled" as const,
-      value: {
-        section,
-        snapshot: await fetchVmStatsSnapshotViaGraphQLSingle(systemId, section, headers, endpoint),
-      },
-    })).map((request) => request.catch((reason: unknown) => ({
-      status: "rejected" as const,
-      reason,
-    })),
+    sectionList
+      .map(async (section) => ({
+        status: "fulfilled" as const,
+        value: {
+          section,
+          snapshot: await fetchVmStatsSnapshotViaGraphQLSingle(systemId, section, headers, endpoint),
+        },
+      }))
+      .map((request) => request.catch((reason: unknown) => ({
+        status: "rejected" as const,
+        reason,
+      }))),
   );
   const snapshots: VmStatsSectionSnapshotResult[] = [];
   const blockingErrors: string[] = [];
