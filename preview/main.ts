@@ -448,13 +448,23 @@ const DEFAULT_VM_STATS_SNAPSHOT_PATH = "/stats/snapshot";
 const DEFAULT_VM_STATS_HASURA_ACTION_PATH = "/hasura/actions/stats";
 const DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS = 20_000;
 const DEFAULT_VM_STATS_QUERY_SECTIONS = "quick,storage,processes,services,ports,sessions,logs";
-const DEFAULT_VM_STATS_ACTION_CANDIDATES = [
+const LEGACY_VM_STATS_ACTION_CANDIDATES = [
   "gravitee_vm_stats_api_hasura_actions_stats_post",
   "gravitee_vmstats_api_hasura_actions_stats_post",
   "gravitee_directus_vm_stats_api_hasura_actions_stats_post",
   "gravitee_directus_vm_stats_api_directus_vm_stats_hasura_actions_stats_post",
   "hasura_actions_stats",
   "stats",
+];
+const DEFAULT_VM_STATS_ACTION_CANDIDATES = [
+  "gravitee_vm_stats_api_hasurafetchstats",
+  "gravitee_vm_stats_api_getstats",
+  "gravitee_vm_stats_api_getstatssnapshot",
+  "gravitee_vm_stats_api_getstatsbysection",
+  "gravitee_vm_stats_api_getstatssnapshotbysection",
+  "gravitee_vm_stats_api_liststatscollectors",
+  "gravitee_vm_stats_api_getservicelogs",
+  "gravitee_vm_stats_api_healthz",
 ];
 const VM_STATS_GRAPHQL_FIELD_NOT_FOUND_PATTERN =
   /field '([^']+)' not found in type:\s*'mutation_root'/i;
@@ -913,6 +923,11 @@ function stripVmStatsSection(rawSections: string, section: string): string {
 
 function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceConfig): VmStatsServiceConfig {
   const parsed = asRecord(source) ?? {};
+  const normalizedCandidates = asStringList(parsed.hasuraActionCandidates).map(
+    (candidate) => normalizeGraphQLActionName(candidate, candidate),
+  );
+  const hasOnlyLegacyCandidates = normalizedCandidates.length > 0
+    && normalizedCandidates.every((candidate) => LEGACY_VM_STATS_ACTION_CANDIDATES.includes(candidate));
   const normalizedSource: Record<string, unknown> = {
     ...parsed,
     baseUrl: asString(parsed.baseUrl, asString(parsed.base_url, defaults.baseUrl)),
@@ -921,7 +936,7 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     actionPath: asString(parsed.actionPath, asString(parsed.action_path, defaults.actionPath)),
     graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
     hasuraActionName: asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
-    hasuraActionCandidates: parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates,
+    hasuraActionCandidates: hasOnlyLegacyCandidates ? undefined : parsed.hasuraActionCandidates,
     requestTimeoutMs: parsed.requestTimeoutMs ?? parsed.request_timeout_ms,
     tokenExchangeUrl: firstNonEmptyValue([
       asString(parsed.tokenExchangeUrl),
@@ -957,7 +972,10 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
   const actionPath = normalizeBasePath(asString(normalizedSource.actionPath, defaults.actionPath), defaults.actionPath);
   const rawCandidates = asStringList(normalizedSource.hasuraActionCandidates);
   const hasuraActionCandidates = dedupePreserveOrder(rawCandidates.length > 0
-    ? rawCandidates.map((candidate) => normalizeGraphQLActionName(candidate, candidate))
+    ? [
+      ...rawCandidates.map((candidate) => normalizeGraphQLActionName(candidate, candidate)),
+      ...defaults.hasuraActionCandidates,
+    ]
     : [...defaults.hasuraActionCandidates]);
 
   return {
@@ -966,7 +984,9 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     snapshotPath,
     actionPath,
     graphqlEndpoint: asString(normalizedSource.graphqlEndpoint, defaults.graphqlEndpoint),
-    hasuraActionName: normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
+    hasuraActionName: hasOnlyLegacyCandidates
+      ? defaults.hasuraActionName
+      : normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
     hasuraActionCandidates: hasuraActionCandidates.length > 0 ? hasuraActionCandidates : [...defaults.hasuraActionCandidates],
     requestTimeoutMs: Math.max(1000, asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs)),
     tokenExchangeUrl: asString(normalizedSource.tokenExchangeUrl, defaults.tokenExchangeUrl),
