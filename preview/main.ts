@@ -5673,7 +5673,7 @@ function createSystemStatusPage(): HTMLElement {
               overviewGrid.append(
                 createElement("button", (card) => {
                   card.type = "button";
-                  card.className = `system-status__system-option${isActive ? " system-status__system-option--active" : ""}`;
+                  card.className = `record-card system-status__system-option${isActive ? " system-status__system-option--active" : ""}`;
                   card.addEventListener("click", () => {
                     setActiveSystemStatusId(system.id);
                   });
@@ -5685,6 +5685,10 @@ function createSystemStatusPage(): HTMLElement {
                     createElement("span", (chip) => {
                       chip.className = `chip chip--${statusTone}`;
                       chip.textContent = statusText;
+                    }),
+                    createElement("span", (chip) => {
+                      chip.className = `chip chip--${isActive ? "success" : "pending"}`;
+                      chip.textContent = isActive ? "Selected" : "View details";
                     }),
                     createElement("p", (meta) => {
                       meta.className = "system-status__system-meta";
@@ -5723,87 +5727,6 @@ function createSystemStatusPage(): HTMLElement {
         layout.className = "system-status-grid";
 
         layout.append(
-          createElement("article", (systemListCard) => {
-            systemListCard.className = "record-card";
-            systemListCard.append(
-              createElement("h3", (h3) => {
-                h3.textContent = "Monitored systems";
-              }),
-              createElement("p", (p) => {
-                p.className = "section-muted";
-                p.textContent = systems.length > 0
-                  ? `${systems.length} system${systems.length === 1 ? "" : "s"} configured`
-                  : "No systems configured.";
-              }),
-            );
-
-            if (systemStatusError && systems.length === 0) {
-              systemListCard.append(
-                createElement("p", (p) => {
-                  p.className = "section-muted";
-                  p.textContent = `Unable to load systems: ${systemStatusError}`;
-                }),
-              );
-            }
-
-            const listWrap = createElement("div", (list) => {
-              list.className = "system-status__system-list";
-
-              if (systems.length === 0) {
-                list.append(
-                  createElement("p", (p) => {
-                    p.className = "section-muted";
-                    p.textContent = "No systems discovered yet.";
-                  }),
-                );
-                return;
-              }
-
-              for (const system of systems) {
-                const isActive = system.id === selectedSystem?.id;
-                const availableSections = getVmSystemProfileSections(system);
-                list.append(
-                  createElement("button", (option) => {
-                    option.type = "button";
-                    option.className = `system-status__system-option${isActive ? " system-status__system-option--active" : ""}`;
-                    option.addEventListener("click", () => {
-                      setActiveSystemStatusId(system.id);
-                    });
-
-                    option.append(
-                      createElement("span", (name) => {
-                        name.className = "system-status__system-name";
-                        name.textContent = system.name;
-                      }),
-                      createElement("p", (meta) => {
-                        meta.className = "system-status__system-meta";
-                        meta.textContent = `${system.provider} · ${system.region}`;
-                      }),
-                      createElement("p", (meta) => {
-                        meta.className = "system-status__system-meta";
-                        meta.textContent = `${system.role} (${system.environment})`;
-                      }),
-                      createElement("p", (meta) => {
-                        meta.className = "system-status__system-meta";
-                        meta.textContent = availableSections.length > 0
-                          ? `${availableSections.length} telemetry sections: ${availableSections.map((sectionItem) => sectionItem.id).join(", ")}`
-                          : "No telemetry sections advertised";
-                      }),
-                    );
-                    if (system.critical) {
-                      const criticalTag = createElement("span", (tag) => {
-                        tag.className = "chip chip--warning";
-                        tag.textContent = "Critical";
-                      });
-                      option.append(criticalTag);
-                    }
-                  }),
-                );
-              }
-            });
-            systemListCard.append(listWrap);
-          }),
-
           createElement("article", (detailCard) => {
             detailCard.className = "record-card";
             detailCard.append(
@@ -5880,34 +5803,6 @@ function createSystemStatusPage(): HTMLElement {
               }),
             );
 
-            if (selectedSystemSections.length > 0) {
-              detailCard.append(
-                createElement("section", (sectionList) => {
-                  sectionList.className = "system-status__subsection";
-                  sectionList.append(
-                    createElement("h4", (title) => {
-                      title.className = "system-status__subsection-title";
-                      title.textContent = "Available telemetry";
-                    }),
-                    createElement("div", (sectionGrid) => {
-                      sectionGrid.className = "system-status__value-grid";
-                      for (const sectionItem of selectedSystemSections) {
-                        const sectionReturned = hasVmStatsProfileSectionReturned(selectedSnapshot, sectionItem.id);
-                        sectionGrid.append(
-                          createSystemStatusKpi(
-                            sectionItem.id,
-                            sectionReturned ? "Returned" : isLoading ? "Loading" : "Not loaded",
-                            `${sectionItem.cadence} · ${sectionItem.collectors.join(", ") || "no collectors"} · ${sectionItem.description}`,
-                            sectionReturned ? "success" : "warning",
-                          ),
-                        );
-                      }
-                    }),
-                  );
-                }),
-              );
-            }
-
             if (selectedSnapshot && isLoading) {
               detailCard.append(
                 createElement("p", (notice) => {
@@ -5938,6 +5833,11 @@ function createSystemStatusPage(): HTMLElement {
                       age.textContent = `Updated ${formatStamp(selectedSnapshot.collectedAt)}`;
                     }),
                   );
+                }),
+
+                createElement("h4", (title) => {
+                  title.className = "system-status__subsection-title";
+                  title.textContent = "Summary stats";
                 }),
 
                 createElement("div", (kpiGrid) => {
