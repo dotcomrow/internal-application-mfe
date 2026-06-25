@@ -867,6 +867,18 @@ function dedupePreserveOrder(values: string[]): string[] {
   return deduped;
 }
 
+function hasSameStringList(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function normalizeGraphQLActionName(value: unknown, fallback: string = ""): string {
   const normalized = asString(value, fallback).trim();
   if (!normalized) {
@@ -1994,12 +2006,16 @@ function shouldRetryVmStatsWithoutLogsSection(sections: string, message: string,
 }
 
 function canUseVmStatsGraphql(): boolean {
-  return vmStatsConfig.useGraphql && !vmStatsGraphqlActionUnavailable;
+  return true;
+}
+
+function disableVmStatsGraphql(_message: string): void {
+  vmStatsGraphqlActionUnavailable = true;
 }
 
 function markVmStatsGraphqlActionUnavailable(message: string): void {
   if (isVmStatsGraphqlActionUnavailableMessage(message)) {
-    vmStatsGraphqlActionUnavailable = true;
+    disableVmStatsGraphql(message);
   }
 }
 
@@ -2382,7 +2398,7 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
       markVmStatsGraphqlActionUnavailable(lastErrorMessage);
     }
     if (missingFieldErrorSeen) {
-      vmStatsGraphqlActionUnavailable = true;
+      disableVmStatsGraphql("GraphQL action discovery returned no usable action for vm stats.");
     }
   }
 
@@ -2503,7 +2519,7 @@ async function listVmStatsSystemsViaGraphQL(): Promise<VmSystemProfile[]> {
       markVmStatsGraphqlActionUnavailable(lastErrorMessage);
     }
     if (missingFieldErrorSeen) {
-      vmStatsGraphqlActionUnavailable = true;
+      disableVmStatsGraphql("GraphQL systems action discovery returned no usable action for vm stats.");
     }
   }
 
@@ -2565,53 +2581,30 @@ async function listVmStatsSystemsViaSnapshot(): Promise<VmSystemProfile[]> {
 }
 
 async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
-  if (canUseVmStatsGraphql()) {
-    try {
-      const systems = await listVmStatsSystemsViaGraphQL();
-      if (systems.length > 0) {
-        return systems;
-      }
-      vmStatsGraphqlActionUnavailable = true;
-    } catch (error) {
-      if (
-        isVmStatsGraphqlActionUnavailableMessage(error instanceof Error ? error.message : "")
-        || vmStatsGraphqlActionUnavailable
-      ) {
-        vmStatsGraphqlActionUnavailable = true;
-      } else if (shouldUseLocalVmStatsFallback(error)) {
-        return getLocalVmStatsFallbackSystems();
-      } else {
-        throw error;
-      }
-    }
-  }
-
   try {
-    const systems = await listVmStatsSystemsViaSnapshot();
-    return systems.length > 0 ? systems : [ORACLE_CLOUD_DIRECTUS_VM];
-  } catch (error) {
-    if (shouldUseLocalVmStatsFallback(error)) {
-      return getLocalVmStatsFallbackSystems();
+    const systems = await listVmStatsSystemsViaGraphQL();
+    if (systems.length > 0) {
+      return systems;
     }
-    throw error;
+  } catch (error) {
+    if (isVmStatsGraphqlActionUnavailableMessage(error instanceof Error ? error.message : "")) {
+      disableVmStatsGraphql(error instanceof Error ? error.message : "GraphQL unavailable for vm stats systems.");
+    }
+    throw error instanceof Error ? error : new Error("GraphQL-only vm stats systems request failed.");
   }
+  throw new Error("GraphQL systems action returned no systems list.");
 }
 
 async function loadLatestVmStats(systemId: string): Promise<VmSystemStats> {
-  if (canUseVmStatsGraphql()) {
-    try {
-      return await fetchVmStatsViaGraphQL(systemId);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (isVmStatsGraphqlActionUnavailableMessage(message) || vmStatsGraphqlActionUnavailable) {
-        vmStatsGraphqlActionUnavailable = true;
-      } else {
-        throw error;
-      }
+  try {
+    return await fetchVmStatsViaGraphQL(systemId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "GraphQL-only vm stats snapshot request failed.";
+    if (isVmStatsGraphqlActionUnavailableMessage(message) || vmStatsGraphqlActionUnavailable) {
+      disableVmStatsGraphql(message);
     }
+    throw error instanceof Error ? error : new Error(message);
   }
-
-  return await fetchVmStatsViaSnapshot(systemId);
 }
 
 const vmMonitoringService: VmMonitoringService = {
@@ -2624,9 +2617,6 @@ const vmMonitoringService: VmMonitoringService = {
     } catch (error) {
       const message = error instanceof Error ? error.message : "VM stats error.";
       systemStatusError = `VM stats error: ${message}`;
-      if (shouldUseLocalVmStatsFallback(error)) {
-        return getLocalVmStatsFallbackSnapshot(systemId);
-      }
       throw error;
     }
   },
@@ -3614,10 +3604,16 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
     useGraphql: vmStats.useGraphql ?? vmStats.use_graphql,
   };
 
-  vmStatsConfig = parseVmStatsConfigFromSource(normalizedSource, vmStatsConfig);
-  discoveredVmStatsHasuraActionName = null;
-  vmStatsGraphqlActionUnavailable = false;
-  vmStatsActionDiscoveryAttemptMs = 0;
+  const nextVmStatsConfig = parseVmStatsConfigFromSource(normalizedSource, vmStatsConfig);
+  const hasGraphqlConfigChanged = nextVmStatsConfig.hasuraActionName !== vmStatsConfig.hasuraActionName
+    || nextVmStatsConfig.useGraphql !== vmStatsConfig.useGraphql
+    || !hasSameStringList(nextVmStatsConfig.hasuraActionCandidates, vmStatsConfig.hasuraActionCandidates);
+  if (hasGraphqlConfigChanged) {
+    discoveredVmStatsHasuraActionName = null;
+    vmStatsGraphqlActionUnavailable = false;
+    vmStatsActionDiscoveryAttemptMs = 0;
+  }
+  vmStatsConfig = nextVmStatsConfig;
   persistVmStatsConfig();
 }
 
