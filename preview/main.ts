@@ -930,6 +930,14 @@ function stripVmStatsSection(rawSections: string, section: string): string {
   return dedupePreserveOrder(filtered).join(",");
 }
 
+function splitVmStatsSections(rawSections: string): string[] {
+  return dedupePreserveOrder(
+    asStringList(rawSections)
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+  );
+}
+
 function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceConfig): VmStatsServiceConfig {
   const parsed = asRecord(source) ?? {};
   const normalizedCandidates = asStringList(parsed.hasuraActionCandidates).map(
@@ -2496,9 +2504,112 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
   };
 }
 
-async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Promise<VmSystemStats> {
-  const headers = await buildVmStatsHeaders(true);
-  const endpoint = resolveVmStatsGraphQLEndpoint();
+type VmStatsSectionSnapshotResult = {
+  section: string;
+  snapshot: VmStatsSnapshot;
+};
+
+function assignVmStatsSnapshotFields(
+  target: VmStatsSnapshot,
+  source: VmStatsSnapshot,
+  fields: Array<keyof VmStatsSnapshot>,
+): void {
+  const targetRecord = target as Record<string, unknown>;
+  const sourceRecord = source as Record<string, unknown>;
+  for (const field of fields) {
+    if (field in source) {
+      targetRecord[field] = sourceRecord[field];
+    }
+  }
+}
+
+function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSnapshotResult[]): VmStatsSnapshot {
+  const merged: VmStatsSnapshot = {
+    system_id: systemId,
+    systemId,
+  };
+
+  for (const part of parts) {
+    const section = part.section.toLowerCase();
+    const snapshot = part.snapshot;
+
+    assignVmStatsSnapshotFields(merged, snapshot, [
+      "system_id",
+      "systemId",
+      "ran_at",
+      "collectedAt",
+    ]);
+
+    if (section === "quick") {
+      assignVmStatsSnapshotFields(merged, snapshot, [
+        "status",
+        "cpuPercent",
+        "loadAverage",
+        "memoryPercent",
+        "swapPercent",
+        "diskPercent",
+        "networkInMbps",
+        "networkOutMbps",
+        "uptimeHours",
+      ]);
+      continue;
+    }
+
+    if (section === "storage") {
+      assignVmStatsSnapshotFields(merged, snapshot, [
+        "diskPercent",
+        "storageUsedGb",
+        "storageTotalGb",
+        "storageUsedPercent",
+        "storageInodePercent",
+      ]);
+      continue;
+    }
+
+    if (section === "processes") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["processCount"]);
+      continue;
+    }
+
+    if (section === "sessions") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["dbSessions", "sshSessions"]);
+      continue;
+    }
+
+    if (section === "services") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["services"]);
+      continue;
+    }
+
+    if (section === "ports") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["listeningPorts"]);
+      continue;
+    }
+
+    if (section === VM_STATS_LOGS_SECTION) {
+      if (snapshot.serviceLogs) {
+        merged.serviceLogs = {
+          ...(merged.serviceLogs ?? {}),
+          ...snapshot.serviceLogs,
+        };
+      }
+      continue;
+    }
+
+    Object.assign(merged, snapshot);
+  }
+
+  return merged;
+}
+
+async function fetchVmStatsSnapshotViaGraphQLSingle(
+  systemId: string,
+  sections?: string,
+  suppliedHeaders?: Headers,
+  suppliedEndpoint?: string,
+): Promise<VmStatsSnapshot> {
+  const headers = suppliedHeaders ?? await buildVmStatsHeaders(true);
+  const endpoint = suppliedEndpoint ?? resolveVmStatsGraphQLEndpoint();
   const normalizedSections = sections === undefined
     ? normalizeVmStatsSections(vmStatsConfig.sections, vmStatsConfig.sections)
     : normalizeVmStatsSections(sections, "");
@@ -2546,7 +2657,7 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
         if (shouldRetryVmStatsWithoutLogsSection(normalizedSections, resolvedMessage, primaryGraphQLError)) {
           const reducedSections = stripVmStatsSection(normalizedSections, VM_STATS_LOGS_SECTION);
           if (reducedSections !== normalizedSections) {
-            return fetchVmStatsViaGraphQL(systemId, reducedSections);
+            return fetchVmStatsSnapshotViaGraphQLSingle(systemId, reducedSections, headers, endpoint);
           }
         }
         throw new Error(resolvedMessage);
@@ -2568,7 +2679,7 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
       }
 
       discoveredVmStatsHasuraActionName = actionName;
-      return normalizeVmStatsSnapshot(snapshot as VmStatsSnapshot, systemId);
+      return snapshot as VmStatsSnapshot;
     } catch (error) {
       if (error instanceof Error) {
         lastErrorMessage = error.message;
@@ -2607,7 +2718,7 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
           if (shouldRetryVmStatsWithoutLogsSection(normalizedSections, lastErrorMessage, discoveredPrimaryError)) {
             const reducedSections = stripVmStatsSection(normalizedSections, VM_STATS_LOGS_SECTION);
             if (reducedSections !== normalizedSections) {
-              return fetchVmStatsViaGraphQL(systemId, reducedSections);
+              return fetchVmStatsSnapshotViaGraphQLSingle(systemId, reducedSections, headers, endpoint);
             }
           }
           throw new Error(lastErrorMessage);
@@ -2622,7 +2733,7 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
         if (!snapshot) {
           throw new Error(`Discovered GraphQL action ${discoveredName} returned payload without snapshot.`);
         }
-        return normalizeVmStatsSnapshot(snapshot as VmStatsSnapshot, systemId);
+        return snapshot as VmStatsSnapshot;
       }
     } catch (error) {
       if (error instanceof Error) {
@@ -2636,6 +2747,65 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
   }
 
   throw new Error(lastErrorMessage);
+}
+
+async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Promise<VmSystemStats> {
+  const headers = await buildVmStatsHeaders(true);
+  const endpoint = resolveVmStatsGraphQLEndpoint();
+  const normalizedSections = sections === undefined
+    ? normalizeVmStatsSections(vmStatsConfig.sections, vmStatsConfig.sections)
+    : normalizeVmStatsSections(sections, "");
+  const sectionList = splitVmStatsSections(normalizedSections);
+  const shouldSplitSections =
+    sectionList.length > 1 && !sectionList.some((section) => section.toLowerCase() === "all");
+
+  if (!shouldSplitSections) {
+    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, normalizedSections, headers, endpoint);
+    return normalizeVmStatsSnapshot(snapshot, systemId);
+  }
+
+  const settled = await Promise.all(
+    sectionList.map(async (section) => ({
+      status: "fulfilled" as const,
+      value: {
+        section,
+        snapshot: await fetchVmStatsSnapshotViaGraphQLSingle(systemId, section, headers, endpoint),
+      },
+    })).map((request) => request.catch((reason: unknown) => ({
+      status: "rejected" as const,
+      reason,
+    })),
+  );
+  const snapshots: VmStatsSectionSnapshotResult[] = [];
+  const blockingErrors: string[] = [];
+  const nonBlockingErrors: string[] = [];
+
+  for (let index = 0; index < settled.length; index += 1) {
+    const result = settled[index];
+    const section = sectionList[index] ?? "unknown";
+
+    if (result.status === "fulfilled") {
+      snapshots.push(result.value);
+      continue;
+    }
+
+    const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
+    if (section.toLowerCase() === VM_STATS_LOGS_SECTION) {
+      nonBlockingErrors.push(`${section}: ${message}`);
+      continue;
+    }
+    blockingErrors.push(`${section}: ${message}`);
+  }
+
+  if (snapshots.length === 0) {
+    throw new Error(blockingErrors[0] || nonBlockingErrors[0] || "Unable to load system stats via GraphQL");
+  }
+
+  if (blockingErrors.length > 0) {
+    throw new Error(`Unable to load system stats sections: ${blockingErrors.join("; ")}`);
+  }
+
+  return normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, snapshots), systemId);
 }
 
 async function listVmStatsSystemsViaGraphQL(): Promise<VmSystemProfile[]> {
