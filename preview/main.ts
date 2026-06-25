@@ -1028,7 +1028,10 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
       ? defaults.hasuraActionName
       : normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
     hasuraActionCandidates: hasuraActionCandidates.length > 0 ? hasuraActionCandidates : [...defaults.hasuraActionCandidates],
-    requestTimeoutMs: Math.max(1000, asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs)),
+    requestTimeoutMs: Math.max(
+      DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS,
+      asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs),
+    ),
     tokenExchangeUrl: asString(normalizedSource.tokenExchangeUrl, defaults.tokenExchangeUrl),
     tokenExchangePath: asString(normalizedSource.tokenExchangePath, defaults.tokenExchangePath),
     tokenExchangeAppSlug: asString(normalizedSource.tokenExchangeAppSlug, defaults.tokenExchangeAppSlug),
@@ -2128,7 +2131,7 @@ async function executeVmStatsRequest<T>(url: string, init: RequestInit, token: s
 }
 
 async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const timeoutMs = Math.max(250, vmStatsConfig.requestTimeoutMs);
+  const timeoutMs = Math.max(DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS, vmStatsConfig.requestTimeoutMs);
   const sourceToken = await resolveVmStatsSourceAuthToken();
   const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
   if (sourceAttempt.ok) {

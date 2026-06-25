@@ -38,7 +38,7 @@
       "tokenExchangeAppSlug": "auth-gateway-exchange",
       "tokenExchangeRequestedAudience": "graphql-api",
       "tokenExchangeRequestedScope": "",
-      "requestTimeoutMs": 20000,
+      "requestTimeoutMs": 120000,
       "sections": "quick,storage,processes,services,ports,sessions,logs",
       "useGraphql": true
     }
@@ -177,7 +177,7 @@
             "tokenExchangeAppSlug": "auth-gateway-exchange",
             "tokenExchangeRequestedAudience": "graphql-api",
             "tokenExchangeRequestedScope": "",
-            "requestTimeoutMs": 20000,
+            "requestTimeoutMs": 120000,
             "sections": "quick,storage,processes,services,ports,sessions,logs",
             "useGraphql": true
           },
