@@ -449,6 +449,10 @@ const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "mfe-internal-operations";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
+type VmStatsTokenExchangeConfig = {
+  exchangeUrl: string;
+  appSlug: string;
+};
 const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   baseUrl: DEFAULT_VM_STATS_BASE_URL,
   systemsPath: DEFAULT_VM_STATS_SYSTEMS_PATH,
@@ -464,7 +468,12 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
 
 let discoveredVmStatsHasuraActionName: string | null = null;
 let vmStatsActionDiscoveryAttemptMs = 0;
-let vmStatsHasuraExchangeTokenCache: { sourceToken: string; exchangedToken: string } | null = null;
+let vmStatsHasuraExchangeTokenCache: {
+  sourceToken: string;
+  exchangedToken: string;
+  appSlug: string;
+  exchangeUrl: string;
+} | null = null;
 
 const ORACLE_CLOUD_DIRECTUS_VM: VmSystemProfile = {
   id: "oracle-db",
@@ -1452,6 +1461,20 @@ function parseJwtPayload(token: string): Record<string, unknown> {
   }
 }
 
+function normalizeTokenExchangePath(value: string): string {
+  const normalized = value.trim();
+  if (!normalized) {
+    return VM_STATS_TOKEN_EXCHANGE_PATH;
+  }
+  if (normalized.endsWith("/token-exchange")) {
+    return normalized;
+  }
+  if (normalized.endsWith("/exchange")) {
+    return `${normalized.slice(0, -"/exchange".length)}/token-exchange`;
+  }
+  return normalized;
+}
+
 function tokenContainsHasuraClaims(token: string): boolean {
   const payload = parseJwtPayload(token);
   const claimsNamespace = payload["https://hasura.io/jwt/claims"];
@@ -1478,7 +1501,12 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
   const shellGlobal = typeof window !== "undefined"
     ? asRecord((window as { __SUNCOAST_RUNTIME__?: Record<string, unknown> }).__SUNCOAST_RUNTIME__)
     : null;
+  const shellAuth = typeof window !== "undefined"
+    ? asRecord((window as { __SUNCOAST_AUTH__?: Record<string, unknown> }).__SUNCOAST_AUTH__)
+    : null;
   const root = typeof document !== "undefined" ? document.getElementById("cms-root") : null;
+  const authConfig = asRecord(shellAuth?.config);
+  const gatewayAppSlug = asString(authConfig?.gatewayAppSlug);
   const candidateKeys = [
     shellGlobal?.moduleKey,
     shellGlobal?.module_key,
@@ -1496,6 +1524,16 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
     root?.dataset?.module_key,
     root?.dataset?.moduleSlug,
     root?.dataset?.module_slug,
+    shellGlobal?.appSlug ?? shellGlobal?.app_slug,
+    root?.dataset?.cmsModuleKey,
+    root?.dataset?.moduleName,
+    root?.dataset?.module_name,
+    shellAuth?.app_slug,
+    shellAuth?.appSlug,
+    authConfig?.app_slug,
+    authConfig?.appSlug,
+    authConfig?.gatewayAppSlug,
+    gatewayAppSlug,
   ];
 
   for (const candidate of candidateKeys) {
@@ -1508,29 +1546,69 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
   return VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
 }
 
-async function requestVmStatsHasuraToken(sourceToken: string): Promise<string> {
+function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
+  if (typeof window === "undefined") {
+    return { exchangeUrl: "", appSlug: "" };
+  }
+
+  const shellGlobal = asRecord((window as { __SUNCOAST_RUNTIME__?: Record<string, unknown> }).__SUNCOAST_RUNTIME__);
+  const shellAuth = asRecord((window as { __SUNCOAST_AUTH__?: Record<string, unknown> }).__SUNCOAST_AUTH__);
+  const authConfig = asRecord(shellAuth?.config);
+  const root = document.getElementById("cms-root");
+  const configuredGatewayUrl = asString([
+    asString(authConfig?.gatewayUrl),
+    asString(authConfig?.gateway_url),
+    asString(readShellAuthGatewayBaseUrl()),
+    root?.dataset?.authGatewayUrl,
+  ].find((entry) => asString(entry).trim()));
+  const configuredExchangePath = normalizeTokenExchangePath(
+    asString(authConfig?.gatewayTokenExchangePath, VM_STATS_TOKEN_EXCHANGE_PATH),
+  );
+
+  let exchangeUrl = "";
+  if (configuredGatewayUrl) {
+    try {
+      const baseUrl = configuredGatewayUrl.startsWith("/")
+        ? `${window.location.origin}${configuredGatewayUrl}`
+        : configuredGatewayUrl;
+      exchangeUrl = new URL(configuredExchangePath, baseUrl).toString();
+    } catch {
+      exchangeUrl = "";
+    }
+  }
+
+  if (!exchangeUrl) {
+    const baseUrl = readShellAuthGatewayBaseUrl();
+    if (baseUrl) {
+      try {
+        exchangeUrl = new URL(VM_STATS_TOKEN_EXCHANGE_PATH, baseUrl).toString();
+      } catch {
+        exchangeUrl = "";
+      }
+    }
+  }
+
+  return {
+    exchangeUrl,
+    appSlug: normalizeVmStatsTokenExchangeAppSlug(),
+  };
+}
+
+async function requestVmStatsHasuraToken(
+  sourceToken: string,
+  tokenExchangeConfig: VmStatsTokenExchangeConfig,
+): Promise<string> {
   if (!sourceToken) {
     return "";
   }
 
-  let baseUrl = "";
-  try {
-    baseUrl = readShellAuthGatewayBaseUrl();
-  } catch {
-    return "";
-  }
-  if (!baseUrl) {
+  if (!tokenExchangeConfig.exchangeUrl) {
     return "";
   }
 
-  const exchangeUrl = `${baseUrl.replace(/\/+$/, "")}${VM_STATS_TOKEN_EXCHANGE_PATH}`;
   const appSlug = normalizeVmStatsTokenExchangeAppSlug();
   const payloadAttempts: Record<string, unknown>[] = [
-    {
-      app_slug: appSlug,
-      subject_token: sourceToken,
-      request_hasura_claims: true,
-    },
+    { app_slug: appSlug, subject_token: sourceToken, request_hasura_claims: true },
   ];
 
   const fallbackPayload: Record<string, unknown> = {
@@ -1542,7 +1620,7 @@ async function requestVmStatsHasuraToken(sourceToken: string): Promise<string> {
   }
 
   for (const payload of payloadAttempts) {
-    const response = await fetch(exchangeUrl, {
+    const response = await fetch(tokenExchangeConfig.exchangeUrl, {
       method: "POST",
       credentials: "omit",
       headers: {
@@ -1570,6 +1648,8 @@ async function requestVmStatsHasuraToken(sourceToken: string): Promise<string> {
 
     vmStatsHasuraExchangeTokenCache = {
       sourceToken,
+      appSlug,
+      exchangeUrl: tokenExchangeConfig.exchangeUrl,
       exchangedToken,
     };
     return exchangedToken;
@@ -1581,33 +1661,40 @@ async function requestVmStatsHasuraToken(sourceToken: string): Promise<string> {
 async function resolveVmStatsAuthToken(): Promise<string> {
   const shellToken = await readShellAuthTokenWithRetry();
   const graphqlToken = readShellGraphqlAuthToken();
-
-  if (graphqlToken && tokenContainsHasuraClaims(graphqlToken)) {
-    return graphqlToken;
-  }
-  if (shellToken && tokenContainsHasuraClaims(shellToken)) {
-    return shellToken;
-  }
-
   const sourceToken = shellToken || graphqlToken;
   if (!sourceToken) {
     return "";
   }
 
+  const tokenExchangeConfig = readVmStatsTokenExchangeConfig();
+  const requestedAppSlug = tokenExchangeConfig.appSlug || VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
+
   if (
     vmStatsHasuraExchangeTokenCache &&
     vmStatsHasuraExchangeTokenCache.sourceToken === sourceToken &&
+    vmStatsHasuraExchangeTokenCache.appSlug === requestedAppSlug &&
+    vmStatsHasuraExchangeTokenCache.exchangeUrl === tokenExchangeConfig.exchangeUrl &&
     tokenContainsHasuraClaims(vmStatsHasuraExchangeTokenCache.exchangedToken)
   ) {
     return vmStatsHasuraExchangeTokenCache.exchangedToken;
   }
 
-  const exchangedToken = await requestVmStatsHasuraToken(sourceToken);
-  if (exchangedToken) {
-    return exchangedToken;
+  if (tokenExchangeConfig.exchangeUrl) {
+    const exchangedToken = await requestVmStatsHasuraToken(sourceToken, tokenExchangeConfig);
+    if (exchangedToken) {
+      return exchangedToken;
+    }
   }
 
-  return sourceToken;
+  if (tokenContainsHasuraClaims(graphqlToken)) {
+    return graphqlToken;
+  }
+
+  if (tokenContainsHasuraClaims(shellToken)) {
+    return shellToken;
+  }
+
+  return "";
 }
 
 async function buildVmStatsHeaders(): Promise<Headers> {
