@@ -1562,7 +1562,7 @@ async function requestVmStatsHasuraToken(sourceToken: string): Promise<string> {
       throw new Error(`Token exchange failed with non-JSON response (${response.status}).`);
     }
 
-    const next = asRecord(parsed);
+    const next = asRecord(parsed) || {};
     const exchangedToken = asString(next.access_token);
     if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
       continue;
