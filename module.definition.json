@@ -35,6 +35,9 @@
         "gravitee_vm_stats_api_getservicelogs",
         "gravitee_vm_stats_api_healthz"
       ],
+      "tokenExchangeAppSlug": "auth-gateway-exchange",
+      "tokenExchangeRequestedAudience": "",
+      "tokenExchangeRequestedScope": "",
       "requestTimeoutMs": 20000,
       "sections": "quick,storage,processes,services,ports,sessions,logs",
       "useGraphql": true
@@ -171,7 +174,9 @@
             ],
             "tokenExchangeUrl": "",
             "tokenExchangePath": "/v1/auth/token-exchange",
-            "tokenExchangeAppSlug": "",
+            "tokenExchangeAppSlug": "auth-gateway-exchange",
+            "tokenExchangeRequestedAudience": "",
+            "tokenExchangeRequestedScope": "",
             "requestTimeoutMs": 20000,
             "sections": "quick,storage,processes,services,ports,sessions,logs",
             "useGraphql": true
@@ -240,6 +245,17 @@
               "type": "string",
               "title": "Token Exchange App Slug",
               "description": "App slug passed to the auth exchange endpoint."
+            },
+            "tokenExchangeRequestedAudience": {
+              "type": "string",
+              "title": "Token Exchange Requested Audience",
+              "description": "Optional audience to request on the token-exchange call. Leave blank to let auth-gateway resolve it by app slug when request_hasura_claims is true.",
+              "default": ""
+            },
+            "tokenExchangeRequestedScope": {
+              "type": "string",
+              "title": "Token Exchange Requested Scope",
+              "description": "Optional scope to request on the token-exchange call."
             },
             "requestTimeoutMs": {
               "type": "integer",

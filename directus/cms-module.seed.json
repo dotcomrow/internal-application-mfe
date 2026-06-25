@@ -138,9 +138,11 @@
             "gravitee_vm_stats_api_healthz"
           ],
           "tokenExchangeUrl": "",
-          "requestTimeoutMs": 20000,
           "tokenExchangePath": "/v1/auth/token-exchange",
-          "tokenExchangeAppSlug": "",
+          "tokenExchangeAppSlug": "auth-gateway-exchange",
+          "tokenExchangeRequestedAudience": "",
+          "tokenExchangeRequestedScope": "",
+          "requestTimeoutMs": 20000,
           "sections": "quick,storage,processes,services,ports,sessions,logs",
           "useGraphql": true
         },
@@ -208,6 +210,17 @@
             "type": "string",
             "title": "Token Exchange App Slug",
             "description": "App slug passed to the auth exchange endpoint."
+          },
+          "tokenExchangeRequestedAudience": {
+            "type": "string",
+            "title": "Token Exchange Requested Audience",
+            "description": "Optional audience to request on the token-exchange call.",
+            "default": ""
+          },
+          "tokenExchangeRequestedScope": {
+            "type": "string",
+            "title": "Token Exchange Requested Scope",
+            "description": "Optional scope to request on the token-exchange call."
           },
           "requestTimeoutMs": {
             "type": "integer",
@@ -280,6 +293,9 @@
       ],
       "requestTimeoutMs": 20000,
       "tokenExchangePath": "/v1/auth/token-exchange",
+      "tokenExchangeAppSlug": "auth-gateway-exchange",
+      "tokenExchangeRequestedAudience": "",
+      "tokenExchangeRequestedScope": "",
       "sections": "quick,storage,processes,services,ports,sessions,logs",
       "useGraphql": true
     }

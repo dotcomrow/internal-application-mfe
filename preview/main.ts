@@ -365,6 +365,8 @@ interface VmStatsServiceConfig {
   tokenExchangeUrl: string;
   tokenExchangePath: string;
   tokenExchangeAppSlug: string;
+  tokenExchangeRequestedAudience: string;
+  tokenExchangeRequestedScope: string;
 }
 
 interface MfeRegistryConfig {
@@ -477,11 +479,14 @@ const VM_STATS_MAX_PORT_LISTENERS = 128;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
-const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "mfe-internal-operations";
+const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "auth-gateway-exchange";
+const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
+  requestedAudience: string;
+  requestedScope: string;
 };
 const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   baseUrl: DEFAULT_VM_STATS_BASE_URL,
@@ -496,7 +501,9 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   useGraphql: true,
   tokenExchangeUrl: "",
   tokenExchangePath: VM_STATS_TOKEN_EXCHANGE_PATH,
-  tokenExchangeAppSlug: "",
+  tokenExchangeAppSlug: VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG,
+  tokenExchangeRequestedAudience: VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE,
+  tokenExchangeRequestedScope: "",
 };
 
 let discoveredVmStatsHasuraActionName: string | null = null;
@@ -507,6 +514,8 @@ let vmStatsHasuraExchangeTokenCache: {
   exchangedToken: string;
   appSlug: string;
   exchangeUrl: string;
+  requestedAudience: string;
+  requestedScope: string;
 } | null = null;
 
 const ORACLE_CLOUD_DIRECTUS_VM: VmSystemProfile = {
@@ -963,6 +972,22 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
       asString(parsed.appSlug),
       asString(parsed.app_slug),
     ]),
+    tokenExchangeRequestedAudience: firstNonEmptyValue([
+      asString(parsed.tokenExchangeRequestedAudience),
+      asString(parsed.token_exchange_requested_audience),
+      asString(parsed.exchangeRequestedAudience),
+      asString(parsed.exchange_requested_audience),
+      asString(parsed.requestedAudience),
+      asString(parsed.requested_audience),
+    ]),
+    tokenExchangeRequestedScope: firstNonEmptyValue([
+      asString(parsed.tokenExchangeRequestedScope),
+      asString(parsed.token_exchange_requested_scope),
+      asString(parsed.exchangeRequestedScope),
+      asString(parsed.exchange_requested_scope),
+      asString(parsed.requestedScope),
+      asString(parsed.requested_scope),
+    ]),
     sections: asString(parsed.sections, defaults.sections),
     useGraphql: parsed.useGraphql ?? parsed.use_graphql,
   };
@@ -992,6 +1017,14 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     tokenExchangeUrl: asString(normalizedSource.tokenExchangeUrl, defaults.tokenExchangeUrl),
     tokenExchangePath: asString(normalizedSource.tokenExchangePath, defaults.tokenExchangePath),
     tokenExchangeAppSlug: asString(normalizedSource.tokenExchangeAppSlug, defaults.tokenExchangeAppSlug),
+    tokenExchangeRequestedAudience: asString(
+      normalizedSource.tokenExchangeRequestedAudience,
+      defaults.tokenExchangeRequestedAudience,
+    ),
+    tokenExchangeRequestedScope: asString(
+      normalizedSource.tokenExchangeRequestedScope,
+      defaults.tokenExchangeRequestedScope,
+    ),
     sections: normalizeVmStatsSections(normalizedSource.sections, defaults.sections),
     useGraphql: (() => {
       const configured = asBooleanValue(normalizedSource.useGraphql);
@@ -1686,7 +1719,12 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
 
 function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
   if (typeof window === "undefined") {
-    return { exchangeUrl: "", appSlug: "" };
+    return {
+      exchangeUrl: "",
+      appSlug: "",
+      requestedAudience: VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE,
+      requestedScope: "",
+    };
   }
 
   const shellGlobal = asRecord((window as { __SUNCOAST_RUNTIME__?: Record<string, unknown> }).__SUNCOAST_RUNTIME__);
@@ -1757,6 +1795,32 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
     asString(root?.dataset?.auth_gateway_app_slug),
     normalizeVmStatsTokenExchangeAppSlug(),
   ]);
+  const configuredRequestedAudience = firstNonEmptyValue([
+    asString(vmStatsConfig.tokenExchangeRequestedAudience),
+    asString(vmStatsRecord?.tokenExchangeRequestedAudience),
+    asString(vmStatsRecord?.token_exchange_requested_audience),
+    asString(authConfig?.tokenExchangeRequestedAudience),
+    asString(authConfig?.token_exchange_requested_audience),
+    asString(authConfig?.requestedAudience),
+    asString(authConfig?.requested_audience),
+    asString(root?.dataset?.tokenExchangeRequestedAudience),
+    asString(root?.dataset?.token_exchange_requested_audience),
+    asString(root?.dataset?.requestedAudience),
+    asString(root?.dataset?.requested_audience),
+  ]);
+  const configuredRequestedScope = firstNonEmptyValue([
+    asString(vmStatsConfig.tokenExchangeRequestedScope),
+    asString(vmStatsRecord?.tokenExchangeRequestedScope),
+    asString(vmStatsRecord?.token_exchange_requested_scope),
+    asString(authConfig?.tokenExchangeRequestedScope),
+    asString(authConfig?.token_exchange_requested_scope),
+    asString(authConfig?.requestedScope),
+    asString(authConfig?.requested_scope),
+    asString(root?.dataset?.tokenExchangeRequestedScope),
+    asString(root?.dataset?.token_exchange_requested_scope),
+    asString(root?.dataset?.requestedScope),
+    asString(root?.dataset?.requested_scope),
+  ]);
 
   let exchangeUrl = "";
   if (explicitExchangeUrl) {
@@ -1791,6 +1855,8 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
   return {
     exchangeUrl,
     appSlug: configuredAppSlug,
+    requestedAudience: configuredRequestedAudience,
+    requestedScope: configuredRequestedScope,
   };
 }
 
@@ -1811,6 +1877,18 @@ async function requestVmStatsHasuraToken(
     return "";
   }
 
+  const requestBody: Record<string, unknown> = {
+    app_slug: appSlug,
+    subject_token: sourceToken,
+    request_hasura_claims: true,
+  };
+  if (tokenExchangeConfig.requestedAudience) {
+    requestBody.requested_audience = tokenExchangeConfig.requestedAudience;
+  }
+  if (tokenExchangeConfig.requestedScope) {
+    requestBody.requested_scope = tokenExchangeConfig.requestedScope;
+  }
+
   const response = await fetch(tokenExchangeConfig.exchangeUrl, {
     method: "POST",
     credentials: "omit",
@@ -1819,11 +1897,7 @@ async function requestVmStatsHasuraToken(
       "content-type": "application/json",
       authorization: `Bearer ${sourceToken}`,
     },
-    body: JSON.stringify({
-      app_slug: appSlug,
-      subject_token: sourceToken,
-      request_hasura_claims: true,
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   const text = await response.text();
@@ -1844,48 +1918,16 @@ async function requestVmStatsHasuraToken(
     sourceToken,
     appSlug,
     exchangeUrl: tokenExchangeConfig.exchangeUrl,
+    requestedAudience: tokenExchangeConfig.requestedAudience,
+    requestedScope: tokenExchangeConfig.requestedScope,
     exchangedToken,
   };
   return exchangedToken;
 }
 
 async function resolveVmStatsAuthToken(): Promise<string> {
-  const shellToken = await readShellAuthTokenWithRetry();
-  const graphqlToken = readShellGraphqlAuthToken();
-  const sourceToken = shellToken || graphqlToken;
-  if (!sourceToken) {
-    return "";
-  }
-
-  const tokenExchangeConfig = readVmStatsTokenExchangeConfig();
-  const requestedAppSlug = tokenExchangeConfig.appSlug || VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
-
-  if (
-    vmStatsHasuraExchangeTokenCache &&
-    vmStatsHasuraExchangeTokenCache.sourceToken === sourceToken &&
-    vmStatsHasuraExchangeTokenCache.appSlug === requestedAppSlug &&
-    vmStatsHasuraExchangeTokenCache.exchangeUrl === tokenExchangeConfig.exchangeUrl &&
-    tokenContainsHasuraClaims(vmStatsHasuraExchangeTokenCache.exchangedToken)
-  ) {
-    return vmStatsHasuraExchangeTokenCache.exchangedToken;
-  }
-
-  if (tokenExchangeConfig.exchangeUrl) {
-    const exchangedToken = await requestVmStatsHasuraToken(sourceToken, tokenExchangeConfig);
-    if (exchangedToken) {
-      return exchangedToken;
-    }
-  }
-
-  if (tokenContainsHasuraClaims(graphqlToken)) {
-    return graphqlToken;
-  }
-
-  if (tokenContainsHasuraClaims(shellToken)) {
-    return shellToken;
-  }
-
-  return "";
+  const sourceToken = await readShellAuthTokenWithRetry();
+  return sourceToken || "";
 }
 
 async function buildVmStatsHeaders(): Promise<Headers> {
@@ -1910,13 +1952,65 @@ function combineVmStatsHeaders(existing: Headers | Record<string, string>): void
   }
 }
 
-async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const headers = await buildVmStatsHeaders();
+type VmStatsRequestResult = {
+  ok: boolean;
+  status: number;
+  payload: unknown;
+  errorMessage: string;
+};
+
+function isGraviteeUpstreamAuthFailure(payload: unknown): boolean {
+  const response = asRecord(payload);
+  if (!response) {
+    return false;
+  }
+
+  for (const rawError of asArray(response.errors)) {
+    const errorRecord = asRecord(rawError);
+    if (!errorRecord) {
+      continue;
+    }
+
+    const message = asString(errorRecord.message).toLowerCase();
+    if (message.includes("upstream http 401") || message.includes("request is terminated")) {
+      return true;
+    }
+
+    const extensions = asRecord(errorRecord.extensions);
+    if (!extensions) {
+      continue;
+    }
+    if (asString(extensions.code) !== "upstream_http_error") {
+      continue;
+    }
+
+    const upstream = asRecord(extensions.upstream);
+    if (!upstream) {
+      continue;
+    }
+
+    const status = upstream.status;
+    const httpStatusCode = upstream.http_status_code;
+    if (status === 401 || asString(status) === "401" || asString(httpStatusCode) === "401") {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function executeVmStatsRequest<T>(url: string, init: RequestInit, token: string, timeoutMs: number): Promise<VmStatsRequestResult> {
+  const headers = new Headers({
+    accept: "application/json",
+    "content-type": "application/json",
+  });
+  if (token) {
+    headers.set("authorization", `Bearer ${token}`);
+  }
   if (init.headers) {
     new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
   }
 
-  const timeoutMs = Math.max(250, vmStatsConfig.requestTimeoutMs);
   const controller = new AbortController();
   const timer = window.setTimeout(() => {
     controller.abort();
@@ -1931,22 +2025,72 @@ async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promi
     });
     const text = await response.text();
     const payload = parseJsonPayload(text);
-    if (!response.ok) {
-      const message = payload ? extractErrorMessage(payload, `Request failed (${response.status}).`) : `Request failed (${response.status}).`;
-      throw createHttpError(response.status, message);
-    }
     if (payload === null) {
-      throw createHttpError(response.status, `Request returned a non-JSON response (${response.status}).`);
+      return {
+        ok: false,
+        status: response.status,
+        payload: null,
+        errorMessage: `Request returned a non-JSON response (${response.status}).`,
+      };
     }
-    return payload as T;
+    if (!response.ok) {
+      const message = extractErrorMessage(payload, `Request failed (${response.status}).`);
+      return {
+        ok: false,
+        status: response.status,
+        payload,
+        errorMessage: message,
+      };
+    }
+    return {
+      ok: true,
+      status: response.status,
+      payload,
+      errorMessage: "",
+    };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw createHttpError(408, `VM stats request timed out after ${timeoutMs}ms.`);
+      return {
+        ok: false,
+        status: 408,
+        payload: null,
+        errorMessage: `VM stats request timed out after ${timeoutMs}ms.`,
+      };
     }
     throw error;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const timeoutMs = Math.max(250, vmStatsConfig.requestTimeoutMs);
+  const sourceToken = await resolveVmStatsAuthToken();
+  const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
+  if (sourceAttempt.ok) {
+    return sourceAttempt.payload as T;
+  }
+
+  const canRetryWithGatewayExchange = Boolean(
+    sourceToken &&
+      sourceAttempt.status === 401 &&
+      isGraviteeUpstreamAuthFailure(sourceAttempt.payload),
+  );
+  if (!canRetryWithGatewayExchange) {
+    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
+  }
+
+  const exchangedToken = await requestVmStatsHasuraToken(sourceToken, readVmStatsTokenExchangeConfig());
+  if (!exchangedToken || exchangedToken === sourceToken) {
+    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
+  }
+
+  const exchangedAttempt = await executeVmStatsRequest<T>(url, init, exchangedToken, timeoutMs);
+  if (exchangedAttempt.ok) {
+    return exchangedAttempt.payload as T;
+  }
+
+  throw createHttpError(exchangedAttempt.status, exchangedAttempt.errorMessage);
 }
 
 function isVmStatsActionMissingFieldError(message: string, attemptedField?: string): boolean {
@@ -3433,6 +3577,14 @@ type MfeManagerProps = {
     token_exchange_path?: string;
     tokenExchangeAppSlug?: string;
     token_exchange_app_slug?: string;
+    tokenExchangeRequestedAudience?: string;
+    token_exchange_requested_audience?: string;
+    exchangeRequestedAudience?: string;
+    exchange_requested_audience?: string;
+    tokenExchangeRequestedScope?: string;
+    token_exchange_requested_scope?: string;
+    exchangeRequestedScope?: string;
+    exchange_requested_scope?: string;
     exchangeUrl?: string;
     exchange_url?: string;
     appSlug?: string;
@@ -3462,6 +3614,14 @@ type MfeManagerProps = {
     token_exchange_path?: string;
     tokenExchangeAppSlug?: string;
     token_exchange_app_slug?: string;
+    tokenExchangeRequestedAudience?: string;
+    token_exchange_requested_audience?: string;
+    exchangeRequestedAudience?: string;
+    exchange_requested_audience?: string;
+    tokenExchangeRequestedScope?: string;
+    token_exchange_requested_scope?: string;
+    exchangeRequestedScope?: string;
+    exchange_requested_scope?: string;
     exchangeUrl?: string;
     exchange_url?: string;
     appSlug?: string;
@@ -3586,6 +3746,8 @@ function persistVmStatsConfig(): void {
       tokenExchangeUrl: vmStatsConfig.tokenExchangeUrl,
       tokenExchangePath: vmStatsConfig.tokenExchangePath,
       tokenExchangeAppSlug: vmStatsConfig.tokenExchangeAppSlug,
+      tokenExchangeRequestedAudience: vmStatsConfig.tokenExchangeRequestedAudience,
+      tokenExchangeRequestedScope: vmStatsConfig.tokenExchangeRequestedScope,
       sections: vmStatsConfig.sections,
       useGraphql: vmStatsConfig.useGraphql,
     }),
@@ -3654,6 +3816,20 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
       asString(vmStats.appSlug),
       asString(vmStats.app_slug),
       asString(vmStats.gatewayAppSlug),
+    ]),
+    tokenExchangeRequestedAudience: firstNonEmptyValue([
+      asString(vmStats.tokenExchangeRequestedAudience, asString(vmStats.token_exchange_requested_audience)),
+      asString(vmStats.exchangeRequestedAudience),
+      asString(vmStats.exchange_requested_audience),
+      asString(vmStats.requestedAudience),
+      asString(vmStats.requested_audience),
+    ]),
+    tokenExchangeRequestedScope: firstNonEmptyValue([
+      asString(vmStats.tokenExchangeRequestedScope, asString(vmStats.token_exchange_requested_scope)),
+      asString(vmStats.exchangeRequestedScope),
+      asString(vmStats.exchange_requested_scope),
+      asString(vmStats.requestedScope),
+      asString(vmStats.requested_scope),
     ]),
     sections: asString(vmStats.sections, ""),
     useGraphql: vmStats.useGraphql ?? vmStats.use_graphql,
