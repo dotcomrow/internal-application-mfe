@@ -2546,7 +2546,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
 }
 
 function withVmStatsLoadedSections(stats: VmSystemStats, sections: string[]): VmSystemStats {
-  (stats as Record<string, unknown>).loadedSections = dedupePreserveOrder(sections);
+  (stats as unknown as Record<string, unknown>).loadedSections = dedupePreserveOrder(sections);
   return stats;
 }
 
@@ -2554,7 +2554,7 @@ function getVmStatsLoadedSections(snapshot: VmSystemStats | null): string[] {
   if (!snapshot) {
     return [];
   }
-  return asStringList((snapshot as Record<string, unknown>).loadedSections);
+  return asStringList((snapshot as unknown as Record<string, unknown>).loadedSections);
 }
 
 function hasVmStatsLoadedSection(snapshot: VmSystemStats | null, section: string): boolean {
