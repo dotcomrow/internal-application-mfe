@@ -2481,6 +2481,227 @@ function normalizeVmSystemProfile(raw: unknown): VmSystemProfile | null {
   };
 }
 
+function firstVmStatsNumber(values: unknown[]): number | null {
+  for (const value of values) {
+    const parsed = asNumberValue(value);
+    if (typeof parsed === "number" && Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function bytesToVmStatsGb(value: number | null): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Number((value / 1024 ** 3).toFixed(2));
+}
+
+function getVmStatsCollectorPayload(source: Record<string, unknown>, collectorId: string): Record<string, unknown> | null {
+  const collectors = [
+    ...asArray(source.collectors),
+    ...asArray(source.results),
+  ];
+  for (const entry of collectors) {
+    const record = asRecord(entry);
+    if (!record || asString(record.id) !== collectorId || asString(record.status, "ok") === "error") {
+      continue;
+    }
+    return asRecord(record.payload);
+  }
+  return null;
+}
+
+function findVmStatsStorageSummary(storage: Record<string, unknown>): Record<string, unknown> | null {
+  const directCandidates = [
+    storage.summary,
+    storage.root,
+    storage.filesystem,
+    storage.storage,
+    storage.disk,
+  ];
+  for (const candidate of directCandidates) {
+    const record = asRecord(candidate);
+    if (record) {
+      return record;
+    }
+  }
+
+  const listCandidates = [
+    ...asArray(storage.filesystems),
+    ...asArray(storage.mounts),
+    ...asArray(storage.devices),
+    ...asArray(storage.entries),
+  ]
+    .map(asRecord)
+    .filter((record): record is Record<string, unknown> => Boolean(record));
+  return listCandidates.find((record) => asString(record.mount, asString(record.mountpoint)) === "/")
+    ?? listCandidates[0]
+    ?? null;
+}
+
+function deriveVmStatsStatusFromSnapshot(snapshot: VmStatsSnapshot): VmHealthState {
+  const values = [
+    snapshot.cpuPercent,
+    snapshot.memoryPercent,
+    snapshot.swapPercent,
+    snapshot.storageUsedPercent,
+    snapshot.storageInodePercent,
+    snapshot.diskPercent,
+  ].filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const highest = values.length > 0 ? Math.max(...values) : 0;
+  if (highest >= VM_STATS_HEALTH_CRITICAL_PERCENT) {
+    return "critical";
+  }
+  if (highest >= VM_STATS_HEALTH_WARNING_PERCENT) {
+    return "warning";
+  }
+  return "healthy";
+}
+
+function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, systemId: string): VmStatsSnapshot | null {
+  const hasCollectors = asArray(source.collectors).length > 0 || asArray(source.results).length > 0;
+  if (!hasCollectors) {
+    return null;
+  }
+
+  const system = getVmStatsCollectorPayload(source, "system");
+  const network = getVmStatsCollectorPayload(source, "network");
+  const storage = getVmStatsCollectorPayload(source, "storage");
+  const processes = getVmStatsCollectorPayload(source, "processes");
+  const services = getVmStatsCollectorPayload(source, "services");
+  const ports = getVmStatsCollectorPayload(source, "ports");
+  const sessions = getVmStatsCollectorPayload(source, "sessions");
+  const logs = getVmStatsCollectorPayload(source, "service_logs");
+  const snapshot: VmStatsSnapshot = {
+    system_id: systemId,
+    systemId,
+    ran_at: asString(source.ran_at, nowStamp()),
+    collectedAt: asString(source.ran_at, nowStamp()),
+  };
+
+  if (system) {
+    const memory = asRecord(system.memory) ?? {};
+    const load = asRecord(system.load) ?? {};
+    const cpuPercent = firstVmStatsNumber([system.cpuPercent, system.cpu_percent]);
+    const memoryPercent = firstVmStatsNumber([memory.used_percent, memory.usedPercent, system.memoryPercent]);
+    const swapPercent = firstVmStatsNumber([memory.swap_used_percent, memory.swapUsedPercent, system.swapPercent]);
+    const loadAverage = firstVmStatsNumber([load.load_1m, load.loadAverage, system.loadAverage]);
+    if (cpuPercent !== null) snapshot.cpuPercent = clampNumber(cpuPercent, 0, 100);
+    if (memoryPercent !== null) snapshot.memoryPercent = clampNumber(memoryPercent, 0, 100);
+    if (swapPercent !== null) snapshot.swapPercent = clampNumber(swapPercent, 0, 100);
+    if (loadAverage !== null) snapshot.loadAverage = Math.max(0, loadAverage);
+    const uptimeHours = firstVmStatsNumber([system.uptimeHours, system.uptime_hours]);
+    const uptimeSeconds = firstVmStatsNumber([system.uptimeSeconds, system.uptime_seconds]);
+    if (uptimeHours !== null) snapshot.uptimeHours = Math.max(0, uptimeHours);
+    if (uptimeHours === null && uptimeSeconds !== null) snapshot.uptimeHours = Math.max(0, uptimeSeconds / 3600);
+  }
+
+  if (network) {
+    const networkIn = firstVmStatsNumber([network.network_in_mbps, network.networkInMbps, network.in_mbps]);
+    const networkOut = firstVmStatsNumber([network.network_out_mbps, network.networkOutMbps, network.out_mbps]);
+    if (networkIn !== null) snapshot.networkInMbps = Math.max(0, networkIn);
+    if (networkOut !== null) snapshot.networkOutMbps = Math.max(0, networkOut);
+  }
+
+  if (storage) {
+    const summary = findVmStatsStorageSummary(storage) ?? storage;
+    const storageUsedPercent = firstVmStatsNumber([
+      summary.storageUsedPercent,
+      summary.storage_used_percent,
+      summary.used_percent,
+      summary.use_percent,
+      summary.percent_used,
+    ]);
+    const storageInodePercent = firstVmStatsNumber([
+      summary.storageInodePercent,
+      summary.storage_inode_percent,
+      summary.inode_used_percent,
+      summary.inodes_used_percent,
+    ]);
+    const storageUsedBytes = firstVmStatsNumber([
+      summary.storageUsedBytes,
+      summary.storage_used_bytes,
+      summary.used_bytes,
+      summary.used,
+    ]);
+    const storageTotalBytes = firstVmStatsNumber([
+      summary.storageTotalBytes,
+      summary.storage_total_bytes,
+      summary.total_bytes,
+      summary.total,
+    ]);
+    if (storageUsedPercent !== null) {
+      snapshot.storageUsedPercent = clampNumber(storageUsedPercent, 0, 100);
+      snapshot.diskPercent = snapshot.storageUsedPercent;
+    }
+    if (storageInodePercent !== null) snapshot.storageInodePercent = clampNumber(storageInodePercent, 0, 100);
+    const storageUsedGb = bytesToVmStatsGb(storageUsedBytes);
+    const storageTotalGb = bytesToVmStatsGb(storageTotalBytes);
+    if (storageUsedGb !== undefined) snapshot.storageUsedGb = storageUsedGb;
+    if (storageTotalGb !== undefined) snapshot.storageTotalGb = storageTotalGb;
+  }
+
+  if (processes) {
+    snapshot.processCount = asArray(processes.processes).length;
+  }
+
+  if (services) {
+    snapshot.services = asArray(services.services).map((service) => {
+      const record = asRecord(service) ?? {};
+      return {
+        id: asString(record.id, asString(record.name, createId("svc"))),
+        name: asString(record.name, asString(record.id, "service")),
+        status: normalizeVmServiceStatus(asString(record.status, asString(record.active_state, "running"))),
+        pid: asPositiveIntegerValue(record.pid, 0),
+        command: asString(record.command, asString(record.description)),
+        description: asString(record.description),
+      };
+    });
+  }
+
+  if (ports) {
+    snapshot.listeningPorts = asArray(ports.listeners).flatMap((listener) => {
+      const record = asRecord(listener) ?? {};
+      const local = asRecord(record.local) ?? {};
+      return asArray(record.processes).map((process) => {
+        const processRecord = asRecord(process) ?? {};
+        const protocol = asString(record.protocol, "tcp").toLowerCase() === "udp" ? "udp" : "tcp";
+        return {
+          protocol,
+          localAddress: asString(local.host, "0.0.0.0"),
+          port: asPositiveIntegerValue(local.port, 0),
+          processName: asString(processRecord.name),
+          pid: asPositiveIntegerValue(processRecord.pid, 0),
+          serviceId: "",
+          description: "",
+        };
+      });
+    });
+  }
+
+  if (sessions) {
+    const db = asRecord(sessions.db) ?? {};
+    const dbSummary = asRecord(db.summary) ?? {};
+    const ssh = asRecord(sessions.ssh) ?? {};
+    snapshot.dbSessions = asPositiveIntegerValue(dbSummary.total, 0);
+    snapshot.sshSessions = asArray(ssh.users).length;
+  }
+
+  if (logs) {
+    const service = asString(logs.service);
+    if (service) {
+      snapshot.serviceLogs = {
+        [service]: asArray(logs.logs).map(normalizeVmServiceLogLine),
+      };
+    }
+  }
+
+  snapshot.status = deriveVmStatsStatusFromSnapshot(snapshot);
+  return snapshot;
+}
+
 function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: string): VmSystemStats {
   const status = parseVmStatsStatus(snapshot.status);
   const statusPercent = (() => {
@@ -2783,6 +3004,11 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
       const resolved = asRecord(actionResult);
       const snapshot = asRecord(resolved?.snapshot) as VmStatsSnapshot;
       if (!snapshot) {
+        const fallbackSnapshot = resolved ? buildVmStatsSnapshotFromActionResult(resolved, systemId) : null;
+        if (fallbackSnapshot) {
+          discoveredVmStatsHasuraActionName = actionName;
+          return fallbackSnapshot;
+        }
         lastErrorMessage = `GraphQL action ${actionName} returned payload without snapshot.`;
         throw new Error(lastErrorMessage);
       }
@@ -2840,6 +3066,10 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
         const resolved = asRecord(actionResult);
         const snapshot = asRecord(resolved?.snapshot) as VmStatsSnapshot;
         if (!snapshot) {
+          const fallbackSnapshot = resolved ? buildVmStatsSnapshotFromActionResult(resolved, systemId) : null;
+          if (fallbackSnapshot) {
+            return fallbackSnapshot;
+          }
           throw new Error(`Discovered GraphQL action ${discoveredName} returned payload without snapshot.`);
         }
         return snapshot as VmStatsSnapshot;
