@@ -336,6 +336,7 @@ interface VmStatsServiceConfig {
   systemsPath: string;
   snapshotPath: string;
   actionPath: string;
+  graphqlEndpoint: string;
   hasuraActionName: string;
   hasuraActionCandidates: string[];
   requestTimeoutMs: number;
@@ -447,6 +448,7 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   systemsPath: DEFAULT_VM_STATS_SYSTEMS_PATH,
   snapshotPath: DEFAULT_VM_STATS_SNAPSHOT_PATH,
   actionPath: DEFAULT_VM_STATS_HASURA_ACTION_PATH,
+  graphqlEndpoint: SHELL_GRAPHQL_ENDPOINT_FALLBACK,
   hasuraActionName: "",
   hasuraActionCandidates: [...DEFAULT_VM_STATS_ACTION_CANDIDATES],
   requestTimeoutMs: DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS,
@@ -829,6 +831,7 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     systemsPath: asString(parsed.systemsPath, asString(parsed.systems_path, defaults.systemsPath)),
     snapshotPath: asString(parsed.snapshotPath, asString(parsed.snapshot_path, defaults.snapshotPath)),
     actionPath: asString(parsed.actionPath, asString(parsed.action_path, defaults.actionPath)),
+    graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
     hasuraActionName: asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
     hasuraActionCandidates: parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates,
     requestTimeoutMs: parsed.requestTimeoutMs ?? parsed.request_timeout_ms,
@@ -849,6 +852,7 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     systemsPath,
     snapshotPath,
     actionPath,
+    graphqlEndpoint: asString(normalizedSource.graphqlEndpoint, defaults.graphqlEndpoint),
     hasuraActionName: normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
     hasuraActionCandidates: hasuraActionCandidates.length > 0 ? hasuraActionCandidates : [...defaults.hasuraActionCandidates],
     requestTimeoutMs: Math.max(1000, asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs)),
@@ -2732,6 +2736,7 @@ function persistVmStatsConfig(): void {
       systemsPath: vmStatsConfig.systemsPath,
       snapshotPath: vmStatsConfig.snapshotPath,
       actionPath: vmStatsConfig.actionPath,
+      graphqlEndpoint: vmStatsConfig.graphqlEndpoint,
       hasuraActionName: vmStatsConfig.hasuraActionName,
       hasuraActionCandidates: vmStatsConfig.hasuraActionCandidates,
       requestTimeoutMs: vmStatsConfig.requestTimeoutMs,
@@ -2778,6 +2783,7 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
     systemsPath: asString(vmStats.systemsPath, asString(vmStats.systems_path)),
     snapshotPath: asString(vmStats.snapshotPath, asString(vmStats.snapshot_path)),
     actionPath: asString(vmStats.actionPath, asString(vmStats.action_path)),
+    graphqlEndpoint: asString(vmStats.graphqlEndpoint, asString(vmStats.graphql_endpoint)),
     hasuraActionName: asString(vmStats.hasuraActionName, asString(vmStats.hasura_action_name)),
     hasuraActionCandidates:
       vmStats.hasuraActionCandidates ?? vmStats.hasura_action_candidates,
