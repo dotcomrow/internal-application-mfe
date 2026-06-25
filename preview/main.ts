@@ -346,6 +346,9 @@ interface VmStatsServiceConfig {
   requestTimeoutMs: number;
   sections: string;
   useGraphql: boolean;
+  tokenExchangeUrl: string;
+  tokenExchangePath: string;
+  tokenExchangeAppSlug: string;
 }
 
 interface MfeRegistryConfig {
@@ -464,6 +467,9 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   requestTimeoutMs: DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS,
   sections: DEFAULT_VM_STATS_QUERY_SECTIONS,
   useGraphql: true,
+  tokenExchangeUrl: "",
+  tokenExchangePath: "",
+  tokenExchangeAppSlug: "",
 };
 
 let discoveredVmStatsHasuraActionName: string | null = null;
@@ -744,6 +750,29 @@ function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value.trim() : fallback;
 }
 
+function firstNonEmptyValue(values: unknown[]): string {
+  for (const value of values) {
+    const normalized = asString(value).trim();
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return "";
+}
+
+function readAuthTokenFromRecord(value: unknown): string {
+  const record = asRecord(value);
+  if (!record) {
+    return "";
+  }
+  return firstNonEmptyValue([
+    asString(record.accessToken),
+    asString(record.token),
+    asString(record.authToken),
+    asString(record.access_token),
+  ]);
+}
+
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
@@ -851,6 +880,31 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     hasuraActionName: asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
     hasuraActionCandidates: parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates,
     requestTimeoutMs: parsed.requestTimeoutMs ?? parsed.request_timeout_ms,
+    tokenExchangeUrl: firstNonEmptyValue([
+      asString(parsed.tokenExchangeUrl),
+      asString(parsed.tokenExchange_url),
+      asString(parsed.exchangeUrl),
+      asString(parsed.exchange_url),
+      asString(parsed.token_exchange_url),
+      asString(parsed.gatewayTokenExchangeUrl),
+    ]),
+    tokenExchangePath: firstNonEmptyValue([
+      asString(parsed.tokenExchangePath),
+      asString(parsed.token_exchange_path),
+      asString(parsed.gatewayTokenExchangePath),
+      asString(parsed.gatewayExchangePath),
+      asString(parsed.gateway_exchange_path),
+      asString(parsed.exchangePath),
+      asString(parsed.token_exchange_path),
+    ]),
+    tokenExchangeAppSlug: firstNonEmptyValue([
+      asString(parsed.tokenExchangeAppSlug),
+      asString(parsed.token_exchange_app_slug),
+      asString(parsed.exchangeAppSlug),
+      asString(parsed.exchange_app_slug),
+      asString(parsed.appSlug),
+      asString(parsed.app_slug),
+    ]),
     sections: asString(parsed.sections, defaults.sections),
     useGraphql: parsed.useGraphql ?? parsed.use_graphql,
   };
@@ -872,6 +926,9 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     hasuraActionName: normalizeGraphQLActionName(normalizedSource.hasuraActionName, defaults.hasuraActionName),
     hasuraActionCandidates: hasuraActionCandidates.length > 0 ? hasuraActionCandidates : [...defaults.hasuraActionCandidates],
     requestTimeoutMs: Math.max(1000, asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs)),
+    tokenExchangeUrl: asString(normalizedSource.tokenExchangeUrl, defaults.tokenExchangeUrl),
+    tokenExchangePath: asString(normalizedSource.tokenExchangePath, defaults.tokenExchangePath),
+    tokenExchangeAppSlug: asString(normalizedSource.tokenExchangeAppSlug, defaults.tokenExchangeAppSlug),
     sections: normalizeVmStatsSections(normalizedSource.sections, defaults.sections),
     useGraphql: (() => {
       const configured = asBooleanValue(normalizedSource.useGraphql);
@@ -1481,6 +1538,13 @@ function tokenContainsHasuraClaims(token: string): boolean {
   if (claimsNamespace && typeof claimsNamespace === "object" && !Array.isArray(claimsNamespace)) {
     return true;
   }
+  if (typeof claimsNamespace === "string" && claimsNamespace.trim()) {
+    const parsed = parseJsonPayload(claimsNamespace);
+    const nested = asRecord(parsed);
+    if (nested && Object.keys(nested).length > 0) {
+      return true;
+    }
+  }
 
   const nestedParent = asRecord(payload["https://hasura"]);
   const nestedClaims = asRecord(nestedParent?.["io/jwt/claims"]);
@@ -1507,6 +1571,13 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
   const root = typeof document !== "undefined" ? document.getElementById("cms-root") : null;
   const authConfig = asRecord(shellAuth?.config);
   const gatewayAppSlug = asString(authConfig?.gatewayAppSlug);
+  const configAppSlug = firstNonEmptyValue([
+    asString(vmStatsConfig.tokenExchangeAppSlug),
+    asString(authConfig?.tokenExchangeAppSlug),
+    asString(authConfig?.tokenExchange_app_slug),
+    asString(authConfig?.appSlug),
+    asString(authConfig?.app_slug),
+  ]);
   const candidateKeys = [
     shellGlobal?.moduleKey,
     shellGlobal?.module_key,
@@ -1534,6 +1605,7 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
     authConfig?.appSlug,
     authConfig?.gatewayAppSlug,
     gatewayAppSlug,
+    configAppSlug,
   ];
 
   for (const candidate of candidateKeys) {
@@ -1555,18 +1627,58 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
   const shellAuth = asRecord((window as { __SUNCOAST_AUTH__?: Record<string, unknown> }).__SUNCOAST_AUTH__);
   const authConfig = asRecord(shellAuth?.config);
   const root = document.getElementById("cms-root");
-  const configuredGatewayUrl = asString([
+  const explicitExchangeUrl = firstNonEmptyValue([
+    asString(vmStatsConfig.tokenExchangeUrl),
+    asString((vmStatsConfig as Record<string, unknown>).exchangeUrl),
+    asString((vmStatsConfig as Record<string, unknown>).exchange_url),
+    asString(authConfig?.tokenExchangeUrl),
+    asString(authConfig?.token_exchange_url),
+    asString(authConfig?.exchangeUrl),
+    asString(authConfig?.exchange_url),
+    asString(authConfig?.gatewayTokenExchangeUrl),
+    asString(authConfig?.gatewayTokenExchange_url),
+    asString(authConfig?.gatewayExchangeUrl),
+    asString(authConfig?.gateway_exchange_url),
+    asString(root?.dataset?.authGatewayExchangeUrl),
+    asString(root?.dataset?.authTokenExchangeUrl),
+  ]);
+  const configuredGatewayUrl = firstNonEmptyValue([
     asString(authConfig?.gatewayUrl),
     asString(authConfig?.gateway_url),
+    asString(authConfig?.baseUrl),
+    asString(authConfig?.base_url),
+    asString(authConfig?.gatewayBaseUrl),
+    asString(authConfig?.gateway_base_url),
+    asString(authConfig?.authGatewayUrl),
+    asString(authConfig?.auth_gateway_url),
     asString(readShellAuthGatewayBaseUrl()),
     root?.dataset?.authGatewayUrl,
-  ].find((entry) => asString(entry).trim()));
+    root?.dataset?.authGatewayBaseUrl,
+    root?.dataset?.authUrl,
+  ]);
   const configuredExchangePath = normalizeTokenExchangePath(
-    asString(authConfig?.gatewayTokenExchangePath, VM_STATS_TOKEN_EXCHANGE_PATH),
+    firstNonEmptyValue([
+      asString(vmStatsConfig.tokenExchangePath),
+      asString(authConfig?.gatewayTokenExchangePath),
+      asString(authConfig?.gatewayExchangePath),
+      asString(authConfig?.gateway_exchange_path),
+      asString(root?.dataset?.authGatewayExchangePath),
+      asString(authConfig?.exchangePath),
+      asString(authConfig?.tokenExchangePath),
+      asString(authConfig?.token_exchange_path),
+      VM_STATS_TOKEN_EXCHANGE_PATH,
+    ]),
   );
 
   let exchangeUrl = "";
-  if (configuredGatewayUrl) {
+  if (explicitExchangeUrl) {
+    try {
+      exchangeUrl = new URL(explicitExchangeUrl, window.location.origin).toString();
+    } catch {
+      exchangeUrl = "";
+    }
+  }
+  if (!exchangeUrl && configuredGatewayUrl) {
     try {
       const baseUrl = configuredGatewayUrl.startsWith("/")
         ? `${window.location.origin}${configuredGatewayUrl}`
@@ -2669,6 +2781,8 @@ type SuncoastShellAuth = {
   getIdToken?: () => string;
   getRefreshToken?: () => string;
   setTokens?: (tokens: { access_token: string }) => unknown;
+  config?: Record<string, unknown>;
+  getState?: () => unknown;
 };
 
 type SuncoastShellRuntime = {
@@ -2733,6 +2847,9 @@ function readShellAuthToken(): string {
   const runtimeAuth = asRecord(shellRuntime?.auth);
   const runtimeAuthApi = asRecord(shellRuntime?.authApi);
   const runtimeGraphql = asRecord(shellRuntime?.graphql);
+  const authConfig = asRecord(shellAuth?.config);
+  const runtimeAuthConfig = asRecord(runtimeAuth?.config);
+  const runtimeAuthApiConfig = asRecord(runtimeAuthApi?.config);
 
   const runtimeAccessToken = asString(runtimeAuth?.accessToken);
   if (runtimeAccessToken) {
@@ -2745,6 +2862,21 @@ function readShellAuthToken(): string {
   }
 
   if (shellAuth) {
+    const authConfigToken = readAuthTokenFromRecord(authConfig);
+    if (authConfigToken) {
+      return authConfigToken;
+    }
+
+    const authConfigStateToken = readAuthTokenFromRecord(asRecord(authConfig?.state));
+    if (authConfigStateToken) {
+      return authConfigStateToken;
+    }
+
+    const authStateToken = readAuthTokenFromRecord(safeCallValue(shellAuth.getState, shellAuth));
+    if (authStateToken) {
+      return authStateToken;
+    }
+
     const dynamicToken = safeCallString(shellAuth.getAccessToken, shellAuth);
     if (dynamicToken) {
       return dynamicToken;
@@ -2761,10 +2893,24 @@ function readShellAuthToken(): string {
     if (apiDynamicToken) {
       return apiDynamicToken;
     }
+
     const apiStaticToken = asString(runtimeAuthApi.accessToken);
     if (apiStaticToken) {
       return apiStaticToken;
     }
+  }
+
+  const authConfigFallbackToken = firstNonEmptyValue([
+    asString(runtimeAuthConfig?.accessToken),
+    asString(runtimeAuthApiConfig?.accessToken),
+    asString(runtimeAuthConfig?.token),
+    asString(runtimeAuthApiConfig?.token),
+    readAuthTokenFromRecord(authConfig),
+    readAuthTokenFromRecord(runtimeAuthConfig),
+    readAuthTokenFromRecord(runtimeAuthApiConfig),
+  ]);
+  if (authConfigFallbackToken) {
+    return authConfigFallbackToken;
   }
 
   const sessionToken = readTokenFromStorage(window.sessionStorage);
@@ -2812,21 +2958,60 @@ function readShellAuthGatewayBaseUrl(): string {
   const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
   const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
   const runtimeAuthApi = asRecord(shellRuntime?.authApi);
+  const runtimeAuth = asRecord(shellRuntime?.auth);
+  const authConfig = asRecord(shellAuth?.config);
+  const runtimeAuthConfig = asRecord(runtimeAuth?.config);
+  const runtimeAuthApiConfig = asRecord(runtimeAuthApi?.config);
+  const root = document.getElementById("cms-root");
 
   const shellAuthBaseUrl = sanitizeConfiguredBaseUrl(
-    asString(runtimeAuthApi?.baseUrl) ||
-      asString(runtimeAuthApi?.apiUrl) ||
-      asString(runtimeAuthApi?.base_url) ||
+    firstNonEmptyValue([
+      asString(runtimeAuthApi?.baseUrl),
+      asString(runtimeAuthApi?.apiUrl),
+      asString(runtimeAuthApi?.base_url),
       safeCallString(runtimeAuthApi?.getBaseUrl, runtimeAuthApi),
+      asString(runtimeAuth?.baseUrl),
+      asString(runtimeAuth?.apiUrl),
+      asString(runtimeAuth?.base_url),
+      safeCallString(runtimeAuth?.getBaseUrl, runtimeAuth),
+      asString(runtimeAuthConfig?.gatewayUrl),
+      asString(runtimeAuthConfig?.gateway_url),
+      asString(runtimeAuthConfig?.baseUrl),
+      asString(runtimeAuthConfig?.base_url),
+      asString(runtimeAuthConfig?.authGatewayUrl),
+      asString(runtimeAuthConfig?.auth_gateway_url),
+      asString(runtimeAuthApiConfig?.gatewayUrl),
+      asString(runtimeAuthApiConfig?.gateway_url),
+      asString(runtimeAuthApiConfig?.baseUrl),
+      asString(runtimeAuthApiConfig?.base_url),
+      asString(runtimeAuthApiConfig?.apiUrl),
+      asString(runtimeAuthApiConfig?.gatewayBaseUrl),
+      asString(runtimeAuthApiConfig?.gateway_base_url),
+      asString(authConfig?.gatewayUrl),
+      asString(authConfig?.gateway_url),
+      asString(authConfig?.baseUrl),
+      asString(authConfig?.base_url),
+      asString(authConfig?.authGatewayUrl),
+      asString(authConfig?.auth_gateway_url),
+      asString(shellRuntime?.baseUrl),
+      asString(shellRuntime?.apiUrl),
+      asString(shellRuntime?.base_url),
+      asString((shellAuth as { baseUrl?: unknown })?.baseUrl),
+      asString(authConfig?.baseUrl),
+      asString(authConfig?.base_url),
+      asString(root?.dataset?.authGatewayUrl),
+      asString(root?.dataset?.authGatewayBaseUrl),
+      asString(root?.dataset?.authUrl),
+      asString(root?.dataset?.authUrlBase),
+    ]),
   );
   if (shellAuthBaseUrl) {
     return shellAuthBaseUrl;
   }
-
-  return sanitizeConfiguredBaseUrl(asString((shellAuth as { baseUrl?: unknown })?.baseUrl));
+  return "";
 }
 
-function readShellAuthTokenWithRetry(maxAttempts = 8, delayMs = 150): Promise<string> {
+function readShellAuthTokenWithRetry(maxAttempts = 18, delayMs = 175): Promise<string> {
   return new Promise((resolve) => {
     let attempts = 0;
     const tick = () => {
@@ -3136,6 +3321,9 @@ function persistVmStatsConfig(): void {
       hasuraActionName: vmStatsConfig.hasuraActionName,
       hasuraActionCandidates: vmStatsConfig.hasuraActionCandidates,
       requestTimeoutMs: vmStatsConfig.requestTimeoutMs,
+      tokenExchangeUrl: vmStatsConfig.tokenExchangeUrl,
+      tokenExchangePath: vmStatsConfig.tokenExchangePath,
+      tokenExchangeAppSlug: vmStatsConfig.tokenExchangeAppSlug,
       sections: vmStatsConfig.sections,
       useGraphql: vmStatsConfig.useGraphql,
     }),
@@ -3184,6 +3372,27 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
     hasuraActionCandidates:
       vmStats.hasuraActionCandidates ?? vmStats.hasura_action_candidates,
     requestTimeoutMs: vmStats.requestTimeoutMs ?? vmStats.request_timeout_ms,
+    tokenExchangeUrl: firstNonEmptyValue([
+      asString(vmStats.tokenExchangeUrl, asString(vmStats.token_exchange_url)),
+      asString(vmStats.exchangeUrl, asString(vmStats.exchange_url)),
+      asString(vmStats.gatewayTokenExchangeUrl),
+      asString(vmStats.gateway_exchange_url),
+    ]),
+    tokenExchangePath: firstNonEmptyValue([
+      asString(vmStats.tokenExchangePath, asString(vmStats.token_exchange_path)),
+      asString(vmStats.gatewayTokenExchangePath),
+      asString(vmStats.gatewayExchangePath),
+      asString(vmStats.exchangePath),
+      asString(vmStats.token_exchange_path),
+    ]),
+    tokenExchangeAppSlug: firstNonEmptyValue([
+      asString(vmStats.tokenExchangeAppSlug, asString(vmStats.token_exchange_app_slug)),
+      asString(vmStats.exchangeAppSlug),
+      asString(vmStats.exchange_app_slug),
+      asString(vmStats.appSlug),
+      asString(vmStats.app_slug),
+      asString(vmStats.gatewayAppSlug),
+    ]),
     sections: asString(vmStats.sections, ""),
     useGraphql: vmStats.useGraphql ?? vmStats.use_graphql,
   };
