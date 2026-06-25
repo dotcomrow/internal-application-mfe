@@ -9,7 +9,7 @@
     "authGatewayAppsPath": "/api/auth/apps",
     "authGatewayAppPath": "/api/auth/apps/{slug}",
     "authGatewayUpsertPath": "/v1/auth/apps/upsert",
-    "requestTimeoutMs": 30000,
+    "requestTimeoutMs": 120000,
     "moduleListLimit": 250,
     "authAppListLimit": 500
   },

@@ -446,7 +446,7 @@ const AUTH_APP_LIST_LIMIT = 500;
 const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
-const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v3";
+const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v4";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
@@ -455,7 +455,7 @@ const DEFAULT_VM_STATS_BASE_URL = "/vm-stats";
 const DEFAULT_VM_STATS_SYSTEMS_PATH = "/stats/systems";
 const DEFAULT_VM_STATS_SNAPSHOT_PATH = "/stats/snapshot";
 const DEFAULT_VM_STATS_HASURA_ACTION_PATH = "/hasura/actions/stats";
-const DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS = 20_000;
+const DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_VM_STATS_QUERY_SECTIONS = "quick,storage,processes,services,ports,sessions,logs";
 const LEGACY_VM_STATS_ACTION_CANDIDATES = [
   "gravitee_vm_stats_api_hasura_actions_stats_post",
@@ -2814,7 +2814,7 @@ function buildVmStatsSectionRequests(sections: string[]): VmStatsSectionRequest[
       {
         key: "sessions:db",
         section: "sessions",
-        input: { scope: "db" },
+        input: { detail: "summary", limit: 1, scope: "db" },
       },
       {
         key: "sessions:ssh",
