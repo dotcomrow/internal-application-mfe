@@ -1925,13 +1925,61 @@ async function requestVmStatsHasuraToken(
   return exchangedToken;
 }
 
-async function resolveVmStatsAuthToken(): Promise<string> {
-  const sourceToken = await readShellAuthTokenWithRetry();
-  return sourceToken || "";
+async function resolveVmStatsSourceAuthToken(): Promise<string> {
+  return await readShellAuthTokenWithRetry();
 }
 
-async function buildVmStatsHeaders(): Promise<Headers> {
-  const token = await resolveVmStatsAuthToken();
+async function resolveVmStatsHasuraAuthToken(): Promise<string> {
+  const shellToken = await readShellAuthTokenWithRetry();
+  const graphqlToken = readShellGraphqlAuthToken();
+  const sourceToken = shellToken || graphqlToken;
+  if (!sourceToken) {
+    return "";
+  }
+
+  const tokenExchangeConfig = readVmStatsTokenExchangeConfig();
+  const requestedAppSlug = tokenExchangeConfig.appSlug || VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
+  const requestedAudience = tokenExchangeConfig.requestedAudience || "";
+  const requestedScope = tokenExchangeConfig.requestedScope || "";
+
+  if (
+    vmStatsHasuraExchangeTokenCache &&
+    vmStatsHasuraExchangeTokenCache.sourceToken === sourceToken &&
+    vmStatsHasuraExchangeTokenCache.appSlug === requestedAppSlug &&
+    vmStatsHasuraExchangeTokenCache.exchangeUrl === tokenExchangeConfig.exchangeUrl &&
+    vmStatsHasuraExchangeTokenCache.requestedAudience === requestedAudience &&
+    vmStatsHasuraExchangeTokenCache.requestedScope === requestedScope &&
+    tokenContainsHasuraClaims(vmStatsHasuraExchangeTokenCache.exchangedToken)
+  ) {
+    return vmStatsHasuraExchangeTokenCache.exchangedToken;
+  }
+
+  if (tokenExchangeConfig.exchangeUrl) {
+    const exchangedToken = await requestVmStatsHasuraToken(sourceToken, tokenExchangeConfig);
+    if (exchangedToken) {
+      return exchangedToken;
+    }
+  }
+
+  if (tokenContainsHasuraClaims(graphqlToken)) {
+    return graphqlToken;
+  }
+
+  if (tokenContainsHasuraClaims(shellToken)) {
+    return shellToken;
+  }
+
+  return "";
+}
+
+async function resolveVmStatsAuthToken(useHasuraClaims = false): Promise<string> {
+  return useHasuraClaims
+    ? resolveVmStatsHasuraAuthToken()
+    : resolveVmStatsSourceAuthToken();
+}
+
+async function buildVmStatsHeaders(useHasuraClaims = false): Promise<Headers> {
+  const token = await resolveVmStatsAuthToken(useHasuraClaims);
   const headers = new Headers({
     accept: "application/json",
     "content-type": "application/json",
@@ -2065,7 +2113,7 @@ async function executeVmStatsRequest<T>(url: string, init: RequestInit, token: s
 
 async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const timeoutMs = Math.max(250, vmStatsConfig.requestTimeoutMs);
-  const sourceToken = await resolveVmStatsAuthToken();
+  const sourceToken = await resolveVmStatsSourceAuthToken();
   const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
   if (sourceAttempt.ok) {
     return sourceAttempt.payload as T;
@@ -2116,6 +2164,12 @@ function isVmStatsGraphqlActionUnavailableMessage(message: string): boolean {
     return true;
   }
   if (normalized.includes("upstream http 401")) {
+    return true;
+  }
+  if (normalized.includes("authentication hook unauthorized")) {
+    return true;
+  }
+  if (normalized.includes("access-denied")) {
     return true;
   }
   if (normalized.includes("returned payload without snapshot")) {
@@ -2443,7 +2497,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
 }
 
 async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Promise<VmSystemStats> {
-  const headers = await buildVmStatsHeaders();
+  const headers = await buildVmStatsHeaders(true);
   const endpoint = resolveVmStatsGraphQLEndpoint();
   const normalizedSections = sections === undefined
     ? normalizeVmStatsSections(vmStatsConfig.sections, vmStatsConfig.sections)
@@ -2585,7 +2639,7 @@ async function fetchVmStatsViaGraphQL(systemId: string, sections?: string): Prom
 }
 
 async function listVmStatsSystemsViaGraphQL(): Promise<VmSystemProfile[]> {
-  const headers = await buildVmStatsHeaders();
+  const headers = await buildVmStatsHeaders(true);
   const endpoint = resolveVmStatsGraphQLEndpoint();
 
   const actionPayload = {
@@ -2768,10 +2822,11 @@ async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
   } catch (error) {
     if (isVmStatsGraphqlActionUnavailableMessage(error instanceof Error ? error.message : "")) {
       disableVmStatsGraphql(error instanceof Error ? error.message : "GraphQL unavailable for vm stats systems.");
+      return listVmStatsSystemsViaSnapshot();
     }
     throw error instanceof Error ? error : new Error("GraphQL-only vm stats systems request failed.");
   }
-  throw new Error("GraphQL systems action returned no systems list.");
+  return listVmStatsSystemsViaSnapshot();
 }
 
 async function loadLatestVmStats(systemId: string): Promise<VmSystemStats> {
@@ -2781,6 +2836,7 @@ async function loadLatestVmStats(systemId: string): Promise<VmSystemStats> {
     const message = error instanceof Error ? error.message : "GraphQL-only vm stats snapshot request failed.";
     if (isVmStatsGraphqlActionUnavailableMessage(message) || vmStatsGraphqlActionUnavailable) {
       disableVmStatsGraphql(message);
+      return fetchVmStatsViaSnapshot(systemId);
     }
     throw error instanceof Error ? error : new Error(message);
   }
