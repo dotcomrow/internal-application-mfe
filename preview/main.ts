@@ -1546,6 +1546,8 @@ let systemStatusSelectedServiceId: string | null = null;
 let systemStatusDetailsOpen = false;
 let systemStatusDetailTab: SystemStatusDetailTab = "storage";
 let systemStatusLogDialogServiceId: string | null = null;
+let systemStatusLogsLoadingServiceId: string | null = null;
+let systemStatusLogsError: string | null = null;
 let systemStatusLoading = false;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
@@ -3631,10 +3633,26 @@ function setSystemStatusDetailTab(tab: SystemStatusDetailTab): void {
   render();
 }
 
+function inferVmStatsLogUnitFallback(service: VmSystemService | undefined): string {
+  if (!service) {
+    return "";
+  }
+  if (service.id === "postgresql.service" || service.name === "postgresql.service") {
+    const match = service.command.match(/pg_ctlcluster\s+([A-Za-z0-9_.-]+)/);
+    if (match?.[1]) {
+      return `postgresql@${match[1]}.service`;
+    }
+    return "postgresql@16-main.service";
+  }
+  return "";
+}
+
 function openSystemStatusLogDialog(serviceId: string): void {
   systemStatusSelectedServiceId = serviceId;
   systemStatusLogDialogServiceId = serviceId;
+  systemStatusLogsError = null;
   render();
+  void loadSystemStatusServiceLogs(serviceId);
 }
 
 function closeSystemStatusLogDialog(): void {
@@ -3645,6 +3663,8 @@ function closeSystemStatusLogDialog(): void {
 function closeSystemStatusDetails(): void {
   systemStatusDetailsOpen = false;
   systemStatusLogDialogServiceId = null;
+  systemStatusLogsLoadingServiceId = null;
+  systemStatusLogsError = null;
   render();
 }
 
@@ -3702,6 +3722,64 @@ async function loadSystemStatusCatalog(): Promise<void> {
     systemStatusError = error instanceof Error ? error.message : "Failed to load monitored systems.";
   } finally {
     systemStatusSystemsLoading = false;
+    render();
+  }
+}
+
+async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
+  const systemId = systemStatusSelectedId;
+  if (!systemId || systemStatusLogsLoadingServiceId === serviceId) {
+    return;
+  }
+
+  systemStatusLogsLoadingServiceId = serviceId;
+  systemStatusLogsError = null;
+  render();
+
+  try {
+    const headers = await buildVmStatsHeaders(true);
+    const endpoint = resolveVmStatsGraphQLEndpoint();
+    const currentSnapshot = systemStatusBySystem[systemId] ?? normalizeVmStatsSnapshot({ system_id: systemId, systemId }, systemId);
+    const selectedService = currentSnapshot.services.find((service) => service.id === serviceId || service.name === serviceId);
+    const logServiceCandidates = dedupePreserveOrder([
+      serviceId,
+      inferVmStatsLogUnitFallback(selectedService),
+    ].filter((entry): entry is string => Boolean(entry)));
+    let mergedLogs: Record<string, VmServiceLogLine[]> = {};
+
+    for (const logServiceId of logServiceCandidates) {
+      const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(
+        systemId,
+        VM_STATS_LOGS_SECTION,
+        headers,
+        endpoint,
+        { service: logServiceId, lines: 200 },
+      );
+      const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
+      mergedLogs = {
+        ...mergedLogs,
+        ...normalized.serviceLogs,
+      };
+      const returnedLogs = Object.values(normalized.serviceLogs).flat();
+      if (returnedLogs.length > 0) {
+        if (logServiceId !== serviceId) {
+          mergedLogs[serviceId] = returnedLogs;
+        }
+        break;
+      }
+    }
+
+    systemStatusBySystem[systemId] = {
+      ...currentSnapshot,
+      serviceLogs: {
+        ...currentSnapshot.serviceLogs,
+        ...mergedLogs,
+      },
+    };
+  } catch (error) {
+    systemStatusLogsError = error instanceof Error ? error.message : "Failed to load service logs.";
+  } finally {
+    systemStatusLogsLoadingServiceId = null;
     render();
   }
 }
@@ -5997,42 +6075,189 @@ function createSystemStatusPage(): HTMLElement {
       ? "LOADING"
       : "WAITING";
 
+  if (!inDetailMode) {
+    return createElement("section", (section) => {
+      section.className = "section-card system-status-page system-status-page--list";
+      section.append(
+        createElement("div", (hero) => {
+          hero.className = "system-status__hero";
+          hero.append(
+            createElement("div", (copy) => {
+              copy.className = "system-status__hero-copy";
+              copy.append(
+                createElement("span", (eyebrow) => {
+                  eyebrow.className = "system-status__eyebrow";
+                  eyebrow.textContent = "Live systems";
+                }),
+                createElement("h2", (h2) => {
+                  h2.textContent = "Monitored systems";
+                }),
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = "Choose a system to open its full operational detail page.";
+                }),
+              );
+            }),
+            createElement("div", (status) => {
+              status.className = "system-status__hero-status";
+              status.append(
+                createElement("span", (chip) => {
+                  chip.className = "chip chip--success";
+                  chip.textContent = `${systems.length} SYSTEM${systems.length === 1 ? "" : "S"}`;
+                }),
+                createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary system-status__refresh";
+                  button.textContent = systemStatusSystemsLoading ? "Refreshing..." : "Refresh list";
+                  button.disabled = systemStatusSystemsLoading;
+                  button.addEventListener("click", () => {
+                    void loadSystemStatusCatalog();
+                  });
+                }),
+              );
+            }),
+          );
+        }),
+        createElement("section", (listPanel) => {
+          listPanel.className = "system-status__panel system-status__panel--list";
+          listPanel.append(
+            createElement("div", (panelHead) => {
+              panelHead.className = "system-status__panel-head";
+              panelHead.append(
+                createElement("div", (copy) => {
+                  copy.append(
+                    createElement("h3", (title) => {
+                      title.className = "system-status__subsection-title";
+                      title.textContent = "Systems";
+                    }),
+                    createElement("p", (p) => {
+                      p.className = "section-muted";
+                      p.textContent = systems.length > 0
+                        ? "Tap a card to open the details page."
+                        : systemStatusSystemsLoading
+                          ? "Loading monitored systems..."
+                          : "No monitored systems discovered yet.";
+                    }),
+                  );
+                }),
+              );
+            }),
+            createElement("div", (cards) => {
+              cards.className = "system-status__system-cards";
+
+              if (systems.length === 0) {
+                cards.append(
+                  createInlineNotice(
+                    systemStatusSystemsLoading
+                      ? "Loading monitored systems..."
+                      : "No monitored systems discovered yet.",
+                  ),
+                );
+                return;
+              }
+
+              for (const system of systems) {
+                const snapshot = systemStatusBySystem[system.id] ?? null;
+                const sections = getVmSystemProfileSections(system);
+                const returnedSections = countVmStatsReturnedProfileSections(snapshot, sections);
+                const endpointSummary = getVmSystemEndpointSummary(system);
+                const cardCpuPercent = getDisplayPercent(snapshot?.cpuPercent);
+                const cardMemoryPercent = getDisplayPercent(snapshot?.memoryPercent);
+                const cardStoragePercent = getDisplayStorageUsedPercent(snapshot);
+                const statusText = snapshot
+                  ? snapshot.status.toUpperCase()
+                  : systemStatusLoading && system.id === systemStatusSelectedId
+                    ? "LOADING"
+                    : "NOT LOADED";
+                const statusTone = snapshot?.status === "critical"
+                  ? "error"
+                  : snapshot?.status === "warning"
+                    ? "pending"
+                    : snapshot
+                      ? "success"
+                      : "disabled";
+
+                cards.append(
+                  createElement("button", (card) => {
+                    card.type = "button";
+                    card.className = "system-status__system-card";
+                    card.addEventListener("click", () => {
+                      setActiveSystemStatusId(system.id);
+                    });
+                    card.append(
+                      createElement("div", (top) => {
+                        top.className = "system-status__system-top";
+                        top.append(
+                          createElement("span", (name) => {
+                            name.className = "system-status__system-name";
+                            name.textContent = system.name;
+                          }),
+                          createElement("span", (chip) => {
+                            chip.className = `chip chip--${statusTone}`;
+                            chip.textContent = statusText;
+                          }),
+                        );
+                      }),
+                      createElement("p", (meta) => {
+                        meta.className = "system-status__system-meta";
+                        meta.textContent = endpointSummary || `${system.provider} · ${system.hostname}`;
+                      }),
+                      createElement("div", (quickStats) => {
+                        quickStats.className = "system-status__mini-stats";
+                        quickStats.append(
+                          createMiniStat("CPU", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardCpuPercent))),
+                          createMiniStat("Mem", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardMemoryPercent))),
+                          createMiniStat("Disk", formatVmStatsLoadedValue(snapshot, ["storage"], formatPercentValue(cardStoragePercent))),
+                          createMiniStat("DB", formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`)),
+                        );
+                      }),
+                      createElement("span", (meta) => {
+                        meta.className = "system-status__system-foot";
+                        meta.textContent = sections.length > 0
+                          ? `${returnedSections}/${sections.length} sections returned`
+                          : "Open details";
+                      }),
+                    );
+                  }),
+                );
+              }
+            }),
+          );
+        }),
+      );
+    });
+  }
+
   return createElement("section", (section) => {
-    section.className = "section-card system-status-page";
+    section.className = "section-card system-status-page system-status-page--detail";
     section.append(
       createElement("div", (hero) => {
         hero.className = "system-status__hero";
-        if (inDetailMode) {
-          hero.append(
-            createElement("button", (button) => {
-              button.type = "button";
-              button.className = "secondary system-status__back";
-              button.textContent = "< Systems";
-              button.setAttribute("aria-label", "Back to monitored systems");
-              button.addEventListener("click", () => {
-                closeSystemStatusDetails();
-              });
-            }),
-          );
-        }
         hero.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary system-status__back";
+            button.textContent = "< Systems";
+            button.setAttribute("aria-label", "Back to monitored systems");
+            button.addEventListener("click", () => {
+              closeSystemStatusDetails();
+            });
+          }),
           createElement("div", (copy) => {
             copy.className = "system-status__hero-copy";
             copy.append(
               createElement("span", (eyebrow) => {
                 eyebrow.className = "system-status__eyebrow";
-                eyebrow.textContent = inDetailMode ? "Selected system" : "Live systems";
+                eyebrow.textContent = "Selected system";
               }),
               createElement("h2", (h2) => {
-                h2.textContent = inDetailMode && selectedSystem ? selectedSystem.name : "Monitored systems";
+                h2.textContent = selectedSystem ? selectedSystem.name : "System details";
               }),
               createElement("p", (p) => {
                 p.className = "section-muted";
-                p.textContent = inDetailMode && selectedSystem
-                  ? selectedEndpointSummary
+                p.textContent = selectedEndpointSummary
                   || selectedSystem?.hostname
-                  || "Monitor VM health, sessions, services, ports, and logs from GraphQL telemetry."
-                  : "Choose a system to open a full-screen operational detail view.";
+                  || "Monitor VM health, sessions, services, ports, and logs from GraphQL telemetry.";
               }),
             );
           }),
@@ -6040,28 +6265,32 @@ function createSystemStatusPage(): HTMLElement {
             status.className = "system-status__hero-status";
             status.append(
               createElement("span", (chip) => {
-                chip.className = `chip chip--${inDetailMode ? selectedHealthTone === "warning" ? "pending" : selectedHealthTone === "neutral" ? "disabled" : selectedHealthTone : "success"}`;
-                chip.textContent = inDetailMode ? selectedHealthLabel : `${systems.length} SYSTEM${systems.length === 1 ? "" : "S"}`;
+                chip.className = `chip chip--${selectedHealthTone === "warning" ? "pending" : selectedHealthTone === "neutral" ? "disabled" : selectedHealthTone}`;
+                chip.textContent = selectedHealthLabel;
               }),
               createElement("span", (meta) => {
                 meta.className = "section-muted";
-                meta.textContent = inDetailMode && selectedSnapshot
+                meta.textContent = selectedSnapshot
                   ? `Updated ${formatStamp(selectedSnapshot.collectedAt)}`
-                  : systemStatusSystemsLoading
-                    ? "Loading catalog"
-                    : "Tap a system to load details";
+                  : isLoading
+                    ? "Loading telemetry"
+                    : "No snapshot loaded";
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary system-status__refresh";
+                button.textContent = isLoading ? "Refreshing..." : "Refresh";
+                button.disabled = isLoading || !selectedSystem;
+                button.addEventListener("click", () => {
+                  void loadSystemStatusSnapshot(selectedSystem?.id ?? null);
+                });
               }),
             );
           }),
         );
       }),
-
       createElement("div", (summary) => {
         summary.className = "system-status__summary-strip";
-        if (!inDetailMode) {
-          summary.hidden = true;
-          return;
-        }
         summary.append(
           createSystemStatusKpi(
             "CPU",
@@ -6098,167 +6327,8 @@ function createSystemStatusPage(): HTMLElement {
           ),
         );
       }),
-
-      createElement("section", (listSection) => {
-        listSection.className = "system-status__panel";
-        if (inDetailMode) {
-          listSection.hidden = true;
-          return;
-        }
-        listSection.append(
-          createElement("div", (panelHead) => {
-            panelHead.className = "system-status__panel-head";
-            panelHead.append(
-              createElement("div", (copy) => {
-                copy.append(
-                  createElement("h3", (title) => {
-                    title.className = "system-status__subsection-title";
-                    title.textContent = "Monitored systems";
-                  }),
-                  createElement("p", (p) => {
-                    p.className = "section-muted";
-                    p.textContent = systems.length > 0
-                      ? "Tap a system card to open the drilldown."
-                      : systemStatusSystemsLoading
-                        ? "Loading monitored systems..."
-                        : "No monitored systems discovered yet.";
-                  }),
-                );
-              }),
-              createElement("button", (button) => {
-                button.type = "button";
-                button.className = "secondary system-status__refresh";
-                button.textContent = isLoading ? "Refreshing..." : "Refresh";
-                button.disabled = isLoading;
-                button.addEventListener("click", () => {
-                  if (selectedSystem?.id) {
-                    void loadSystemStatusSnapshot(selectedSystem.id);
-                  } else {
-                    void loadSystemStatusCatalog();
-                  }
-                });
-              }),
-            );
-          }),
-          createElement("div", (cards) => {
-            cards.className = "system-status__system-cards";
-
-            if (systems.length === 0) {
-              cards.append(
-                createElement("p", (empty) => {
-                  empty.className = "section-muted";
-                  empty.textContent = systemStatusSystemsLoading
-                    ? "Loading monitored systems..."
-                    : "No monitored systems discovered yet.";
-                }),
-              );
-              return;
-            }
-
-            for (const system of systems) {
-              const snapshot = systemStatusBySystem[system.id] ?? null;
-              const sections = getVmSystemProfileSections(system);
-              const returnedSections = countVmStatsReturnedProfileSections(snapshot, sections);
-              const endpointSummary = getVmSystemEndpointSummary(system);
-              const cardCpuPercent = getDisplayPercent(snapshot?.cpuPercent);
-              const cardMemoryPercent = getDisplayPercent(snapshot?.memoryPercent);
-              const cardStoragePercent = getDisplayStorageUsedPercent(snapshot);
-              const isActive = system.id === selectedSystem?.id;
-              const statusText = snapshot
-                ? snapshot.status.toUpperCase()
-                : isActive && systemStatusLoading
-                  ? "LOADING"
-                  : "NOT LOADED";
-              const statusTone = snapshot?.status === "critical"
-                ? "error"
-                : snapshot?.status === "warning"
-                  ? "pending"
-                  : snapshot
-                    ? "success"
-                    : "disabled";
-
-              cards.append(
-                createElement("button", (card) => {
-                  card.type = "button";
-                  card.className = `system-status__system-card${isActive ? " system-status__system-card--active" : ""}`;
-                  card.addEventListener("click", () => {
-                    setActiveSystemStatusId(system.id);
-                  });
-                  card.append(
-                    createElement("div", (top) => {
-                      top.className = "system-status__system-top";
-                      top.append(
-                        createElement("span", (name) => {
-                          name.className = "system-status__system-name";
-                          name.textContent = system.name;
-                        }),
-                        createElement("span", (chip) => {
-                          chip.className = `chip chip--${statusTone}`;
-                          chip.textContent = statusText;
-                        }),
-                      );
-                    }),
-                    createElement("p", (meta) => {
-                      meta.className = "system-status__system-meta";
-                      meta.textContent = endpointSummary || `${system.provider} · ${system.hostname}`;
-                    }),
-                    createElement("div", (quickStats) => {
-                      quickStats.className = "system-status__mini-stats";
-                      quickStats.append(
-                        createMiniStat("CPU", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardCpuPercent))),
-                        createMiniStat("Mem", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardMemoryPercent))),
-                        createMiniStat("Disk", formatVmStatsLoadedValue(snapshot, ["storage"], formatPercentValue(cardStoragePercent))),
-                        createMiniStat("DB", formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`)),
-                      );
-                    }),
-                    createElement("span", (meta) => {
-                      meta.className = "system-status__system-foot";
-                      meta.textContent = sections.length > 0
-                        ? `${returnedSections}/${sections.length} sections returned`
-                        : isActive && loadedSections.length > 0
-                          ? `${loadedSections.length} sections returned`
-                          : "Tap for details";
-                    }),
-                  );
-                }),
-              );
-            }
-          }),
-        );
-      }),
       createElement("article", (detailCard) => {
-        detailCard.className = `system-status__detail-card${systemStatusDetailsOpen ? " system-status__detail-card--open" : ""}`;
-        if (!inDetailMode) {
-          detailCard.hidden = true;
-          return;
-        }
-        detailCard.append(
-          createElement("div", (headerRow) => {
-            headerRow.className = "system-status__detail-head";
-            headerRow.append(
-              createElement("div", (copy) => {
-                copy.append(
-                  createElement("span", (eyebrow) => {
-                    eyebrow.className = "system-status__eyebrow";
-                    eyebrow.textContent = "Drilldown";
-                  }),
-                  createElement("h3", (h3) => {
-                    h3.textContent = selectedSystem ? selectedSystem.name : "System details";
-                  }),
-                );
-              }),
-              createElement("button", (button) => {
-                button.type = "button";
-                button.className = "secondary system-status__refresh";
-                button.textContent = isLoading ? "Refreshing..." : "Refresh";
-                button.disabled = isLoading || !selectedSystem;
-                button.addEventListener("click", () => {
-                  void loadSystemStatusSnapshot(selectedSystem?.id ?? null);
-                });
-              }),
-            );
-          }),
-        );
+        detailCard.className = "system-status__detail-card system-status__detail-card--open";
 
         if (systemStatusSystemsLoading) {
           detailCard.append(createInlineNotice("Loading monitor catalog..."));
@@ -6271,16 +6341,27 @@ function createSystemStatusPage(): HTMLElement {
         }
 
         detailCard.append(
+          createElement("div", (headerRow) => {
+            headerRow.className = "system-status__detail-head";
+            headerRow.append(
+              createElement("div", (copy) => {
+                copy.append(
+                  createElement("span", (eyebrow) => {
+                    eyebrow.className = "system-status__eyebrow";
+                    eyebrow.textContent = "Drilldown";
+                  }),
+                  createElement("h3", (h3) => {
+                    h3.textContent = selectedSystem.name;
+                  }),
+                );
+              }),
+            );
+          }),
           createElement("p", (meta) => {
             meta.className = "section-muted";
             meta.textContent = selectedEndpointSummary || `${selectedSystem.provider} · ${selectedSystem.hostname} · ${selectedSystem.environment}`;
           }),
         );
-
-        if (!systemStatusDetailsOpen) {
-          detailCard.append(createInlineNotice("Tap a monitored system card above to open details."));
-          return;
-        }
 
         if (systemStatusError) {
           detailCard.append(createInlineNotice(`Unable to load status: ${systemStatusError}`, "error"));
@@ -6805,6 +6886,7 @@ function createSystemStatusPage(): HTMLElement {
       return null;
     }
     const logs = selectedSnapshot.serviceLogs[service.id] ?? [];
+    const logsLoading = systemStatusLogsLoadingServiceId === service.id;
     return createElement("div", (backdrop) => {
       backdrop.className = "system-status__log-dialog-backdrop";
       backdrop.addEventListener("click", (event) => {
@@ -6845,8 +6927,16 @@ function createSystemStatusPage(): HTMLElement {
             }),
             createElement("div", (logList) => {
               logList.className = "system-status__log-list system-status__log-list--dialog";
+              if (systemStatusLogsError && systemStatusLogDialogServiceId === service.id) {
+                logList.append(createInlineNotice(`Unable to load logs: ${systemStatusLogsError}`, "error"));
+              }
+              if (logsLoading) {
+                logList.append(createInlineNotice("Loading logs for this service..."));
+              }
               if (logs.length === 0) {
-                logList.append(createInlineNotice("No log entries were returned for this service."));
+                if (!logsLoading) {
+                  logList.append(createInlineNotice("No log entries were returned for this service."));
+                }
                 return;
               }
               for (const logLine of logs) {
