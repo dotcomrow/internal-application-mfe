@@ -552,6 +552,8 @@ button:disabled {
   --system-status-shadow: color-mix(in srgb, var(--app-text), transparent 88%);
   --system-status-scrim: color-mix(in srgb, var(--app-text), transparent 42%);
   display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
   gap: 0.78rem;
   padding: 0.7rem;
   border-radius: 22px;
@@ -576,8 +578,11 @@ button:disabled {
   position: relative;
 }
 .system-status-page--list {
+  align-content: start;
+  grid-template-rows: auto auto;
   gap: 0.4rem;
   padding: 0.42rem;
+  min-height: 0;
 }
 .system-status-page--list .system-status__hero {
   display: flex;
@@ -712,10 +717,12 @@ button:disabled {
   gap: 0.68rem;
 }
 .system-status__panel--list {
+  align-self: start;
   padding: 0.48rem;
   gap: 0.42rem;
   border-radius: 16px;
   box-shadow: none;
+  min-height: 0;
 }
 .system-status__panel--list .system-status__panel-head {
   align-items: center;
@@ -743,6 +750,7 @@ button:disabled {
   gap: 0.55rem;
 }
 .system-status-page--list .system-status__system-cards {
+  align-content: start;
   gap: 0.34rem;
 }
 .system-status__system-card {
@@ -761,11 +769,11 @@ button:disabled {
 }
 .system-status-page--list .system-status__system-card {
   min-height: 0;
-  padding: 0.5rem 0.55rem;
-  gap: 0.46rem;
+  padding: 0.42rem 0.5rem;
+  gap: 0.5rem;
   border-radius: 13px;
   display: grid;
-  grid-template-columns: minmax(7.5rem, 1fr) minmax(0, 1.2fr) minmax(14rem, 1.6fr) minmax(6.5rem, auto);
+  grid-template-columns: minmax(8rem, 1.05fr) minmax(0, 1.25fr) minmax(15rem, 1.6fr) minmax(8rem, auto);
   align-items: center;
 }
 .system-status-page--list .system-status__system-top,
@@ -789,7 +797,8 @@ button:disabled {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .system-status-page--list .system-status__mini-stat {
-  padding: 0.34rem 0.38rem;
+  min-height: 2.25rem;
+  padding: 0.28rem 0.34rem;
   border-radius: 10px;
 }
 .system-status-page--list .system-status__system-foot {
