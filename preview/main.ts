@@ -2603,6 +2603,12 @@ function normalizeVmStorageMount(rawMount: unknown, rawInode?: unknown): VmStora
   const sizeBytes = firstVmStatsNumber([mount.size_bytes, mount.sizeBytes, mount.total_bytes, mount.total]);
   const usedBytes = firstVmStatsNumber([mount.used_bytes, mount.usedBytes, mount.used]);
   const availableBytes = firstVmStatsNumber([mount.available_bytes, mount.availableBytes, mount.available, mount.free_bytes]);
+  const bytesToGb = (bytes: number | null): number | undefined => {
+    if (bytes === null || !Number.isFinite(bytes)) {
+      return undefined;
+    }
+    return Math.round((bytes / 1_073_741_824) * 10) / 10;
+  };
   const usedPercent = firstVmStatsNumber([
     mount.used_percent,
     mount.usedPercent,
@@ -2622,9 +2628,9 @@ function normalizeVmStorageMount(rawMount: unknown, rawInode?: unknown): VmStora
   return {
     filesystem,
     mountpoint,
-    sizeGb: sizeGb ?? bytesToVmStatsGb(sizeBytes) ?? 0,
-    usedGb: usedGb ?? bytesToVmStatsGb(usedBytes) ?? 0,
-    availableGb: availableGb ?? bytesToVmStatsGb(availableBytes) ?? 0,
+    sizeGb: sizeGb ?? bytesToGb(sizeBytes) ?? bytesToVmStatsGb(sizeBytes) ?? 0,
+    usedGb: usedGb ?? bytesToGb(usedBytes) ?? bytesToVmStatsGb(usedBytes) ?? 0,
+    availableGb: availableGb ?? bytesToGb(availableBytes) ?? bytesToVmStatsGb(availableBytes) ?? 0,
     usedPercent: clampNumber(usedPercent ?? 0, 0, 100),
     inodePercent: clampNumber(inodePercent ?? 0, 0, 100),
     health,
@@ -2683,9 +2689,10 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     return null;
   }
 
-  const system = getVmStatsCollectorPayload(source, "system");
-  const network = getVmStatsCollectorPayload(source, "network");
-  const storage = getVmStatsCollectorPayload(source, "storage");
+  const quick = getVmStatsCollectorPayload(source, "quick");
+  const system = getVmStatsCollectorPayload(source, "system") ?? asRecord(quick?.system) ?? quick;
+  const network = getVmStatsCollectorPayload(source, "network") ?? asRecord(quick?.network);
+  const storage = getVmStatsCollectorPayload(source, "storage") ?? asRecord(quick?.storage);
   const processes = getVmStatsCollectorPayload(source, "processes");
   const services = getVmStatsCollectorPayload(source, "services");
   const ports = getVmStatsCollectorPayload(source, "ports");
@@ -2833,6 +2840,7 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
 }
 
 function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: string): VmSystemStats {
+  const snapshotRecord = snapshot as Record<string, unknown>;
   const status = parseVmStatsStatus(snapshot.status);
   const statusPercent = (() => {
     if (typeof snapshot.storageUsedPercent === "number") {
@@ -2847,15 +2855,26 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     return parseVmHealthFromPercent(VM_STATS_DEFAULT_STATUSES.has(status) ? 70 : 20);
   })();
 
-  const targetStorageTotal = asNumberValue(snapshot.storageTotalGb);
-  const targetStorageUsed = asNumberValue(snapshot.storageUsedGb);
-  const storageUsedPercentSource = asNumberValue(snapshot.storageUsedPercent);
+  const targetStorageTotal = firstVmStatsNumber([snapshot.storageTotalGb, snapshotRecord.storage_total_gb]);
+  const targetStorageUsed = firstVmStatsNumber([snapshot.storageUsedGb, snapshotRecord.storage_used_gb]);
+  const storageUsedPercentSource = firstVmStatsNumber([
+    snapshot.storageUsedPercent,
+    snapshotRecord.storage_used_percent,
+    snapshotRecord.used_percent,
+    snapshotRecord.percent_used,
+  ]);
   const storageUsedPercent = Number.isFinite(storageUsedPercentSource as number)
     ? storageUsedPercentSource as number
     : targetStorageTotal && targetStorageUsed !== null && targetStorageTotal > 0
       ? clampNumber((targetStorageUsed / targetStorageTotal) * 100, 0, 100)
       : asNumberValue(snapshot.storageUsedPercent, 0);
   const uptimeHours = Math.max(0, asNumberValue(snapshot.uptimeHours, 0));
+  const cpuPercent = firstVmStatsNumber([snapshot.cpuPercent, snapshotRecord.cpu_percent]);
+  const loadAverage = firstVmStatsNumber([snapshot.loadAverage, snapshotRecord.load_average, snapshotRecord.load_1m]);
+  const memoryPercent = firstVmStatsNumber([snapshot.memoryPercent, snapshotRecord.memory_percent, snapshotRecord.memory_used_percent]);
+  const swapPercent = firstVmStatsNumber([snapshot.swapPercent, snapshotRecord.swap_percent, snapshotRecord.swap_used_percent]);
+  const diskPercent = firstVmStatsNumber([snapshot.diskPercent, snapshotRecord.disk_percent]);
+  const storageInodePercent = firstVmStatsNumber([snapshot.storageInodePercent, snapshotRecord.storage_inode_percent, snapshotRecord.inode_used_percent]);
 
   const serviceLogsRecord = asRecord(snapshot.serviceLogs) ?? {};
   const serviceLogs: Record<string, VmServiceLogLine[]> = {};
@@ -2873,17 +2892,17 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
       : status === "healthy" && statusPercent >= VM_STATS_HEALTH_WARNING_PERCENT
         ? "warning"
         : status,
-    cpuPercent: clampNumber(asNumberValue(snapshot.cpuPercent, 0), 0, 100),
-    loadAverage: clampNumber(asNumberValue(snapshot.loadAverage, 0), 0, Number.MAX_SAFE_INTEGER),
-    memoryPercent: clampNumber(asNumberValue(snapshot.memoryPercent, 0), 0, 100),
-    swapPercent: clampNumber(asNumberValue(snapshot.swapPercent, 0), 0, 100),
-    diskPercent: clampNumber(asNumberValue(snapshot.diskPercent, storageUsedPercent ?? 0), 0, 100),
+    cpuPercent: clampNumber(cpuPercent ?? 0, 0, 100),
+    loadAverage: clampNumber(loadAverage ?? 0, 0, Number.MAX_SAFE_INTEGER),
+    memoryPercent: clampNumber(memoryPercent ?? 0, 0, 100),
+    swapPercent: clampNumber(swapPercent ?? 0, 0, 100),
+    diskPercent: clampNumber(diskPercent ?? storageUsedPercent ?? 0, 0, 100),
     networkInMbps: Math.max(0, asNumberValue(snapshot.networkInMbps, 0)),
     networkOutMbps: Math.max(0, asNumberValue(snapshot.networkOutMbps, 0)),
     storageUsedGb: asNumberValue(snapshot.storageUsedGb, 0),
     storageTotalGb: Math.max(0, asNumberValue(snapshot.storageTotalGb, 0)),
     storageUsedPercent: clampNumber(asNumberValue(storageUsedPercent, 0), 0, 100),
-    storageInodePercent: clampNumber(asNumberValue(snapshot.storageInodePercent, 0), 0, 100),
+    storageInodePercent: clampNumber(storageInodePercent ?? 0, 0, 100),
     dbSessions: asPositiveIntegerValue(snapshot.dbSessions, 0),
     sshSessions: asPositiveIntegerValue(snapshot.sshSessions, 0),
     processCount: asPositiveIntegerValue(snapshot.processCount, 0),

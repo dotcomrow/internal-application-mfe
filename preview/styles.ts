@@ -576,23 +576,33 @@ button:disabled {
   position: relative;
 }
 .system-status-page--list {
-  gap: 0.55rem;
+  gap: 0.4rem;
+  padding: 0.42rem;
 }
 .system-status-page--list .system-status__hero {
-  gap: 0.45rem;
-  padding: 0.62rem 0.72rem;
-  border-radius: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.08rem 0.1rem 0.2rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
 }
 .system-status-page--list .system-status__hero::after {
   display: none;
 }
 .system-status-page--list .system-status__hero h2 {
-  font-size: clamp(1.12rem, 5vw, 1.38rem);
+  font-size: clamp(0.98rem, 4.6vw, 1.18rem);
   letter-spacing: -0.035em;
+}
+.system-status-page--list .system-status__hero .section-muted {
+  display: none;
 }
 .system-status-page--list .system-status__hero-status {
   gap: 0.38rem;
+  flex: 0 0 auto;
 }
 .system-status__hero::after {
   content: "";
@@ -702,8 +712,16 @@ button:disabled {
   gap: 0.68rem;
 }
 .system-status__panel--list {
-  padding: 0.65rem;
-  gap: 0.55rem;
+  padding: 0.48rem;
+  gap: 0.42rem;
+  border-radius: 16px;
+  box-shadow: none;
+}
+.system-status__panel--list .system-status__panel-head {
+  align-items: center;
+}
+.system-status__panel--list .system-status__panel-head .section-muted {
+  display: none;
 }
 .system-status__panel-head,
 .system-status__detail-head {
@@ -724,6 +742,9 @@ button:disabled {
   display: grid;
   gap: 0.55rem;
 }
+.system-status-page--list .system-status__system-cards {
+  gap: 0.34rem;
+}
 .system-status__system-card {
   appearance: none;
   width: 100%;
@@ -740,9 +761,40 @@ button:disabled {
 }
 .system-status-page--list .system-status__system-card {
   min-height: 0;
-  padding: 0.62rem;
-  gap: 0.42rem;
-  border-radius: 16px;
+  padding: 0.5rem 0.55rem;
+  gap: 0.46rem;
+  border-radius: 13px;
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 1fr) minmax(0, 1.2fr) minmax(14rem, 1.6fr) minmax(6.5rem, auto);
+  align-items: center;
+}
+.system-status-page--list .system-status__system-top,
+.system-status-page--list .system-status__system-meta,
+.system-status-page--list .system-status__mini-stats,
+.system-status-page--list .system-status__system-foot {
+  min-width: 0;
+}
+.system-status-page--list .system-status__system-top {
+  display: grid;
+  justify-content: start;
+  gap: 0.28rem;
+}
+.system-status-page--list .system-status__system-name {
+  font-size: 0.9rem;
+}
+.system-status-page--list .system-status__system-meta {
+  font-size: 0.72rem;
+}
+.system-status-page--list .system-status__mini-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.system-status-page--list .system-status__mini-stat {
+  padding: 0.34rem 0.38rem;
+  border-radius: 10px;
+}
+.system-status-page--list .system-status__system-foot {
+  text-align: right;
+  font-size: 0.7rem;
 }
 .system-status__system-card:hover,
 .system-status__system-card:focus-visible {
@@ -1094,6 +1146,20 @@ button:disabled {
 .system-status__log-dialog-head h3 {
   margin: 0;
 }
+@media (max-width: 759px) {
+  .system-status-page--list .system-status__hero {
+    align-items: flex-start;
+  }
+  .system-status-page--list .system-status__system-card {
+    grid-template-columns: 1fr;
+  }
+  .system-status-page--list .system-status__mini-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .system-status-page--list .system-status__system-foot {
+    text-align: left;
+  }
+}
 @media (min-width: 480px) {
   .system-status__summary-strip,
   .system-status__detail-metrics {
@@ -1120,6 +1186,9 @@ button:disabled {
   }
   .system-status__system-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .system-status-page--list .system-status__system-cards {
+    grid-template-columns: 1fr;
   }
   .system-status__system-card {
     min-height: 9rem;
