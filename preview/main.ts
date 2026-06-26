@@ -22,6 +22,7 @@ type RegistryChannel = "all" | "preview" | "prod";
 type PublishChannel = "preview" | "prod";
 type VmHealthState = "healthy" | "warning" | "critical";
 type AuthAppFilter = "all" | "enabled" | "disabled";
+type SystemStatusDetailTab = "storage" | "services" | "ports" | "logs" | "sections";
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -171,6 +172,17 @@ interface VmListeningPort {
   description: string;
 }
 
+interface VmStorageMount {
+  filesystem: string;
+  mountpoint: string;
+  sizeGb: number;
+  usedGb: number;
+  availableGb: number;
+  usedPercent: number;
+  inodePercent: number;
+  health: VmHealthState;
+}
+
 interface VmSystemStats {
   systemId: string;
   collectedAt: string;
@@ -189,6 +201,7 @@ interface VmSystemStats {
   dbSessions: number;
   sshSessions: number;
   processCount: number;
+  storageMounts: VmStorageMount[];
   services: VmSystemService[];
   listeningPorts: VmListeningPort[];
   serviceLogs: Record<string, VmServiceLogLine[]>;
@@ -330,6 +343,7 @@ type VmStatsSnapshot = {
   dbSessions?: number;
   sshSessions?: number;
   processCount?: number;
+  storageMounts?: VmStorageMount[];
   services?: VmSystemService[];
   listeningPorts?: VmListeningPort[];
   serviceLogs?: Record<string, VmServiceLogLine[]>;
@@ -675,6 +689,7 @@ const SYSTEM_STATUS_BASELINE_STATS: Record<string, Omit<VmSystemStats, "systemId
     dbSessions: 34,
     sshSessions: 4,
     processCount: 214,
+    storageMounts: [],
     services: ORACLE_CLOUD_SERVICES,
     listeningPorts: ORACLE_CLOUD_LISTENING_PORTS,
     serviceLogs: ORACLE_CLOUD_SERVICE_LOGS,
@@ -750,6 +765,7 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
       dbSessions: 32,
       sshSessions: 3,
       processCount: 214,
+      storageMounts: [],
       services: [],
       listeningPorts: [],
       serviceLogs: {},
@@ -775,6 +791,7 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
     dbSessions: snapshot.dbSessions,
     sshSessions: snapshot.sshSessions,
     processCount: snapshot.processCount,
+    storageMounts: snapshot.storageMounts.map((entry) => ({ ...entry })),
     services: snapshot.services.map((service) => ({ ...service })),
     listeningPorts: snapshot.listeningPorts.map((entry) => ({ ...entry })),
     serviceLogs: Object.fromEntries(
@@ -1527,6 +1544,8 @@ let systemStatusSystemsLoaded = false;
 let systemStatusSelectedId: string | null = ORACLE_CLOUD_DIRECTUS_VM.id;
 let systemStatusSelectedServiceId: string | null = null;
 let systemStatusDetailsOpen = false;
+let systemStatusDetailTab: SystemStatusDetailTab = "storage";
+let systemStatusLogDialogServiceId: string | null = null;
 let systemStatusLoading = false;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
@@ -2533,6 +2552,7 @@ function findVmStatsStorageSummary(storage: Record<string, unknown>): Record<str
   }
 
   const listCandidates = [
+    ...asArray(storage.mountpoints),
     ...asArray(storage.filesystems),
     ...asArray(storage.mounts),
     ...asArray(storage.devices),
@@ -2543,6 +2563,93 @@ function findVmStatsStorageSummary(storage: Record<string, unknown>): Record<str
   return listCandidates.find((record) => asString(record.mount, asString(record.mountpoint)) === "/")
     ?? listCandidates[0]
     ?? null;
+}
+
+function findVmStatsStorageInodeSummary(storage: Record<string, unknown>, mountpoint = "/"): Record<string, unknown> | null {
+  const inodeCandidates = [
+    ...asArray(storage.inode_usage),
+    ...asArray(storage.inodeUsage),
+    ...asArray(storage.inodes),
+  ]
+    .map(asRecord)
+    .filter((record): record is Record<string, unknown> => Boolean(record));
+  return inodeCandidates.find((record) => asString(record.mount, asString(record.mountpoint)) === mountpoint)
+    ?? inodeCandidates.find((record) => asString(record.mount, asString(record.mountpoint)) === "/")
+    ?? inodeCandidates[0]
+    ?? null;
+}
+
+function normalizeVmStorageMount(rawMount: unknown, rawInode?: unknown): VmStorageMount | null {
+  const mount = asRecord(rawMount);
+  if (!mount) {
+    return null;
+  }
+  const inode = asRecord(rawInode) ?? {};
+  const mountpoint = asString(mount.mountpoint, asString(mount.mount));
+  const filesystem = asString(mount.filesystem, asString(mount.device, mountpoint || "filesystem"));
+  if (!mountpoint && !filesystem) {
+    return null;
+  }
+
+  const sizeGb = firstVmStatsNumber([mount.sizeGb, mount.size_gb]);
+  const usedGb = firstVmStatsNumber([mount.usedGb, mount.used_gb]);
+  const availableGb = firstVmStatsNumber([mount.availableGb, mount.available_gb]);
+  const sizeBytes = firstVmStatsNumber([mount.size_bytes, mount.sizeBytes, mount.total_bytes, mount.total]);
+  const usedBytes = firstVmStatsNumber([mount.used_bytes, mount.usedBytes, mount.used]);
+  const availableBytes = firstVmStatsNumber([mount.available_bytes, mount.availableBytes, mount.available, mount.free_bytes]);
+  const usedPercent = firstVmStatsNumber([
+    mount.used_percent,
+    mount.usedPercent,
+    mount.storageUsedPercent,
+    mount.storage_used_percent,
+  ]);
+  const inodePercent = firstVmStatsNumber([
+    inode.inodes_used_percent,
+    inode.inodesUsedPercent,
+    inode.inode_used_percent,
+    inode.inodeUsedPercent,
+    mount.inodes_used_percent,
+    mount.inode_used_percent,
+  ]);
+  const health = parseVmStatsStatus(asString(mount.health, asString(inode.inode_health, "healthy")));
+
+  return {
+    filesystem,
+    mountpoint,
+    sizeGb: sizeGb ?? bytesToVmStatsGb(sizeBytes) ?? 0,
+    usedGb: usedGb ?? bytesToVmStatsGb(usedBytes) ?? 0,
+    availableGb: availableGb ?? bytesToVmStatsGb(availableBytes) ?? 0,
+    usedPercent: clampNumber(usedPercent ?? 0, 0, 100),
+    inodePercent: clampNumber(inodePercent ?? 0, 0, 100),
+    health,
+  };
+}
+
+function buildVmStorageMounts(storage: Record<string, unknown>): VmStorageMount[] {
+  const inodeRecords = asArray(storage.inode_usage)
+    .map(asRecord)
+    .filter((record): record is Record<string, unknown> => Boolean(record));
+  const inodeByMount = new Map<string, Record<string, unknown>>();
+  for (const inode of inodeRecords) {
+    const mountpoint = asString(inode.mountpoint, asString(inode.mount));
+    if (mountpoint) {
+      inodeByMount.set(mountpoint, inode);
+    }
+  }
+
+  return [
+    ...asArray(storage.mountpoints),
+    ...asArray(storage.filesystems),
+    ...asArray(storage.mounts),
+    ...asArray(storage.devices),
+    ...asArray(storage.entries),
+  ]
+    .map((mount) => {
+      const mountRecord = asRecord(mount);
+      const mountpoint = asString(mountRecord?.mountpoint, asString(mountRecord?.mount));
+      return normalizeVmStorageMount(mount, mountpoint ? inodeByMount.get(mountpoint) : undefined);
+    })
+    .filter((mount): mount is VmStorageMount => Boolean(mount));
 }
 
 function deriveVmStatsStatusFromSnapshot(snapshot: VmStatsSnapshot): VmHealthState {
@@ -2610,7 +2717,13 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
   }
 
   if (storage) {
+    const storageMounts = buildVmStorageMounts(storage);
+    if (storageMounts.length > 0) {
+      snapshot.storageMounts = storageMounts;
+    }
     const summary = findVmStatsStorageSummary(storage) ?? storage;
+    const summaryMountpoint = asString(summary.mountpoint, asString(summary.mount, "/"));
+    const inodeSummary = findVmStatsStorageInodeSummary(storage, summaryMountpoint) ?? summary;
     const storageUsedPercent = firstVmStatsNumber([
       summary.storageUsedPercent,
       summary.storage_used_percent,
@@ -2619,6 +2732,10 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
       summary.percent_used,
     ]);
     const storageInodePercent = firstVmStatsNumber([
+      inodeSummary.storageInodePercent,
+      inodeSummary.storage_inode_percent,
+      inodeSummary.inode_used_percent,
+      inodeSummary.inodes_used_percent,
       summary.storageInodePercent,
       summary.storage_inode_percent,
       summary.inode_used_percent,
@@ -2690,7 +2807,10 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     const dbSummary = asRecord(db.summary) ?? {};
     const ssh = asRecord(sessions.ssh) ?? {};
     snapshot.dbSessions = asPositiveIntegerValue(dbSummary.total, 0);
-    snapshot.sshSessions = asArray(ssh.users).length;
+    snapshot.sshSessions = asPositiveIntegerValue(
+      ssh.ssh_connections,
+      asPositiveIntegerValue(ssh.sshConnections, asArray(ssh.users).length),
+    );
   }
 
   if (logs) {
@@ -2761,6 +2881,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     dbSessions: asPositiveIntegerValue(snapshot.dbSessions, 0),
     sshSessions: asPositiveIntegerValue(snapshot.sshSessions, 0),
     processCount: asPositiveIntegerValue(snapshot.processCount, 0),
+    storageMounts: asArray(snapshot.storageMounts).map(normalizeVmStorageMount).filter((entry): entry is VmStorageMount => Boolean(entry)),
     services: asArray(snapshot.services).map(normalizeVmService),
     listeningPorts: asArray(snapshot.listeningPorts)
       .map(normalizeVmListeningPort)
@@ -2881,6 +3002,7 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
         "storageTotalGb",
         "storageUsedPercent",
         "storageInodePercent",
+        "storageMounts",
       ]);
       continue;
     }
@@ -3501,12 +3623,39 @@ function setSystemStatusSelectedService(serviceId: string): void {
   render();
 }
 
+function setSystemStatusDetailTab(tab: SystemStatusDetailTab): void {
+  if (systemStatusDetailTab === tab) {
+    return;
+  }
+  systemStatusDetailTab = tab;
+  render();
+}
+
+function openSystemStatusLogDialog(serviceId: string): void {
+  systemStatusSelectedServiceId = serviceId;
+  systemStatusLogDialogServiceId = serviceId;
+  render();
+}
+
+function closeSystemStatusLogDialog(): void {
+  systemStatusLogDialogServiceId = null;
+  render();
+}
+
+function closeSystemStatusDetails(): void {
+  systemStatusDetailsOpen = false;
+  systemStatusLogDialogServiceId = null;
+  render();
+}
+
 function setActiveSystemStatusId(systemId: string): void {
   const exists = monitoredSystems.some((entry) => entry.id === systemId);
   if (!exists) {
     return;
   }
   systemStatusDetailsOpen = true;
+  systemStatusDetailTab = "storage";
+  systemStatusLogDialogServiceId = null;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
     void loadSystemStatusSnapshot(systemId);
@@ -5825,13 +5974,18 @@ function createSystemStatusPage(): HTMLElement {
   const selectedSnapshot = getActiveSystemStatusSnapshot();
   const selectedServices = getSystemStatusServices();
   const selectedService = selectedServices.find((entry) => entry.id === systemStatusSelectedServiceId) ?? selectedServices[0];
-  const selectedServiceLogs = selectedSnapshot && selectedService ? selectedSnapshot.serviceLogs[selectedService.id] ?? [] : [];
   const selectedSystemSections = getVmSystemProfileSections(selectedSystem);
   const selectedEndpointSummary = getVmSystemEndpointSummary(selectedSystem);
   const loadedSections = getVmStatsLoadedSections(selectedSnapshot);
   const isLoading = systemStatusLoading || systemStatusSystemsLoading;
+  const inDetailMode = systemStatusDetailsOpen && Boolean(selectedSystem);
   const isCritical = selectedSnapshot?.status === "critical";
   const isWarning = selectedSnapshot?.status === "warning";
+  const storageUsedPercent = getDisplayStorageUsedPercent(selectedSnapshot);
+  const cpuPercent = getDisplayPercent(selectedSnapshot?.cpuPercent);
+  const memoryPercent = getDisplayPercent(selectedSnapshot?.memoryPercent);
+  const swapPercent = getDisplayPercent(selectedSnapshot?.swapPercent);
+  const inodePercent = getDisplayPercent(selectedSnapshot?.storageInodePercent);
   const selectedReturnedSections = selectedSystemSections.length > 0
     ? countVmStatsReturnedProfileSections(selectedSnapshot, selectedSystemSections)
     : loadedSections.length;
@@ -5848,22 +6002,37 @@ function createSystemStatusPage(): HTMLElement {
     section.append(
       createElement("div", (hero) => {
         hero.className = "system-status__hero";
+        if (inDetailMode) {
+          hero.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary system-status__back";
+              button.textContent = "< Systems";
+              button.setAttribute("aria-label", "Back to monitored systems");
+              button.addEventListener("click", () => {
+                closeSystemStatusDetails();
+              });
+            }),
+          );
+        }
         hero.append(
           createElement("div", (copy) => {
             copy.className = "system-status__hero-copy";
             copy.append(
               createElement("span", (eyebrow) => {
                 eyebrow.className = "system-status__eyebrow";
-                eyebrow.textContent = "Live systems";
+                eyebrow.textContent = inDetailMode ? "Selected system" : "Live systems";
               }),
               createElement("h2", (h2) => {
-                h2.textContent = selectedSystem ? selectedSystem.name : "System status";
+                h2.textContent = inDetailMode && selectedSystem ? selectedSystem.name : "Monitored systems";
               }),
               createElement("p", (p) => {
                 p.className = "section-muted";
-                p.textContent = selectedEndpointSummary
+                p.textContent = inDetailMode && selectedSystem
+                  ? selectedEndpointSummary
                   || selectedSystem?.hostname
-                  || "Monitor VM health, sessions, services, ports, and logs from GraphQL telemetry.";
+                  || "Monitor VM health, sessions, services, ports, and logs from GraphQL telemetry."
+                  : "Choose a system to open a full-screen operational detail view.";
               }),
             );
           }),
@@ -5871,12 +6040,12 @@ function createSystemStatusPage(): HTMLElement {
             status.className = "system-status__hero-status";
             status.append(
               createElement("span", (chip) => {
-                chip.className = `chip chip--${selectedHealthTone === "warning" ? "pending" : selectedHealthTone === "neutral" ? "disabled" : selectedHealthTone}`;
-                chip.textContent = selectedHealthLabel;
+                chip.className = `chip chip--${inDetailMode ? selectedHealthTone === "warning" ? "pending" : selectedHealthTone === "neutral" ? "disabled" : selectedHealthTone : "success"}`;
+                chip.textContent = inDetailMode ? selectedHealthLabel : `${systems.length} SYSTEM${systems.length === 1 ? "" : "S"}`;
               }),
               createElement("span", (meta) => {
                 meta.className = "section-muted";
-                meta.textContent = selectedSnapshot
+                meta.textContent = inDetailMode && selectedSnapshot
                   ? `Updated ${formatStamp(selectedSnapshot.collectedAt)}`
                   : systemStatusSystemsLoading
                     ? "Loading catalog"
@@ -5889,24 +6058,28 @@ function createSystemStatusPage(): HTMLElement {
 
       createElement("div", (summary) => {
         summary.className = "system-status__summary-strip";
+        if (!inDetailMode) {
+          summary.hidden = true;
+          return;
+        }
         summary.append(
           createSystemStatusKpi(
             "CPU",
-            formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot?.cpuPercent ?? 0}%`),
+            formatVmStatsLoadedValue(selectedSnapshot, ["quick"], formatPercentValue(cpuPercent)),
             "processor",
-            metricTone(selectedSnapshot?.cpuPercent),
+            metricTone(cpuPercent),
           ),
           createSystemStatusKpi(
             "Memory",
-            formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot?.memoryPercent ?? 0}%`),
+            formatVmStatsLoadedValue(selectedSnapshot, ["quick"], formatPercentValue(memoryPercent)),
             "ram used",
-            metricTone(selectedSnapshot?.memoryPercent),
+            metricTone(memoryPercent),
           ),
           createSystemStatusKpi(
             "Storage",
-            formatVmStatsLoadedValue(selectedSnapshot, ["storage"], `${selectedSnapshot?.storageUsedPercent ?? 0}%`),
+            formatVmStatsLoadedValue(selectedSnapshot, ["storage"], formatPercentValue(storageUsedPercent)),
             "disk used",
-            metricTone(selectedSnapshot?.storageUsedPercent),
+            metricTone(storageUsedPercent),
           ),
           createSystemStatusKpi(
             "DB",
@@ -5928,6 +6101,10 @@ function createSystemStatusPage(): HTMLElement {
 
       createElement("section", (listSection) => {
         listSection.className = "system-status__panel";
+        if (inDetailMode) {
+          listSection.hidden = true;
+          return;
+        }
         listSection.append(
           createElement("div", (panelHead) => {
             panelHead.className = "system-status__panel-head";
@@ -5983,6 +6160,9 @@ function createSystemStatusPage(): HTMLElement {
               const sections = getVmSystemProfileSections(system);
               const returnedSections = countVmStatsReturnedProfileSections(snapshot, sections);
               const endpointSummary = getVmSystemEndpointSummary(system);
+              const cardCpuPercent = getDisplayPercent(snapshot?.cpuPercent);
+              const cardMemoryPercent = getDisplayPercent(snapshot?.memoryPercent);
+              const cardStoragePercent = getDisplayStorageUsedPercent(snapshot);
               const isActive = system.id === selectedSystem?.id;
               const statusText = snapshot
                 ? snapshot.status.toUpperCase()
@@ -6025,9 +6205,9 @@ function createSystemStatusPage(): HTMLElement {
                     createElement("div", (quickStats) => {
                       quickStats.className = "system-status__mini-stats";
                       quickStats.append(
-                        createMiniStat("CPU", formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.cpuPercent ?? 0}%`)),
-                        createMiniStat("Mem", formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.memoryPercent ?? 0}%`)),
-                        createMiniStat("Disk", formatVmStatsLoadedValue(snapshot, ["storage"], `${snapshot?.storageUsedPercent ?? 0}%`)),
+                        createMiniStat("CPU", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardCpuPercent))),
+                        createMiniStat("Mem", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardMemoryPercent))),
+                        createMiniStat("Disk", formatVmStatsLoadedValue(snapshot, ["storage"], formatPercentValue(cardStoragePercent))),
                         createMiniStat("DB", formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`)),
                       );
                     }),
@@ -6048,6 +6228,10 @@ function createSystemStatusPage(): HTMLElement {
       }),
       createElement("article", (detailCard) => {
         detailCard.className = `system-status__detail-card${systemStatusDetailsOpen ? " system-status__detail-card--open" : ""}`;
+        if (!inDetailMode) {
+          detailCard.hidden = true;
+          return;
+        }
         detailCard.append(
           createElement("div", (headerRow) => {
             headerRow.className = "system-status__detail-head";
@@ -6133,27 +6317,32 @@ function createSystemStatusPage(): HTMLElement {
                       : "Pending",
                 ),
                 createFact("Uptime", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${Math.round(selectedSnapshot.uptimeHours)}h`)),
+                createFact("Root disk", formatVmStatsLoadedValue(selectedSnapshot, ["storage"], formatPercentValue(storageUsedPercent))),
+                createFact("DB sessions", formatVmStatsLoadedValue(selectedSnapshot, ["sessions", "sessions:db"], `${selectedSnapshot.dbSessions}`)),
               );
             }),
             createElement("div", (detailMetrics) => {
               detailMetrics.className = "system-status__detail-metrics";
               detailMetrics.append(
                 createSystemStatusKpi("Load", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], String(selectedSnapshot.loadAverage)), "1 min"),
-                createSystemStatusKpi("Swap", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.swapPercent}%`), "used", metricTone(selectedSnapshot.swapPercent)),
-                createSystemStatusKpi("Inodes", formatVmStatsLoadedValue(selectedSnapshot, ["storage"], `${selectedSnapshot.storageInodePercent}%`), "used", metricTone(selectedSnapshot.storageInodePercent)),
+                createSystemStatusKpi("Swap", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], formatPercentValue(swapPercent)), "used", metricTone(swapPercent)),
+                createSystemStatusKpi("Inodes", formatVmStatsLoadedValue(selectedSnapshot, ["storage"], formatPercentValue(inodePercent)), "used", metricTone(inodePercent)),
                 createSystemStatusKpi("Net in", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkInMbps}`), "Mbps"),
                 createSystemStatusKpi("Net out", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkOutMbps}`), "Mbps"),
                 createSystemStatusKpi("Services", formatVmStatsLoadedValue(selectedSnapshot, ["services"], `${selectedSnapshot.services.length}`), "reported"),
               );
             }),
-            createReturnedSectionsChips(),
-            createServicesSection(),
-            createPortsSection(),
-            createLogsSection(),
+            createDetailTabSelector(),
+            createActiveDetailSection(),
           );
         }
       }),
     );
+
+    const logDialog = createLogDialog();
+    if (logDialog) {
+      section.append(logDialog);
+    }
   });
 
   function metricTone(value: number | undefined): "error" | "warning" | "success" | "neutral" {
@@ -6169,6 +6358,45 @@ function createSystemStatusPage(): HTMLElement {
     return "success";
   }
 
+  function getDisplayPercent(value: number | null | undefined): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) ? clampNumber(value, 0, 100) : undefined;
+  }
+
+  function getDisplayStorageUsedPercent(snapshot: VmSystemStats | null): number | undefined {
+    if (!snapshot) {
+      return undefined;
+    }
+    const rootMount = snapshot.storageMounts.find((mount) => mount.mountpoint === "/");
+    const mountCandidate = rootMount ?? snapshot.storageMounts[0];
+    const calculated = snapshot.storageTotalGb > 0
+      ? clampNumber((snapshot.storageUsedGb / snapshot.storageTotalGb) * 100, 0, 100)
+      : undefined;
+    const candidates = [
+      mountCandidate?.usedPercent,
+      snapshot.storageUsedPercent,
+      snapshot.diskPercent,
+      calculated,
+    ].filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    return candidates.find((value) => value > 0) ?? candidates[0];
+  }
+
+  function formatPercentValue(value: number | undefined): string {
+    if (value === undefined || !Number.isFinite(value)) {
+      return "Pending";
+    }
+    const rounded = Math.abs(value) < 10 ? Math.round(value * 10) / 10 : Math.round(value);
+    return `${rounded}%`;
+  }
+
+  function parsePercentText(value: string): number | null {
+    const match = value.match(/(-?\d+(?:\.\d+)?)%/);
+    if (!match) {
+      return null;
+    }
+    const parsed = Number(match[1]);
+    return Number.isFinite(parsed) ? clampNumber(parsed, 0, 100) : null;
+  }
+
   function createSystemStatusKpi(
     label: string,
     value: string,
@@ -6177,6 +6405,11 @@ function createSystemStatusPage(): HTMLElement {
   ): HTMLElement {
     return createElement("article", (card) => {
       card.className = `system-status__value-card system-status__value-card--${tone}`;
+      const percent = parsePercentText(value);
+      if (percent !== null) {
+        card.classList.add("system-status__value-card--meter");
+        card.style.setProperty("--system-status-meter", `${percent}%`);
+      }
       card.append(
         createElement("h4", (header) => {
           header.textContent = label;
@@ -6187,6 +6420,121 @@ function createSystemStatusPage(): HTMLElement {
         createElement("p", (small) => {
           small.className = "section-muted";
           small.textContent = detail;
+        }),
+      );
+    });
+  }
+
+  function createDetailTabSelector(): HTMLElement {
+    const tabs: Array<{ id: SystemStatusDetailTab; label: string }> = [
+      { id: "storage", label: "Storage" },
+      { id: "services", label: "Services" },
+      { id: "ports", label: "Ports" },
+      { id: "logs", label: "Logs" },
+      { id: "sections", label: "Data" },
+    ];
+    return createElement("div", (tabsWrap) => {
+      tabsWrap.className = "system-status__tabs";
+      tabsWrap.setAttribute("role", "tablist");
+      for (const tab of tabs) {
+        const active = systemStatusDetailTab === tab.id;
+        tabsWrap.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = `system-status__tab${active ? " system-status__tab--active" : ""}`;
+            button.setAttribute("role", "tab");
+            button.setAttribute("aria-selected", String(active));
+            button.textContent = tab.label;
+            button.addEventListener("click", () => {
+              setSystemStatusDetailTab(tab.id);
+            });
+          }),
+        );
+      }
+    });
+  }
+
+  function createActiveDetailSection(): HTMLElement {
+    if (systemStatusDetailTab === "storage") {
+      return createStorageSection();
+    }
+    if (systemStatusDetailTab === "services") {
+      return createServicesSection();
+    }
+    if (systemStatusDetailTab === "ports") {
+      return createPortsSection();
+    }
+    if (systemStatusDetailTab === "logs") {
+      return createLogsSection();
+    }
+    return createReturnedSectionsChips();
+  }
+
+  function createStorageSection(): HTMLElement {
+    return createElement("section", (storageSection) => {
+      storageSection.className = "system-status__subsection";
+      storageSection.append(
+        createElement("h4", (title) => {
+          title.className = "system-status__subsection-title";
+          title.textContent = "Storage mountpoints";
+        }),
+        createElement("div", (mountList) => {
+          mountList.className = "system-status__storage-list";
+          const mounts = selectedSnapshot?.storageMounts ?? [];
+          if (mounts.length === 0) {
+            mountList.append(
+              createInlineNotice(
+                selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, "storage")
+                  ? "No storage mountpoints were returned."
+                  : "Storage data is still loading.",
+              ),
+            );
+            return;
+          }
+
+          for (const mount of mounts) {
+            const usedTone = metricTone(mount.usedPercent);
+            mountList.append(
+              createElement("article", (mountCard) => {
+                mountCard.className = `system-status__storage-card system-status__storage-card--${usedTone}`;
+                mountCard.style.setProperty("--system-status-meter", `${clampNumber(mount.usedPercent, 0, 100)}%`);
+                mountCard.append(
+                  createElement("div", (top) => {
+                    top.className = "system-status__storage-top";
+                    top.append(
+                      createElement("div", (copy) => {
+                        copy.append(
+                          createElement("strong", (name) => {
+                            name.textContent = mount.mountpoint || mount.filesystem;
+                          }),
+                          createElement("span", (fs) => {
+                            fs.className = "section-muted";
+                            fs.textContent = mount.filesystem;
+                          }),
+                        );
+                      }),
+                      createElement("span", (chip) => {
+                        chip.className = `chip chip--${usedTone === "warning" ? "pending" : usedTone === "neutral" ? "disabled" : usedTone}`;
+                        chip.textContent = formatPercentValue(mount.usedPercent);
+                      }),
+                    );
+                  }),
+                  createElement("div", (bar) => {
+                    bar.className = "system-status__bar";
+                  }),
+                  createElement("div", (facts) => {
+                    facts.className = "system-status__storage-facts";
+                    facts.append(
+                      createFact("Used", `${mount.usedGb.toFixed(1)} GB`),
+                      createFact("Size", `${mount.sizeGb.toFixed(1)} GB`),
+                      createFact("Free", `${mount.availableGb.toFixed(1)} GB`),
+                      createFact("Inodes", formatPercentValue(mount.inodePercent)),
+                    );
+                  }),
+                );
+              }),
+            );
+          }
         }),
       );
     });
@@ -6317,10 +6665,9 @@ function createSystemStatusPage(): HTMLElement {
                   createElement("button", (button) => {
                     button.type = "button";
                     button.className = "secondary system-status__service-button";
-                    button.textContent = isActive ? "Viewing logs" : "View logs";
-                    button.disabled = isActive;
+                    button.textContent = "View logs";
                     button.addEventListener("click", () => {
-                      setSystemStatusSelectedService(service.id);
+                      openSystemStatusLogDialog(service.id);
                     });
                   }),
                 );
@@ -6403,48 +6750,133 @@ function createSystemStatusPage(): HTMLElement {
       logSection.append(
         createElement("h4", (title) => {
           title.className = "system-status__subsection-title";
-          title.textContent = selectedService
-            ? `Service logs: ${selectedService.name}`
-            : "Service logs";
+          title.textContent = "Service logs";
         }),
-        createElement("div", (logList) => {
-          logList.className = "system-status__log-list";
-          if (!selectedService) {
-            logList.append(createInlineNotice("Select a service to view recent logs."));
+        createElement("div", (sourceList) => {
+          sourceList.className = "system-status__log-sources";
+          const services = selectedSnapshot?.services ?? [];
+          if (services.length === 0) {
+            sourceList.append(createInlineNotice("Service data is required before logs can be selected."));
             return;
           }
 
-          if (selectedServiceLogs.length === 0) {
-            logList.append(createInlineNotice("No log entries available."));
-            return;
-          }
-
-          for (const logLine of selectedServiceLogs) {
-            logList.append(
-              createElement("article", (entry) => {
-                entry.className = `system-status__log-entry system-status__log-entry--${logLine.severity}`;
-                entry.append(
-                  createElement("div", (meta) => {
-                    meta.className = "system-status__log-meta";
-                    meta.append(
-                      createElement("span", (severity) => {
-                        severity.className = "system-status__log-severity";
-                        severity.textContent = logLine.severity.toUpperCase();
+          for (const service of services) {
+            const entries = selectedSnapshot?.serviceLogs[service.id] ?? [];
+            sourceList.append(
+              createElement("article", (source) => {
+                source.className = "system-status__log-source";
+                source.append(
+                  createElement("div", (copy) => {
+                    copy.append(
+                      createElement("strong", (name) => {
+                        name.textContent = service.name;
                       }),
-                      createElement("span", (time) => {
-                        time.className = "section-muted";
-                        time.textContent = formatStamp(logLine.timestamp);
+                      createElement("p", (meta) => {
+                        meta.className = "section-muted";
+                        meta.textContent = `${entries.length} log entr${entries.length === 1 ? "y" : "ies"} returned`;
                       }),
                     );
                   }),
-                  createElement("p", (message) => {
-                    message.className = "system-status__log-message";
-                    message.textContent = logLine.message;
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.textContent = "Open";
+                    button.addEventListener("click", () => {
+                      openSystemStatusLogDialog(service.id);
+                    });
                   }),
                 );
               }),
             );
           }
+        }),
+      );
+    });
+  }
+
+  function createLogDialog(): HTMLElement | null {
+    if (!systemStatusLogDialogServiceId || !selectedSnapshot) {
+      return null;
+    }
+    const service = selectedSnapshot.services.find((entry) => entry.id === systemStatusLogDialogServiceId)
+      ?? selectedService
+      ?? null;
+    if (!service) {
+      return null;
+    }
+    const logs = selectedSnapshot.serviceLogs[service.id] ?? [];
+    return createElement("div", (backdrop) => {
+      backdrop.className = "system-status__log-dialog-backdrop";
+      backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) {
+          closeSystemStatusLogDialog();
+        }
+      });
+      backdrop.append(
+        createElement("article", (dialog) => {
+          dialog.className = "system-status__log-dialog";
+          dialog.setAttribute("role", "dialog");
+          dialog.setAttribute("aria-modal", "true");
+          dialog.setAttribute("aria-label", `Logs for ${service.name}`);
+          dialog.append(
+            createElement("div", (head) => {
+              head.className = "system-status__log-dialog-head";
+              head.append(
+                createElement("div", (copy) => {
+                  copy.append(
+                    createElement("span", (eyebrow) => {
+                      eyebrow.className = "system-status__eyebrow";
+                      eyebrow.textContent = "Service logs";
+                    }),
+                    createElement("h3", (title) => {
+                      title.textContent = service.name;
+                    }),
+                  );
+                }),
+                createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary";
+                  button.textContent = "Close";
+                  button.addEventListener("click", () => {
+                    closeSystemStatusLogDialog();
+                  });
+                }),
+              );
+            }),
+            createElement("div", (logList) => {
+              logList.className = "system-status__log-list system-status__log-list--dialog";
+              if (logs.length === 0) {
+                logList.append(createInlineNotice("No log entries were returned for this service."));
+                return;
+              }
+              for (const logLine of logs) {
+                logList.append(
+                  createElement("article", (entry) => {
+                    entry.className = `system-status__log-entry system-status__log-entry--${logLine.severity}`;
+                    entry.append(
+                      createElement("div", (meta) => {
+                        meta.className = "system-status__log-meta";
+                        meta.append(
+                          createElement("span", (severity) => {
+                            severity.className = "system-status__log-severity";
+                            severity.textContent = logLine.severity.toUpperCase();
+                          }),
+                          createElement("span", (time) => {
+                            time.className = "section-muted";
+                            time.textContent = formatStamp(logLine.timestamp);
+                          }),
+                        );
+                      }),
+                      createElement("p", (message) => {
+                        message.className = "system-status__log-message";
+                        message.textContent = logLine.message;
+                      }),
+                    );
+                  }),
+                );
+              }
+            }),
+          );
         }),
       );
     });

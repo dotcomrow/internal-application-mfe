@@ -541,13 +541,23 @@ button:disabled {
 }`,
 
   systemStatus: `.system-status-page {
+  --system-status-panel: color-mix(in srgb, var(--app-surface), var(--app-surface-2) 18%);
+  --system-status-panel-strong: color-mix(in srgb, var(--app-surface), var(--app-text) 3%);
+  --system-status-panel-soft: color-mix(in srgb, var(--app-surface-2), var(--app-surface) 36%);
+  --system-status-brand-soft: color-mix(in srgb, var(--app-brand-weak), var(--app-surface) 32%);
+  --system-status-brand-meter: color-mix(in srgb, var(--app-brand), var(--app-surface) 52%);
+  --system-status-success-meter: color-mix(in srgb, var(--app-success), var(--app-surface) 36%);
+  --system-status-warning-meter: color-mix(in srgb, var(--app-warning), var(--app-surface) 30%);
+  --system-status-danger-meter: color-mix(in srgb, var(--app-error), var(--app-surface) 28%);
+  --system-status-shadow: color-mix(in srgb, var(--app-text), transparent 88%);
+  --system-status-scrim: color-mix(in srgb, var(--app-text), transparent 42%);
   display: grid;
   gap: 0.78rem;
   padding: 0.7rem;
   border-radius: 22px;
   background:
     radial-gradient(circle at top left, color-mix(in srgb, var(--app-brand-weak), transparent 10%), transparent 36%),
-    linear-gradient(180deg, color-mix(in srgb, var(--app-surface), white 5%), var(--app-surface));
+    linear-gradient(180deg, var(--system-status-panel-strong), var(--app-surface));
   scroll-margin-bottom: calc(5.5rem + env(safe-area-inset-bottom));
 }
 .system-status__hero,
@@ -555,8 +565,8 @@ button:disabled {
 .system-status__detail-card {
   border: 1px solid var(--app-border);
   border-radius: 20px;
-  background: color-mix(in srgb, var(--app-surface), white 4%);
-  box-shadow: 0 12px 34px color-mix(in srgb, #000, transparent 90%);
+  background: var(--system-status-panel);
+  box-shadow: 0 12px 34px var(--system-status-shadow);
 }
 .system-status__hero {
   display: grid;
@@ -572,8 +582,15 @@ button:disabled {
   width: 8rem;
   height: 8rem;
   border-radius: 999px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--app-brand), transparent 42%), transparent 68%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--app-brand), transparent 48%), transparent 68%);
   pointer-events: none;
+}
+.system-status__back {
+  justify-self: start;
+  grid-column: 1 / -1;
+  min-height: 2.15rem;
+  position: relative;
+  z-index: 1;
 }
 .system-status__hero-copy,
 .system-status__detail-head > div {
@@ -613,12 +630,17 @@ button:disabled {
 .system-status__value-card {
   border: 1px solid var(--app-border);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--app-surface-2), var(--app-surface) 28%);
+  background: var(--system-status-panel-soft);
   padding: 0.68rem;
   display: grid;
   gap: 0.18rem;
   min-height: 4.75rem;
   overflow: hidden;
+}
+.system-status__value-card--meter {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--app-brand-weak), transparent 18%) var(--system-status-meter, 0%), transparent var(--system-status-meter, 0%)),
+    var(--system-status-panel-soft);
 }
 .system-status__value-card--success {
   border-color: color-mix(in srgb, var(--app-success), var(--app-border) 45%);
@@ -702,7 +724,7 @@ button:disabled {
 .system-status__system-card--active {
   border-color: var(--app-brand-strong);
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--app-brand-weak), white 42%), var(--app-surface));
+    linear-gradient(135deg, var(--system-status-brand-soft), var(--app-surface));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-brand-strong), transparent 40%);
 }
 .system-status__system-top {
@@ -740,7 +762,7 @@ button:disabled {
 .system-status__fact {
   border: 1px solid color-mix(in srgb, var(--app-border), transparent 18%);
   border-radius: 13px;
-  background: color-mix(in srgb, var(--app-surface-2), transparent 8%);
+  background: color-mix(in srgb, var(--system-status-panel-soft), transparent 8%);
   padding: 0.48rem;
   display: grid;
   gap: 0.1rem;
@@ -767,7 +789,7 @@ button:disabled {
 }
 .system-status__detail-card--open {
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--app-surface), white 5%), var(--app-surface));
+    linear-gradient(180deg, var(--system-status-panel-strong), var(--app-surface));
 }
 .system-status__facts {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -776,6 +798,34 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+.system-status__tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  gap: 0.42rem;
+  overflow-x: auto;
+  padding: 0.1rem 0 0.25rem;
+  scrollbar-width: none;
+}
+.system-status__tabs::-webkit-scrollbar {
+  display: none;
+}
+.system-status__tab {
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  background: var(--app-surface);
+  color: var(--app-muted);
+  min-height: 2.25rem;
+  padding: 0.42rem 0.72rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.system-status__tab--active {
+  border-color: var(--app-brand-strong);
+  background: var(--system-status-brand-soft);
+  color: var(--app-text);
 }
 .system-status__notice {
   margin: 0;
@@ -803,14 +853,18 @@ button:disabled {
 }
 .system-status__services-list,
 .system-status__ports-list,
-.system-status__log-list {
+.system-status__log-list,
+.system-status__storage-list,
+.system-status__log-sources {
   display: grid;
   gap: 0.46rem;
   min-height: 0;
 }
 .system-status__service-item,
 .system-status__port-row,
-.system-status__log-entry {
+.system-status__log-entry,
+.system-status__storage-card,
+.system-status__log-source {
   border: 1px solid var(--app-border);
   border-radius: 16px;
   background: var(--app-surface);
@@ -820,7 +874,52 @@ button:disabled {
 }
 .system-status__service-item--active {
   border-color: var(--app-brand-strong);
-  background: color-mix(in srgb, var(--app-brand-weak), white 42%);
+  background: var(--system-status-brand-soft);
+}
+.system-status__storage-card {
+  gap: 0.48rem;
+}
+.system-status__storage-card--success {
+  border-color: color-mix(in srgb, var(--app-success), var(--app-border) 45%);
+  --system-status-storage-meter: var(--system-status-success-meter);
+}
+.system-status__storage-card--warning {
+  border-color: color-mix(in srgb, var(--app-warning), var(--app-border) 35%);
+  --system-status-storage-meter: var(--system-status-warning-meter);
+}
+.system-status__storage-card--error {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 30%);
+  --system-status-storage-meter: var(--system-status-danger-meter);
+}
+.system-status__storage-top,
+.system-status__log-source {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.system-status__storage-top > div,
+.system-status__log-source > div {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+.system-status__storage-top strong,
+.system-status__log-source strong {
+  line-height: 1.15;
+  word-break: break-word;
+}
+.system-status__bar {
+  height: 0.55rem;
+  border-radius: 999px;
+  background:
+    linear-gradient(90deg, var(--system-status-storage-meter, var(--system-status-success-meter)) var(--system-status-meter, 0%), color-mix(in srgb, var(--app-border), transparent 35%) var(--system-status-meter, 0%));
+  overflow: hidden;
+}
+.system-status__storage-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.42rem;
 }
 .system-status__service-item-head,
 .system-status__port-line,
@@ -867,6 +966,9 @@ button:disabled {
   overflow-y: auto;
   padding-right: 0.1rem;
 }
+.system-status__log-list--dialog {
+  max-height: min(64svh, 38rem);
+}
 .system-status__log-entry--info {
   border-left: 4px solid var(--app-brand);
 }
@@ -889,6 +991,37 @@ button:disabled {
   font-size: 0.82rem;
   line-height: 1.34;
   word-break: break-word;
+}
+.system-status__log-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  align-items: end;
+  background: var(--system-status-scrim);
+  padding: 0.75rem;
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+}
+.system-status__log-dialog {
+  width: min(100%, 46rem);
+  max-height: min(86svh, 48rem);
+  margin: 0 auto;
+  border: 1px solid var(--app-border);
+  border-radius: 24px;
+  background: var(--app-surface);
+  box-shadow: 0 24px 80px color-mix(in srgb, var(--app-text), transparent 68%);
+  padding: 0.85rem;
+  display: grid;
+  gap: 0.7rem;
+}
+.system-status__log-dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+.system-status__log-dialog-head h3 {
+  margin: 0;
 }
 @media (min-width: 480px) {
   .system-status__summary-strip,
@@ -921,7 +1054,8 @@ button:disabled {
     min-height: 9rem;
   }
   .system-status__services-list,
-  .system-status__ports-list {
+  .system-status__ports-list,
+  .system-status__storage-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .system-status__log-list {
