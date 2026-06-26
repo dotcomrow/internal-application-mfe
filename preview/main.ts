@@ -499,6 +499,8 @@ const VM_STATS_HEALTH_CRITICAL_PERCENT = 90;
 const VM_STATS_MAX_PORT_LISTENERS = 128;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
+const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
+const SYSTEM_STATUS_SUMMARY_REFRESH_MS = 30_000;
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "auth-gateway-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "graphql-api";
@@ -1548,6 +1550,8 @@ let systemStatusDetailTab: SystemStatusDetailTab = "storage";
 let systemStatusLogDialogServiceId: string | null = null;
 let systemStatusLogsLoadingServiceId: string | null = null;
 let systemStatusLogsError: string | null = null;
+let systemStatusSummaryLoading = false;
+let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
@@ -3666,6 +3670,8 @@ function closeSystemStatusDetails(): void {
   systemStatusLogsLoadingServiceId = null;
   systemStatusLogsError = null;
   render();
+  ensureSystemStatusSummaryRefresh();
+  void loadSystemStatusSummaries();
 }
 
 function setActiveSystemStatusId(systemId: string): void {
@@ -3674,6 +3680,7 @@ function setActiveSystemStatusId(systemId: string): void {
     return;
   }
   systemStatusDetailsOpen = true;
+  stopSystemStatusSummaryRefresh();
   systemStatusDetailTab = "storage";
   systemStatusLogDialogServiceId = null;
   if (systemStatusSelectedId === systemId) {
@@ -3697,12 +3704,84 @@ function ensureSystemStatusSelectedFallback(): void {
   if (!systemStatusSelectedId && monitoredSystems.length > 0) {
     systemStatusSelectedId = monitoredSystems[0].id;
   }
-  if (systemStatusSelectedId && systemStatusBySystem[systemStatusSelectedId] === undefined) {
+  if (systemStatusDetailsOpen && systemStatusSelectedId && systemStatusBySystem[systemStatusSelectedId] === undefined) {
     void loadSystemStatusSnapshot(systemStatusSelectedId);
     return;
   }
-  if (systemStatusSelectedId && systemStatusBySystem[systemStatusSelectedId]) {
+  if (systemStatusDetailsOpen && systemStatusSelectedId && systemStatusBySystem[systemStatusSelectedId]) {
     syncSystemStatusSelectedService(systemStatusBySystem[systemStatusSelectedId]);
+  }
+}
+
+function stopSystemStatusSummaryRefresh(): void {
+  if (systemStatusSummaryRefreshHandle !== null) {
+    window.clearInterval(systemStatusSummaryRefreshHandle);
+    systemStatusSummaryRefreshHandle = null;
+  }
+}
+
+function ensureSystemStatusSummaryRefresh(): void {
+  if (systemStatusSummaryRefreshHandle !== null) {
+    return;
+  }
+  systemStatusSummaryRefreshHandle = window.setInterval(() => {
+    if (state.activeView === "system-status" && !systemStatusDetailsOpen) {
+      void loadSystemStatusSummaries();
+    } else {
+      stopSystemStatusSummaryRefresh();
+    }
+  }, SYSTEM_STATUS_SUMMARY_REFRESH_MS);
+}
+
+function mergeSystemStatusSummary(current: VmSystemStats | undefined, summary: VmSystemStats): VmSystemStats {
+  if (!current) {
+    return summary;
+  }
+  const merged: VmSystemStats = {
+    ...current,
+    ...summary,
+    dbSessions: current.dbSessions,
+    sshSessions: current.sshSessions,
+    processCount: current.processCount,
+    services: current.services,
+    listeningPorts: current.listeningPorts,
+    serviceLogs: current.serviceLogs,
+  };
+  return withVmStatsLoadedSections(
+    merged,
+    dedupePreserveOrder([...getVmStatsLoadedSections(current), ...getVmStatsLoadedSections(summary)]),
+  );
+}
+
+async function loadSystemStatusSummary(systemId: string): Promise<void> {
+  const headers = await buildVmStatsHeaders(true);
+  const endpoint = resolveVmStatsGraphQLEndpoint();
+  const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(
+    systemId,
+    SYSTEM_STATUS_SUMMARY_SECTIONS,
+    headers,
+    endpoint,
+    { detail: "summary", limit: 1 },
+  );
+  const summary = withVmStatsLoadedSections(
+    normalizeVmStatsSnapshot(snapshot, systemId),
+    splitVmStatsSections(SYSTEM_STATUS_SUMMARY_SECTIONS),
+  );
+  systemStatusBySystem[systemId] = mergeSystemStatusSummary(systemStatusBySystem[systemId], summary);
+}
+
+async function loadSystemStatusSummaries(): Promise<void> {
+  if (systemStatusSummaryLoading || monitoredSystems.length === 0 || systemStatusDetailsOpen) {
+    return;
+  }
+  systemStatusSummaryLoading = true;
+  try {
+    await Promise.all(monitoredSystems.map((system) => loadSystemStatusSummary(system.id)));
+  } catch (error) {
+    systemStatusError = error instanceof Error ? error.message : "Failed to load system summaries.";
+  } finally {
+    systemStatusSummaryLoading = false;
+    render();
   }
 }
 
@@ -3718,6 +3797,10 @@ async function loadSystemStatusCatalog(): Promise<void> {
     monitoredSystems = await vmMonitoringService.listSystems();
     systemStatusSystemsLoaded = true;
     ensureSystemStatusSelectedFallback();
+    if (!systemStatusDetailsOpen) {
+      ensureSystemStatusSummaryRefresh();
+      void loadSystemStatusSummaries();
+    }
   } catch (error) {
     systemStatusError = error instanceof Error ? error.message : "Failed to load monitored systems.";
   } finally {
@@ -6057,6 +6140,11 @@ function createSystemStatusPage(): HTMLElement {
   const loadedSections = getVmStatsLoadedSections(selectedSnapshot);
   const isLoading = systemStatusLoading || systemStatusSystemsLoading;
   const inDetailMode = systemStatusDetailsOpen && Boolean(selectedSystem);
+  if (inDetailMode) {
+    stopSystemStatusSummaryRefresh();
+  } else if (systemStatusSystemsLoaded) {
+    ensureSystemStatusSummaryRefresh();
+  }
   const isCritical = selectedSnapshot?.status === "critical";
   const isWarning = selectedSnapshot?.status === "warning";
   const storageUsedPercent = getDisplayStorageUsedPercent(selectedSnapshot);
@@ -6108,10 +6196,10 @@ function createSystemStatusPage(): HTMLElement {
                 createElement("button", (button) => {
                   button.type = "button";
                   button.className = "secondary system-status__refresh";
-                  button.textContent = systemStatusSystemsLoading ? "Refreshing..." : "Refresh list";
-                  button.disabled = systemStatusSystemsLoading;
+                  button.textContent = systemStatusSummaryLoading ? "Refreshing..." : "Refresh summaries";
+                  button.disabled = systemStatusSummaryLoading || systemStatusSystemsLoading;
                   button.addEventListener("click", () => {
-                    void loadSystemStatusCatalog();
+                    void loadSystemStatusSummaries();
                   });
                 }),
               );
@@ -6142,6 +6230,7 @@ function createSystemStatusPage(): HTMLElement {
                 }),
               );
             }),
+            createMetricLegend(),
             createElement("div", (cards) => {
               cards.className = "system-status__system-cards";
 
@@ -6158,8 +6247,6 @@ function createSystemStatusPage(): HTMLElement {
 
               for (const system of systems) {
                 const snapshot = systemStatusBySystem[system.id] ?? null;
-                const sections = getVmSystemProfileSections(system);
-                const returnedSections = countVmStatsReturnedProfileSections(snapshot, sections);
                 const endpointSummary = getVmSystemEndpointSummary(system);
                 const cardCpuPercent = getDisplayPercent(snapshot?.cpuPercent);
                 const cardMemoryPercent = getDisplayPercent(snapshot?.memoryPercent);
@@ -6205,17 +6292,19 @@ function createSystemStatusPage(): HTMLElement {
                       createElement("div", (quickStats) => {
                         quickStats.className = "system-status__mini-stats";
                         quickStats.append(
-                          createMiniStat("CPU", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardCpuPercent))),
-                          createMiniStat("Mem", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardMemoryPercent))),
-                          createMiniStat("Disk", formatVmStatsLoadedValue(snapshot, ["storage"], formatPercentValue(cardStoragePercent))),
-                          createMiniStat("DB", formatVmStatsLoadedValue(snapshot, ["sessions", "sessions:db"], `${snapshot?.dbSessions ?? 0}`)),
+                          createMiniStat("CPU", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardCpuPercent)), metricTone(cardCpuPercent)),
+                          createMiniStat("Mem", formatVmStatsLoadedValue(snapshot, ["quick"], formatPercentValue(cardMemoryPercent)), metricTone(cardMemoryPercent)),
+                          createMiniStat("Disk", formatVmStatsLoadedValue(snapshot, ["storage"], formatPercentValue(cardStoragePercent)), metricTone(cardStoragePercent)),
+                          createMiniStat("Load", formatVmStatsLoadedValue(snapshot, ["quick"], `${snapshot?.loadAverage ?? 0}`)),
                         );
                       }),
                       createElement("span", (meta) => {
                         meta.className = "system-status__system-foot";
-                        meta.textContent = sections.length > 0
-                          ? `${returnedSections}/${sections.length} sections returned`
-                          : "Open details";
+                        meta.textContent = snapshot
+                          ? `Updated ${formatStamp(snapshot.collectedAt)}`
+                          : systemStatusSummaryLoading
+                            ? "Loading summary"
+                            : "Open details";
                       }),
                     );
                   }),
@@ -6621,15 +6710,41 @@ function createSystemStatusPage(): HTMLElement {
     });
   }
 
-  function createMiniStat(label: string, value: string): HTMLElement {
+  function createMiniStat(label: string, value: string, tone: "error" | "warning" | "success" | "neutral" = "neutral"): HTMLElement {
     return createElement("span", (item) => {
-      item.className = "system-status__mini-stat";
+      item.className = `system-status__mini-stat system-status__mini-stat--${tone}`;
       item.append(
         createElement("span", (itemLabel) => {
           itemLabel.textContent = label;
         }),
         createElement("strong", (itemValue) => {
           itemValue.textContent = value;
+        }),
+      );
+    });
+  }
+
+  function createMetricLegend(): HTMLElement {
+    return createElement("div", (legend) => {
+      legend.className = "system-status__legend";
+      legend.setAttribute("aria-label", "Metric threshold legend");
+      legend.append(
+        createLegendItem("Good", `< ${VM_STATS_HEALTH_WARNING_PERCENT}%`, "success"),
+        createLegendItem("Caution", `${VM_STATS_HEALTH_WARNING_PERCENT}-${VM_STATS_HEALTH_CRITICAL_PERCENT - 1}%`, "warning"),
+        createLegendItem("Critical", `>= ${VM_STATS_HEALTH_CRITICAL_PERCENT}%`, "error"),
+      );
+    });
+  }
+
+  function createLegendItem(label: string, value: string, tone: "success" | "warning" | "error"): HTMLElement {
+    return createElement("span", (item) => {
+      item.className = `system-status__legend-item system-status__legend-item--${tone}`;
+      item.append(
+        createElement("span", (dot) => {
+          dot.className = "system-status__legend-dot";
+        }),
+        createElement("span", (text) => {
+          text.textContent = `${label} ${value}`;
         }),
       );
     });
