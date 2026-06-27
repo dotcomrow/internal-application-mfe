@@ -141,7 +141,7 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
   - optional `vmStats` token exchange for systems action/authenticated routes:
     - `vmStats.tokenExchangePath` (defaults to `/v1/auth/token-exchange`)
     - `vmStats.tokenExchangeUrl` (absolute override URL for token exchange)
-    - `vmStats.tokenExchangeAppSlug` (app slug sent to exchange service for Hasura claims)
+    - `vmStats.tokenExchangeAppSlug` (optional auth-gateway app slug sent to the token-exchange service for Hasura claims; leave empty to use the shell auth app slug)
 
 `async.requestChannel`, `async.responseChannel`, and `async.correlationIdPath` are consumed by this example MFE and injected into submit/stream template variables and emitted events.
 

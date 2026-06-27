@@ -31,7 +31,7 @@
     ],
     "tokenExchangeUrl": "",
     "tokenExchangePath": "/v1/auth/token-exchange",
-    "tokenExchangeAppSlug": "auth-gateway-exchange",
+    "tokenExchangeAppSlug": "",
     "tokenExchangeRequestedAudience": "graphql-api",
     "tokenExchangeRequestedScope": "",
     "requestTimeoutMs": 120000,

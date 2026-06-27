@@ -541,7 +541,7 @@ const VM_STATS_LOGS_SECTION = "logs";
 const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
 const SYSTEM_STATUS_SUMMARY_REFRESH_MS = 30_000;
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
-const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "auth-gateway-exchange";
+const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "graphql-api";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 type VmStatsTokenExchangeConfig = {
@@ -563,7 +563,7 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   useGraphql: true,
   tokenExchangeUrl: "",
   tokenExchangePath: VM_STATS_TOKEN_EXCHANGE_PATH,
-  tokenExchangeAppSlug: VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG,
+  tokenExchangeAppSlug: "",
   tokenExchangeRequestedAudience: VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE,
   tokenExchangeRequestedScope: "",
 };
