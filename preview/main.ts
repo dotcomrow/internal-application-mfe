@@ -2916,8 +2916,8 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
       if (!protocol) {
         return [];
       }
-      const localPort = asPositiveIntegerValue(local.port, 0);
-      const peerPort = asPositiveIntegerValue(peer.port, 0);
+      const localPort = Math.max(0, Math.trunc(firstVmStatsNumber([local.port]) ?? 0));
+      const peerPort = Math.max(0, Math.trunc(firstVmStatsNumber([peer.port]) ?? 0));
       const port = localPort || peerPort;
       if (!port) {
         return [];
@@ -2934,7 +2934,7 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
           localAddress,
           port,
           processName: asString(processRecord.name, asString(processRecord.command, processRows.length > 0 ? "process" : "unreported")),
-          pid: asPositiveIntegerValue(processRecord.pid, 0),
+          pid: Math.max(0, Math.trunc(firstVmStatsNumber([processRecord.pid]) ?? 0)),
           serviceId: "",
           description: asString(record.description, processRows.length > 0 ? "" : "No owning process returned by listener collector."),
         };
@@ -2964,6 +2964,40 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
 
   snapshot.status = deriveVmStatsStatusFromSnapshot(snapshot);
   return snapshot;
+}
+
+function mergeVmStatsSnapshotWithActionResult(
+  snapshot: VmStatsSnapshot,
+  source: Record<string, unknown> | null,
+  systemId: string,
+): VmStatsSnapshot {
+  if (!source) {
+    return snapshot;
+  }
+  const fallback = buildVmStatsSnapshotFromActionResult(source, systemId);
+  if (!fallback) {
+    return snapshot;
+  }
+  const merged: VmStatsSnapshot = {
+    ...fallback,
+    ...snapshot,
+  };
+  if (asArray(snapshot.listeningPorts).length === 0 && asArray(fallback.listeningPorts).length > 0) {
+    merged.listeningPorts = fallback.listeningPorts;
+  }
+  if (asArray(snapshot.storageMounts).length === 0 && asArray(fallback.storageMounts).length > 0) {
+    merged.storageMounts = fallback.storageMounts;
+  }
+  if (asArray(snapshot.storageInventory).length === 0 && asArray(fallback.storageInventory).length > 0) {
+    merged.storageInventory = fallback.storageInventory;
+  }
+  if (asArray(snapshot.services).length === 0 && asArray(fallback.services).length > 0) {
+    merged.services = fallback.services;
+  }
+  if (asArray(snapshot.processes).length === 0 && asArray(fallback.processes).length > 0) {
+    merged.processes = fallback.processes;
+  }
+  return merged;
 }
 
 function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: string): VmSystemStats {
@@ -3303,7 +3337,7 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
       }
 
       discoveredVmStatsHasuraActionName = actionName;
-      return snapshot as VmStatsSnapshot;
+      return mergeVmStatsSnapshotWithActionResult(snapshot as VmStatsSnapshot, resolved, systemId);
     } catch (error) {
       if (error instanceof Error) {
         lastErrorMessage = error.message;
@@ -3361,7 +3395,7 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
           }
           throw new Error(`Discovered GraphQL action ${discoveredName} returned payload without snapshot.`);
         }
-        return snapshot as VmStatsSnapshot;
+        return mergeVmStatsSnapshotWithActionResult(snapshot as VmStatsSnapshot, resolved, systemId);
       }
     } catch (error) {
       if (error instanceof Error) {
