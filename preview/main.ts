@@ -183,6 +183,13 @@ interface VmProcessInfo {
   elapsed: string;
 }
 
+interface VmLogFile {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
 interface VmStorageMount {
   filesystem: string;
   mountpoint: string;
@@ -229,6 +236,8 @@ interface VmSystemStats {
   storageInventory: VmStorageInventoryMount[];
   services: VmSystemService[];
   listeningPorts: VmListeningPort[];
+  logFiles: VmLogFile[];
+  logFileContents: Record<string, VmServiceLogLine[]>;
   serviceLogs: Record<string, VmServiceLogLine[]>;
   uptimeHours: number;
 }
@@ -374,6 +383,8 @@ type VmStatsSnapshot = {
   storageInventory?: VmStorageInventoryMount[];
   services?: VmSystemService[];
   listeningPorts?: VmListeningPort[];
+  logFiles?: VmLogFile[];
+  logFileContents?: Record<string, VmServiceLogLine[]>;
   serviceLogs?: Record<string, VmServiceLogLine[]>;
   uptimeHours?: number;
 };
@@ -723,6 +734,8 @@ const SYSTEM_STATUS_BASELINE_STATS: Record<string, Omit<VmSystemStats, "systemId
     storageInventory: [],
     services: ORACLE_CLOUD_SERVICES,
     listeningPorts: ORACLE_CLOUD_LISTENING_PORTS,
+    logFiles: [],
+    logFileContents: {},
     serviceLogs: ORACLE_CLOUD_SERVICE_LOGS,
     uptimeHours: 2_136,
   },
@@ -799,6 +812,8 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
       storageMounts: [],
       services: [],
       listeningPorts: [],
+      logFiles: [],
+      logFileContents: {},
       serviceLogs: {},
       uptimeHours: 2_136,
     };
@@ -826,6 +841,8 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
     storageInventory: [],
     services: snapshot.services.map((service) => ({ ...service })),
     listeningPorts: snapshot.listeningPorts.map((entry) => ({ ...entry })),
+    logFiles: snapshot.logFiles?.map((entry) => ({ ...entry })) ?? [],
+    logFileContents: {},
     serviceLogs: Object.fromEntries(
       Object.entries(snapshot.serviceLogs).map(([serviceId, entries]) => [
         serviceId,
@@ -1578,8 +1595,11 @@ let systemStatusSelectedServiceId: string | null = null;
 let systemStatusDetailsOpen = false;
 let systemStatusDetailTab: SystemStatusDetailTab = "storage";
 let systemStatusLogDialogServiceId: string | null = null;
+let systemStatusLogFileDialogPath: string | null = null;
 let systemStatusLogsLoadingServiceId: string | null = null;
+let systemStatusLogFileLoadingPath: string | null = null;
 let systemStatusLogsError: string | null = null;
+let systemStatusLogFileError: string | null = null;
 let systemStatusSummaryLoading = false;
 let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
@@ -2517,6 +2537,23 @@ function normalizeVmServiceLogLine(raw: unknown): VmServiceLogLine {
   };
 }
 
+function normalizeVmLogFile(raw: unknown): VmLogFile | null {
+  const source = asRecord(raw);
+  if (!source) {
+    return null;
+  }
+  const path = asString(source.path, asString(source.file));
+  if (!path || !path.startsWith("/var/log/")) {
+    return null;
+  }
+  return {
+    path,
+    name: asString(source.name, path.replace(/^\/var\/log\//, "")),
+    sizeBytes: Math.max(0, firstVmStatsNumber([source.sizeBytes, source.size_bytes, source.size]) ?? 0),
+    modifiedAt: asString(source.modifiedAt, asString(source.modified_at, "")),
+  };
+}
+
 function normalizeVmStatsSectionDefinition(raw: unknown): VmStatsSectionDefinition | null {
   const source = asRecord(raw);
   if (!source) {
@@ -2809,6 +2846,7 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
   const ports = getVmStatsCollectorPayload(source, "ports");
   const sessions = getVmStatsCollectorPayload(source, "sessions");
   const logs = getVmStatsCollectorPayload(source, "service_logs");
+  const logFiles = getVmStatsCollectorPayload(source, "log_files");
   const snapshot: VmStatsSnapshot = {
     system_id: systemId,
     systemId,
@@ -2976,6 +3014,21 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     }
   }
 
+  if (logFiles) {
+    const files = asArray(logFiles.files)
+      .map(normalizeVmLogFile)
+      .filter((file): file is VmLogFile => Boolean(file));
+    if (files.length > 0) {
+      snapshot.logFiles = files;
+    }
+    const file = asString(logFiles.file);
+    if (file) {
+      snapshot.logFileContents = {
+        [file]: asArray(logFiles.logs).map(normalizeVmServiceLogLine),
+      };
+    }
+  }
+
   snapshot.status = deriveVmStatsStatusFromSnapshot(snapshot);
   return snapshot;
 }
@@ -3010,6 +3063,18 @@ function mergeVmStatsSnapshotWithActionResult(
   }
   if (asArray(snapshot.processes).length === 0 && asArray(fallback.processes).length > 0) {
     merged.processes = fallback.processes;
+  }
+  if (!snapshot.sshSessions && fallback.sshSessions) {
+    merged.sshSessions = fallback.sshSessions;
+  }
+  if (!snapshot.dbSessions && fallback.dbSessions) {
+    merged.dbSessions = fallback.dbSessions;
+  }
+  if (asArray(snapshot.logFiles).length === 0 && asArray(fallback.logFiles).length > 0) {
+    merged.logFiles = fallback.logFiles;
+  }
+  if (Object.keys(asRecord(snapshot.logFileContents) ?? {}).length === 0 && Object.keys(asRecord(fallback.logFileContents) ?? {}).length > 0) {
+    merged.logFileContents = fallback.logFileContents;
   }
   return merged;
 }
@@ -3062,6 +3127,15 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
       .map((entry) => normalizeVmServiceLogLine(entry));
     serviceLogs[asString(serviceId, createId("svc"))] = entries;
   });
+  const logFileContentsRecord = asRecord(snapshot.logFileContents) ?? {};
+  const logFileContents: Record<string, VmServiceLogLine[]> = {};
+  Object.entries(logFileContentsRecord).forEach(([filePath, rawEntries]) => {
+    const path = asString(filePath);
+    if (!path) {
+      return;
+    }
+    logFileContents[path] = asArray(rawEntries).map((entry) => normalizeVmServiceLogLine(entry));
+  });
 
   return {
     systemId: asString(snapshot.systemId, asString(snapshot.system_id, systemIdFallback)),
@@ -3095,6 +3169,8 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     listeningPorts: asArray(snapshot.listeningPorts)
       .map(normalizeVmListeningPort)
       .slice(0, VM_STATS_MAX_PORT_LISTENERS),
+    logFiles: asArray(snapshot.logFiles).map(normalizeVmLogFile).filter((entry): entry is VmLogFile => Boolean(entry)),
+    logFileContents,
     serviceLogs,
     uptimeHours,
   };
@@ -3254,6 +3330,15 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
           ...(merged.serviceLogs ?? {}),
           ...snapshot.serviceLogs,
         };
+      }
+      if (snapshot.logFileContents) {
+        merged.logFileContents = {
+          ...(merged.logFileContents ?? {}),
+          ...snapshot.logFileContents,
+        };
+      }
+      if (snapshot.logFiles) {
+        merged.logFiles = snapshot.logFiles;
       }
       continue;
     }
@@ -3861,9 +3946,18 @@ function inferVmStatsLogUnitFallback(service: VmSystemService | undefined): stri
 function openSystemStatusLogDialog(serviceId: string): void {
   systemStatusSelectedServiceId = serviceId;
   systemStatusLogDialogServiceId = serviceId;
+  systemStatusLogFileDialogPath = null;
   systemStatusLogsError = null;
   render();
   void loadSystemStatusServiceLogs(serviceId);
+}
+
+function openSystemStatusLogFileDialog(filePath: string): void {
+  systemStatusLogFileDialogPath = filePath;
+  systemStatusLogDialogServiceId = null;
+  systemStatusLogFileError = null;
+  render();
+  void loadSystemStatusLogFile(filePath);
 }
 
 function closeSystemStatusLogDialog(): void {
@@ -3871,11 +3965,19 @@ function closeSystemStatusLogDialog(): void {
   render();
 }
 
+function closeSystemStatusLogFileDialog(): void {
+  systemStatusLogFileDialogPath = null;
+  render();
+}
+
 function closeSystemStatusDetails(): void {
   systemStatusDetailsOpen = false;
   systemStatusLogDialogServiceId = null;
+  systemStatusLogFileDialogPath = null;
   systemStatusLogsLoadingServiceId = null;
+  systemStatusLogFileLoadingPath = null;
   systemStatusLogsError = null;
+  systemStatusLogFileError = null;
   render();
   ensureSystemStatusSummaryRefresh();
   void loadSystemStatusSummaries();
@@ -3890,6 +3992,7 @@ function setActiveSystemStatusId(systemId: string): void {
   stopSystemStatusSummaryRefresh();
   systemStatusDetailTab = "storage";
   systemStatusLogDialogServiceId = null;
+  systemStatusLogFileDialogPath = null;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
     void loadSystemStatusSnapshot(systemId);
@@ -3954,6 +4057,8 @@ function mergeSystemStatusSummary(current: VmSystemStats | undefined, summary: V
     storageInventory: summary.storageInventory.length > 0 ? summary.storageInventory : current.storageInventory,
     services: current.services,
     listeningPorts: current.listeningPorts,
+    logFiles: summary.logFiles.length > 0 ? summary.logFiles : current.logFiles,
+    logFileContents: current.logFileContents,
     serviceLogs: current.serviceLogs,
   };
   return withVmStatsLoadedSections(
@@ -3973,7 +4078,7 @@ function getSystemStatusDetailTabSections(tab: SystemStatusDetailTab): string[] 
     return ["ports"];
   }
   if (tab === "logs") {
-    return ["services"];
+    return [VM_STATS_LOGS_SECTION];
   }
   return [];
 }
@@ -3998,6 +4103,9 @@ function hasSystemStatusSectionData(snapshot: VmSystemStats | undefined, section
   }
   if (normalized === "ports") {
     return snapshot.listeningPorts.length > 0;
+  }
+  if (normalized === VM_STATS_LOGS_SECTION) {
+    return snapshot.logFiles.length > 0;
   }
   return true;
 }
@@ -4064,6 +4172,18 @@ function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, upd
 
   if (normalizedSections.includes("ports")) {
     merged.listeningPorts = update.listeningPorts;
+  }
+
+  if (normalizedSections.includes(VM_STATS_LOGS_SECTION)) {
+    merged.logFiles = update.logFiles.length > 0 ? update.logFiles : current.logFiles;
+    merged.logFileContents = {
+      ...current.logFileContents,
+      ...update.logFileContents,
+    };
+    merged.serviceLogs = {
+      ...current.serviceLogs,
+      ...update.serviceLogs,
+    };
   }
 
   return withVmStatsLoadedSections(
@@ -4221,6 +4341,40 @@ async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
     systemStatusLogsError = error instanceof Error ? error.message : "Failed to load service logs.";
   } finally {
     systemStatusLogsLoadingServiceId = null;
+    render();
+  }
+}
+
+async function loadSystemStatusLogFile(filePath: string): Promise<void> {
+  const systemId = systemStatusSelectedId;
+  if (!systemId || systemStatusLogFileLoadingPath === filePath) {
+    return;
+  }
+
+  systemStatusLogFileLoadingPath = filePath;
+  systemStatusLogFileError = null;
+  render();
+
+  try {
+    const headers = await buildVmStatsHeaders(true);
+    const endpoint = resolveVmStatsGraphQLEndpoint();
+    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(
+      systemId,
+      VM_STATS_LOGS_SECTION,
+      headers,
+      endpoint,
+      { file: filePath, lines: 300 },
+    );
+    const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
+    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
+      systemStatusBySystem[systemId],
+      normalized,
+      [VM_STATS_LOGS_SECTION],
+    );
+  } catch (error) {
+    systemStatusLogFileError = error instanceof Error ? error.message : "Failed to load log file.";
+  } finally {
+    systemStatusLogFileLoadingPath = null;
     render();
   }
 }
@@ -6869,6 +7023,10 @@ function createSystemStatusPage(): HTMLElement {
     if (logDialog) {
       section.append(logDialog);
     }
+    const logFileDialog = createLogFileDialog();
+    if (logFileDialog) {
+      section.append(logFileDialog);
+    }
   });
 
   function metricTone(value: number | undefined): "error" | "warning" | "success" | "neutral" {
@@ -6974,6 +7132,21 @@ function createSystemStatusPage(): HTMLElement {
   function formatProcessPercent(value: number): string {
     const rounded = Math.abs(value) < 10 ? Math.round(value * 10) / 10 : Math.round(value);
     return `${rounded}%`;
+  }
+
+  function formatBytes(value: number): string {
+    if (!Number.isFinite(value) || value <= 0) {
+      return "0 B";
+    }
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let size = value;
+    let unitIndex = 0;
+    while (size >= 1024 && unitIndex < units.length - 1) {
+      size /= 1024;
+      unitIndex += 1;
+    }
+    const rounded = size < 10 && unitIndex > 0 ? Math.round(size * 10) / 10 : Math.round(size);
+    return `${rounded} ${units[unitIndex]}`;
   }
 
   function parsePercentText(value: string): number | null {
@@ -7462,20 +7635,26 @@ function createSystemStatusPage(): HTMLElement {
       logSection.append(
         createElement("h4", (title) => {
           title.className = "system-status__subsection-title";
-          title.textContent = "Service logs";
+          title.textContent = "/var/log files";
         }),
         createElement("div", (sourceList) => {
           sourceList.className = "system-status__log-sources";
-          const services = selectedSnapshot?.services ?? [];
-          if (services.length === 0) {
-            sourceList.append(createInlineNotice("Service data is required before logs can be selected."));
+          const files = selectedSnapshot?.logFiles ?? [];
+          if (files.length === 0) {
+            sourceList.append(
+              createInlineNotice(
+                selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, VM_STATS_LOGS_SECTION)
+                  ? "No /var/log files were returned."
+                  : "Log file inventory is still loading.",
+              ),
+            );
             return;
           }
 
-          for (const service of services) {
-            const hasLogResult = hasServiceLogResult(service);
-            const entries = hasLogResult ? getServiceLogEntries(service) : [];
-            const isLoadingLogs = isServiceLogLoading(service);
+          for (const file of files) {
+            const entries = selectedSnapshot?.logFileContents[file.path] ?? [];
+            const hasLogResult = Object.prototype.hasOwnProperty.call(selectedSnapshot?.logFileContents ?? {}, file.path);
+            const isLoadingLogs = systemStatusLogFileLoadingPath === file.path;
             sourceList.append(
               createElement("article", (source) => {
                 source.className = "system-status__log-source";
@@ -7483,17 +7662,17 @@ function createSystemStatusPage(): HTMLElement {
                   createElement("div", (copy) => {
                     copy.append(
                       createElement("strong", (name) => {
-                        name.textContent = service.name;
+                        name.textContent = file.name;
                       }),
                       createElement("p", (meta) => {
                         meta.className = "section-muted";
                         meta.textContent = isLoadingLogs
-                          ? "Loading logs..."
+                          ? "Loading file..."
                           : hasLogResult
                             ? entries.length > 0
                               ? `${entries.length} log entr${entries.length === 1 ? "y" : "ies"} returned`
-                              : "No log entries returned"
-                            : "Open to load logs";
+                              : "No lines returned"
+                            : `${formatBytes(file.sizeBytes)}${file.modifiedAt ? ` · ${formatStamp(file.modifiedAt)}` : ""}`;
                       }),
                     );
                   }),
@@ -7503,13 +7682,102 @@ function createSystemStatusPage(): HTMLElement {
                     button.textContent = hasLogResult ? "Refresh" : "Open";
                     button.disabled = isLoadingLogs;
                     button.addEventListener("click", () => {
-                      openSystemStatusLogDialog(service.id);
+                      openSystemStatusLogFileDialog(file.path);
                     });
                   }),
                 );
               }),
             );
           }
+        }),
+      );
+    });
+  }
+
+  function createLogFileDialog(): HTMLElement | null {
+    if (!systemStatusLogFileDialogPath || !selectedSnapshot) {
+      return null;
+    }
+    const filePath = systemStatusLogFileDialogPath;
+    const file = selectedSnapshot.logFiles.find((entry) => entry.path === filePath) ?? {
+      path: filePath,
+      name: filePath.replace(/^\/var\/log\//, ""),
+      sizeBytes: 0,
+      modifiedAt: "",
+    };
+    const logs = selectedSnapshot.logFileContents[filePath] ?? [];
+    const logsLoading = systemStatusLogFileLoadingPath === filePath;
+    return createElement("div", (backdrop) => {
+      backdrop.className = "system-status__log-dialog-backdrop";
+      backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) {
+          closeSystemStatusLogFileDialog();
+        }
+      });
+      backdrop.append(
+        createElement("article", (dialog) => {
+          dialog.className = "system-status__log-dialog";
+          dialog.setAttribute("role", "dialog");
+          dialog.setAttribute("aria-modal", "true");
+          dialog.setAttribute("aria-label", `Log file ${file.name}`);
+          dialog.append(
+            createElement("div", (head) => {
+              head.className = "system-status__log-dialog-head";
+              head.append(
+                createElement("div", (copy) => {
+                  copy.append(
+                    createElement("span", (eyebrow) => {
+                      eyebrow.className = "system-status__eyebrow";
+                      eyebrow.textContent = "/var/log";
+                    }),
+                    createElement("h3", (title) => {
+                      title.textContent = file.name;
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "section-muted";
+                      meta.textContent = `${file.path}${file.sizeBytes ? ` · ${formatBytes(file.sizeBytes)}` : ""}`;
+                    }),
+                  );
+                }),
+                createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary";
+                  button.textContent = "Close";
+                  button.addEventListener("click", () => {
+                    closeSystemStatusLogFileDialog();
+                  });
+                }),
+              );
+            }),
+            createElement("div", (logList) => {
+              logList.className = "system-status__log-list system-status__log-list--dialog";
+              if (systemStatusLogFileError && systemStatusLogFileDialogPath === filePath) {
+                logList.append(createInlineNotice(`Unable to load log file: ${systemStatusLogFileError}`, "error"));
+              }
+              if (logsLoading) {
+                logList.append(createInlineNotice("Loading log file..."));
+              }
+              if (logs.length === 0) {
+                if (!logsLoading) {
+                  logList.append(createInlineNotice("No lines were returned for this log file."));
+                }
+                return;
+              }
+              for (const logLine of logs) {
+                logList.append(
+                  createElement("article", (entry) => {
+                    entry.className = "system-status__log-entry system-status__log-entry--info";
+                    entry.append(
+                      createElement("p", (message) => {
+                        message.className = "system-status__log-message";
+                        message.textContent = logLine.message;
+                      }),
+                    );
+                  }),
+                );
+              }
+            }),
+          );
         }),
       );
     });
