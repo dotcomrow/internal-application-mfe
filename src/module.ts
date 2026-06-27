@@ -214,6 +214,14 @@ function firstNonEmpty(...values: string[]): string {
   return "";
 }
 
+function normalizeAuthTokenValue(value: unknown): string {
+  const normalized = asString(value).trim();
+  if (normalized.toLowerCase().startsWith("bearer ")) {
+    return normalized.slice("bearer ".length).trim();
+  }
+  return normalized;
+}
+
 function pickObject(record: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   for (const key of keys) {
     const value = asRecord(record[key]);
@@ -523,8 +531,7 @@ function readTokenFromStorage(): string {
     }
     for (const key of RUNTIME_TOKEN_STORAGE_KEYS) {
       try {
-        const value = storage.getItem(key);
-        const normalized = asString(value).trim();
+        const normalized = normalizeAuthTokenValue(storage.getItem(key));
         if (normalized) {
           return normalized;
         }
@@ -564,7 +571,7 @@ function readGraphqlFromWindow(): RuntimeGraphqlConfig {
       return "";
     }
     try {
-      return asString(getter()).trim();
+      return normalizeAuthTokenValue(getter());
     } catch {
       return "";
     }
@@ -575,9 +582,9 @@ function readGraphqlFromWindow(): RuntimeGraphqlConfig {
     wsUrl: asString(runtimeGraphql.wsUrl).trim(),
     authToken:
       firstNonEmpty(
-        asString(runtimeGraphql.authToken),
         authTokenFromGetter,
-        asString(globalAuth.accessToken),
+        normalizeAuthTokenValue(globalAuth.accessToken),
+        normalizeAuthTokenValue(runtimeGraphql.authToken),
       ) || readTokenFromStorage(),
   };
 }

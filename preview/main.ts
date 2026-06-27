@@ -870,16 +870,24 @@ function firstNonEmptyValue(values: unknown[]): string {
   return "";
 }
 
+function normalizeAuthTokenValue(value: unknown): string {
+  const normalized = asString(value).trim();
+  if (normalized.toLowerCase().startsWith("bearer ")) {
+    return normalized.slice("bearer ".length).trim();
+  }
+  return normalized;
+}
+
 function readAuthTokenFromRecord(value: unknown): string {
   const record = asRecord(value);
   if (!record) {
     return "";
   }
   return firstNonEmptyValue([
-    asString(record.accessToken),
-    asString(record.token),
-    asString(record.authToken),
-    asString(record.access_token),
+    normalizeAuthTokenValue(record.accessToken),
+    normalizeAuthTokenValue(record.token),
+    normalizeAuthTokenValue(record.authToken),
+    normalizeAuthTokenValue(record.access_token),
   ]);
 }
 
@@ -1682,7 +1690,7 @@ function readShellGraphqlAuthToken(): string {
   };
   const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
   const runtimeGraphql = asRecord(shellRuntime?.graphql);
-  return asString(runtimeGraphql?.authToken);
+  return normalizeAuthTokenValue(runtimeGraphql?.authToken);
 }
 
 function parseJwtPayload(token: string): Record<string, unknown> {
@@ -4596,7 +4604,7 @@ function readTokenFromStorage(store: Storage | null | undefined): string {
 
   for (const key of SHELL_AUTH_TOKEN_STORAGE_KEYS) {
     try {
-      const value = asString(store.getItem(key));
+      const value = normalizeAuthTokenValue(store.getItem(key));
       if (value) {
         return value;
       }
@@ -4709,60 +4717,55 @@ function readShellAuthToken(): string {
   const runtimeAuthConfig = asRecord(runtimeAuth?.config);
   const runtimeAuthApiConfig = asRecord(runtimeAuthApi?.config);
 
-  const runtimeAccessToken = asString(runtimeAuth?.accessToken);
-  if (runtimeAccessToken) {
-    return runtimeAccessToken;
-  }
-
-  const runtimeGraphqlToken = asString(runtimeGraphql?.authToken);
-  if (runtimeGraphqlToken) {
-    return runtimeGraphqlToken;
-  }
-
   if (shellAuth) {
-    const authConfigToken = readAuthTokenFromRecord(authConfig);
-    if (authConfigToken) {
-      return authConfigToken;
+    const dynamicToken = normalizeAuthTokenValue(safeCallString(shellAuth.getAccessToken, shellAuth));
+    if (dynamicToken) {
+      return dynamicToken;
     }
-
-    const authConfigStateToken = readAuthTokenFromRecord(asRecord(authConfig?.state));
-    if (authConfigStateToken) {
-      return authConfigStateToken;
-    }
-
     const authStateToken = readAuthTokenFromRecord(safeCallValue(shellAuth.getState, shellAuth));
     if (authStateToken) {
       return authStateToken;
     }
-
-    const dynamicToken = safeCallString(shellAuth.getAccessToken, shellAuth);
-    if (dynamicToken) {
-      return dynamicToken;
+    const authConfigStateToken = readAuthTokenFromRecord(asRecord(authConfig?.state));
+    if (authConfigStateToken) {
+      return authConfigStateToken;
     }
-
-    const staticToken = asString(shellAuth.accessToken);
+    const authConfigToken = readAuthTokenFromRecord(authConfig);
+    if (authConfigToken) {
+      return authConfigToken;
+    }
+    const staticToken = normalizeAuthTokenValue(shellAuth.accessToken);
     if (staticToken) {
       return staticToken;
     }
   }
 
   if (runtimeAuthApi) {
-    const apiDynamicToken = safeCallString(runtimeAuthApi.getAccessToken, runtimeAuthApi);
+    const apiDynamicToken = normalizeAuthTokenValue(safeCallString(runtimeAuthApi.getAccessToken, runtimeAuthApi));
     if (apiDynamicToken) {
       return apiDynamicToken;
     }
-
-    const apiStaticToken = asString(runtimeAuthApi.accessToken);
+    const apiStaticToken = normalizeAuthTokenValue(runtimeAuthApi.accessToken);
     if (apiStaticToken) {
       return apiStaticToken;
     }
   }
 
+  const runtimeAccessToken = normalizeAuthTokenValue(runtimeAuth?.accessToken);
+  if (runtimeAccessToken) {
+    return runtimeAccessToken;
+  }
+
+  const runtimeGraphqlToken = normalizeAuthTokenValue(runtimeGraphql?.authToken);
+  if (runtimeGraphqlToken) {
+    return runtimeGraphqlToken;
+  }
+
   const authConfigFallbackToken = firstNonEmptyValue([
-    asString(runtimeAuthConfig?.accessToken),
-    asString(runtimeAuthApiConfig?.accessToken),
-    asString(runtimeAuthConfig?.token),
-    asString(runtimeAuthApiConfig?.token),
+    normalizeAuthTokenValue(runtimeAuthConfig?.accessToken),
+    normalizeAuthTokenValue(runtimeAuthApiConfig?.accessToken),
+    normalizeAuthTokenValue(runtimeAuthConfig?.token),
+    normalizeAuthTokenValue(runtimeAuthApiConfig?.token),
     readAuthTokenFromRecord(authConfig),
     readAuthTokenFromRecord(runtimeAuthConfig),
     readAuthTokenFromRecord(runtimeAuthApiConfig),
