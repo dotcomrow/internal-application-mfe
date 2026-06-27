@@ -2434,12 +2434,25 @@ function normalizeVmServiceStatus(value: unknown): VmServiceRuntimeState {
   return "running";
 }
 
-function normalizeVmService(raw: unknown): VmSystemService {
+function isValidVmServiceName(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === ".") {
+    return false;
+  }
+  return trimmed.charCodeAt(0) !== 9679;
+}
+
+function normalizeVmService(raw: unknown): VmSystemService | null {
   const source = asRecord(raw) ?? {};
+  const id = asString(source.id, asString(source.name, ""));
+  const name = asString(source.name, asString(source.id, ""));
+  if (!isValidVmServiceName(id) && !isValidVmServiceName(name)) {
+    return null;
+  }
   const pid = asPositiveIntegerValue(source.pid, 1);
   return {
-    id: asString(source.id, asString(source.name, createId("svc"))),
-    name: asString(source.name, asString(source.id, "service")),
+    id: isValidVmServiceName(id) ? id : name,
+    name: isValidVmServiceName(name) ? name : id,
     status: normalizeVmServiceStatus(source.status),
     pid,
     command: asString(source.command, ""),
@@ -2895,15 +2908,16 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
   if (services) {
     snapshot.services = asArray(services.services).map((service) => {
       const record = asRecord(service) ?? {};
-      return {
+      const normalized = normalizeVmService({
         id: asString(record.id, asString(record.name, createId("svc"))),
         name: asString(record.name, asString(record.id, "service")),
         status: normalizeVmServiceStatus(asString(record.status, asString(record.active_state, "running"))),
         pid: asPositiveIntegerValue(record.pid, 0),
         command: asString(record.command, asString(record.description)),
         description: asString(record.description),
-      };
-    });
+      });
+      return normalized;
+    }).filter((service): service is VmSystemService => Boolean(service));
   }
 
   if (ports) {
@@ -3077,7 +3091,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     storageInventory: asArray(snapshot.storageInventory)
       .map(normalizeVmStorageInventoryMount)
       .filter((entry): entry is VmStorageInventoryMount => Boolean(entry)),
-    services: asArray(snapshot.services).map(normalizeVmService),
+    services: asArray(snapshot.services).map(normalizeVmService).filter((entry): entry is VmSystemService => Boolean(entry)),
     listeningPorts: asArray(snapshot.listeningPorts)
       .map(normalizeVmListeningPort)
       .slice(0, VM_STATS_MAX_PORT_LISTENERS),
