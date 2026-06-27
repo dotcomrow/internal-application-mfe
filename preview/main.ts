@@ -542,7 +542,8 @@ const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
 const SYSTEM_STATUS_SUMMARY_REFRESH_MS = 30_000;
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "";
-const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "graphql-api";
+const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
+const VM_STATS_TOKEN_EXCHANGE_LEGACY_AUDIENCE_ALIAS = "graphql-api";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
@@ -1820,6 +1821,14 @@ function normalizeVmStatsTokenExchangeAppSlug(): string {
   return VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
 }
 
+function normalizeVmStatsRequestedAudience(value: unknown): string {
+  const requestedAudience = asString(value).trim();
+  if (requestedAudience === VM_STATS_TOKEN_EXCHANGE_LEGACY_AUDIENCE_ALIAS) {
+    return "";
+  }
+  return requestedAudience;
+}
+
 function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
   if (typeof window === "undefined") {
     return {
@@ -1958,7 +1967,7 @@ function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
   return {
     exchangeUrl,
     appSlug: configuredAppSlug,
-    requestedAudience: configuredRequestedAudience,
+    requestedAudience: normalizeVmStatsRequestedAudience(configuredRequestedAudience),
     requestedScope: configuredRequestedScope,
   };
 }

@@ -140,7 +140,7 @@
           "tokenExchangeUrl": "",
           "tokenExchangePath": "/v1/auth/token-exchange",
           "tokenExchangeAppSlug": "",
-          "tokenExchangeRequestedAudience": "graphql-api",
+          "tokenExchangeRequestedAudience": "",
           "tokenExchangeRequestedScope": "",
           "requestTimeoutMs": 120000,
           "sections": "quick,storage,processes,services,ports,sessions,logs",
@@ -294,7 +294,7 @@
       "requestTimeoutMs": 120000,
       "tokenExchangePath": "/v1/auth/token-exchange",
       "tokenExchangeAppSlug": "",
-      "tokenExchangeRequestedAudience": "graphql-api",
+      "tokenExchangeRequestedAudience": "",
       "tokenExchangeRequestedScope": "",
       "sections": "quick,storage,processes,services,ports,sessions,logs",
       "useGraphql": true
