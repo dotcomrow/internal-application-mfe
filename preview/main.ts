@@ -194,6 +194,17 @@ interface VmStorageMount {
   health: VmHealthState;
 }
 
+interface VmStorageInventoryMount {
+  mountpoint: string;
+  source: string;
+  fstype: string;
+  options: string;
+  sizeGb?: number;
+  usedGb?: number;
+  availableGb?: number;
+  usedPercent?: number;
+}
+
 interface VmSystemStats {
   systemId: string;
   collectedAt: string;
@@ -215,6 +226,7 @@ interface VmSystemStats {
   processCount: number;
   processes?: VmProcessInfo[];
   storageMounts: VmStorageMount[];
+  storageInventory: VmStorageInventoryMount[];
   services: VmSystemService[];
   listeningPorts: VmListeningPort[];
   serviceLogs: Record<string, VmServiceLogLine[]>;
@@ -359,6 +371,7 @@ type VmStatsSnapshot = {
   processCount?: number;
   processes?: VmProcessInfo[];
   storageMounts?: VmStorageMount[];
+  storageInventory?: VmStorageInventoryMount[];
   services?: VmSystemService[];
   listeningPorts?: VmListeningPort[];
   serviceLogs?: Record<string, VmServiceLogLine[]>;
@@ -707,6 +720,7 @@ const SYSTEM_STATUS_BASELINE_STATS: Record<string, Omit<VmSystemStats, "systemId
     sshSessions: 4,
     processCount: 214,
     storageMounts: [],
+    storageInventory: [],
     services: ORACLE_CLOUD_SERVICES,
     listeningPorts: ORACLE_CLOUD_LISTENING_PORTS,
     serviceLogs: ORACLE_CLOUD_SERVICE_LOGS,
@@ -809,6 +823,7 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
     sshSessions: snapshot.sshSessions,
     processCount: snapshot.processCount,
     storageMounts: snapshot.storageMounts.map((entry) => ({ ...entry })),
+    storageInventory: [],
     services: snapshot.services.map((service) => ({ ...service })),
     listeningPorts: snapshot.listeningPorts.map((entry) => ({ ...entry })),
     serviceLogs: Object.fromEntries(
@@ -2683,6 +2698,31 @@ function normalizeVmStorageMount(rawMount: unknown, rawInode?: unknown): VmStora
   };
 }
 
+function normalizeVmStorageInventoryMount(rawMount: unknown): VmStorageInventoryMount | null {
+  const mount = asRecord(rawMount);
+  if (!mount) {
+    return null;
+  }
+  const mountpoint = asString(mount.mountpoint, asString(mount.target, asString(mount.mount)));
+  if (!mountpoint) {
+    return null;
+  }
+  const sizeBytes = firstVmStatsNumber([mount.size_bytes, mount.sizeBytes, mount.size]);
+  const usedBytes = firstVmStatsNumber([mount.used_bytes, mount.usedBytes, mount.used]);
+  const availableBytes = firstVmStatsNumber([mount.available_bytes, mount.availableBytes, mount.avail]);
+  const usedPercent = firstVmStatsNumber([mount.used_percent, mount.usedPercent, mount["use%"]]);
+  return {
+    mountpoint,
+    source: asString(mount.source, asString(mount.filesystem, "")),
+    fstype: asString(mount.fstype, asString(mount.type, "")),
+    options: asString(mount.options, ""),
+    sizeGb: bytesToVmStatsGb(sizeBytes),
+    usedGb: bytesToVmStatsGb(usedBytes),
+    availableGb: bytesToVmStatsGb(availableBytes),
+    usedPercent: usedPercent === null ? undefined : clampNumber(usedPercent, 0, 100),
+  };
+}
+
 function buildVmStorageMounts(storage: Record<string, unknown>): VmStorageMount[] {
   const inodeRecords = asArray(storage.inode_usage)
     .map(asRecord)
@@ -2708,6 +2748,17 @@ function buildVmStorageMounts(storage: Record<string, unknown>): VmStorageMount[
       return normalizeVmStorageMount(mount, mountpoint ? inodeByMount.get(mountpoint) : undefined);
     })
     .filter((mount): mount is VmStorageMount => Boolean(mount));
+}
+
+function buildVmStorageInventory(storage: Record<string, unknown>): VmStorageInventoryMount[] {
+  return [
+    ...asArray(storage.all_mounts),
+    ...asArray(storage.allMounts),
+    ...asArray(storage.mount_inventory),
+    ...asArray(storage.mountInventory),
+  ]
+    .map(normalizeVmStorageInventoryMount)
+    .filter((mount): mount is VmStorageInventoryMount => Boolean(mount));
 }
 
 function deriveVmStatsStatusFromSnapshot(snapshot: VmStatsSnapshot): VmHealthState {
@@ -2779,8 +2830,12 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
 
   if (storage) {
     const storageMounts = buildVmStorageMounts(storage);
+    const storageInventory = buildVmStorageInventory(storage);
     if (storageMounts.length > 0) {
       snapshot.storageMounts = storageMounts;
+    }
+    if (storageInventory.length > 0) {
+      snapshot.storageInventory = storageInventory;
     }
     const summary = findVmStatsStorageSummary(storage) ?? storage;
     const summaryMountpoint = asString(summary.mountpoint, asString(summary.mount, "/"));
@@ -2984,6 +3039,9 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     processCount: asPositiveIntegerValue(snapshot.processCount, 0),
     processes: processList,
     storageMounts: asArray(snapshot.storageMounts).map(normalizeVmStorageMount).filter((entry): entry is VmStorageMount => Boolean(entry)),
+    storageInventory: asArray(snapshot.storageInventory)
+      .map(normalizeVmStorageInventoryMount)
+      .filter((entry): entry is VmStorageInventoryMount => Boolean(entry)),
     services: asArray(snapshot.services).map(normalizeVmService),
     listeningPorts: asArray(snapshot.listeningPorts)
       .map(normalizeVmListeningPort)
@@ -3106,6 +3164,7 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
         "storageUsedPercent",
         "storageInodePercent",
         "storageMounts",
+        "storageInventory",
       ]);
       continue;
     }
@@ -3841,6 +3900,7 @@ function mergeSystemStatusSummary(current: VmSystemStats | undefined, summary: V
     sshSessions: current.sshSessions,
     processCount: current.processCount,
     processes: current.processes,
+    storageInventory: summary.storageInventory.length > 0 ? summary.storageInventory : current.storageInventory,
     services: current.services,
     listeningPorts: current.listeningPorts,
     serviceLogs: current.serviceLogs,
@@ -6774,10 +6834,11 @@ function createSystemStatusPage(): HTMLElement {
   function createStorageSection(): HTMLElement {
     return createElement("section", (storageSection) => {
       storageSection.className = "system-status__subsection";
+      const inventory = selectedSnapshot?.storageInventory ?? [];
       storageSection.append(
         createElement("h4", (title) => {
           title.className = "system-status__subsection-title";
-          title.textContent = "Storage mountpoints";
+          title.textContent = "Measured disk usage";
         }),
         createElement("div", (mountList) => {
           mountList.className = "system-status__storage-list";
@@ -6838,6 +6899,46 @@ function createSystemStatusPage(): HTMLElement {
           }
         }),
       );
+
+      if (inventory.length > 0) {
+        storageSection.append(
+          createElement("h4", (title) => {
+            title.className = "system-status__subsection-title";
+            title.textContent = `Mount inventory (${inventory.length})`;
+          }),
+          createElement("div", (inventoryList) => {
+            inventoryList.className = "system-status__mount-inventory";
+            for (const mount of inventory) {
+              inventoryList.append(
+                createElement("article", (row) => {
+                  row.className = "system-status__mount-row";
+                  row.append(
+                    createElement("div", (copy) => {
+                      copy.append(
+                        createElement("strong", (name) => {
+                          name.textContent = mount.mountpoint;
+                        }),
+                        createElement("span", (meta) => {
+                          meta.className = "section-muted";
+                          meta.textContent = [mount.source, mount.fstype].filter(Boolean).join(" · ") || "mount";
+                        }),
+                      );
+                    }),
+                    createElement("span", (usage) => {
+                      usage.className = "section-muted";
+                      usage.textContent = typeof mount.usedPercent === "number"
+                        ? `${formatPercentValue(mount.usedPercent)} used`
+                        : mount.options || "mounted";
+                    }),
+                  );
+                }),
+              );
+            }
+          }),
+        );
+      } else if (selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, "storage")) {
+        storageSection.append(createInlineNotice("Full mount inventory is not returned by the deployed backend yet."));
+      }
     });
   }
 
@@ -7145,7 +7246,12 @@ function createSystemStatusPage(): HTMLElement {
           }
 
           for (const service of services) {
-            const entries = selectedSnapshot?.serviceLogs[service.id] ?? [];
+            const hasLogResult = Boolean(
+              selectedSnapshot?.serviceLogs
+                && Object.prototype.hasOwnProperty.call(selectedSnapshot.serviceLogs, service.id),
+            );
+            const entries = hasLogResult ? selectedSnapshot?.serviceLogs[service.id] ?? [] : [];
+            const isLoadingLogs = systemStatusLogsLoadingServiceId === service.id;
             sourceList.append(
               createElement("article", (source) => {
                 source.className = "system-status__log-source";
@@ -7157,14 +7263,21 @@ function createSystemStatusPage(): HTMLElement {
                       }),
                       createElement("p", (meta) => {
                         meta.className = "section-muted";
-                        meta.textContent = `${entries.length} log entr${entries.length === 1 ? "y" : "ies"} returned`;
+                        meta.textContent = isLoadingLogs
+                          ? "Loading logs..."
+                          : hasLogResult
+                            ? entries.length > 0
+                              ? `${entries.length} log entr${entries.length === 1 ? "y" : "ies"} returned`
+                              : "No log entries returned"
+                            : "Open to load logs";
                       }),
                     );
                   }),
                   createElement("button", (button) => {
                     button.type = "button";
                     button.className = "secondary";
-                    button.textContent = "Open";
+                    button.textContent = hasLogResult ? "Refresh" : "Open";
+                    button.disabled = isLoadingLogs;
                     button.addEventListener("click", () => {
                       openSystemStatusLogDialog(service.id);
                     });

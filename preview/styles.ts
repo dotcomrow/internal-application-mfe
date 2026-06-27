@@ -986,6 +986,7 @@ button:disabled {
 .system-status__services-list,
 .system-status__ports-list,
 .system-status__log-list,
+.system-status__mount-inventory,
 .system-status__storage-list,
 .system-status__log-sources {
   display: grid;
@@ -995,6 +996,7 @@ button:disabled {
 .system-status__service-item,
 .system-status__port-row,
 .system-status__log-entry,
+.system-status__mount-row,
 .system-status__storage-card,
 .system-status__log-source {
   border: 1px solid var(--app-border);
@@ -1010,6 +1012,19 @@ button:disabled {
 }
 .system-status__storage-card {
   gap: 0.48rem;
+}
+.system-status__mount-row {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.system-status__mount-row > div {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+.system-status__mount-row strong {
+  line-height: 1.15;
+  word-break: break-word;
 }
 .system-status__storage-card--success {
   border-color: color-mix(in srgb, var(--app-success), var(--app-border) 45%);
