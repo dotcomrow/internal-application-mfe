@@ -1583,6 +1583,7 @@ let systemStatusLogsError: string | null = null;
 let systemStatusSummaryLoading = false;
 let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
+let systemStatusDetailSectionLoading: string | null = null;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
 
@@ -3787,10 +3788,12 @@ function setSystemStatusSelectedService(serviceId: string): void {
 
 function setSystemStatusDetailTab(tab: SystemStatusDetailTab): void {
   if (systemStatusDetailTab === tab) {
+    void loadSystemStatusDetailTabData(tab);
     return;
   }
   systemStatusDetailTab = tab;
   render();
+  void loadSystemStatusDetailTabData(tab);
 }
 
 function inferVmStatsLogUnitFallback(service: VmSystemService | undefined): string {
@@ -3909,6 +3912,112 @@ function mergeSystemStatusSummary(current: VmSystemStats | undefined, summary: V
     merged,
     dedupePreserveOrder([...getVmStatsLoadedSections(current), ...getVmStatsLoadedSections(summary)]),
   );
+}
+
+function getSystemStatusDetailTabSections(tab: SystemStatusDetailTab): string[] {
+  if (tab === "storage") {
+    return ["storage"];
+  }
+  if (tab === "services") {
+    return ["services", "processes"];
+  }
+  if (tab === "ports") {
+    return ["ports"];
+  }
+  if (tab === "logs") {
+    return ["services"];
+  }
+  return [];
+}
+
+function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, update: VmSystemStats, sections: string[]): VmSystemStats {
+  if (!current) {
+    return update;
+  }
+  const merged: VmSystemStats = {
+    ...current,
+    collectedAt: update.collectedAt,
+  };
+  const normalizedSections = sections.map((section) => section.toLowerCase());
+
+  if (normalizedSections.includes("quick")) {
+    merged.status = update.status;
+    merged.cpuPercent = update.cpuPercent;
+    merged.loadAverage = update.loadAverage;
+    merged.memoryPercent = update.memoryPercent;
+    merged.swapPercent = update.swapPercent;
+    merged.swapTotalGb = update.swapTotalGb;
+    merged.networkInMbps = update.networkInMbps;
+    merged.networkOutMbps = update.networkOutMbps;
+    merged.uptimeHours = update.uptimeHours;
+  }
+
+  if (normalizedSections.includes("storage")) {
+    merged.diskPercent = update.diskPercent;
+    merged.storageUsedGb = update.storageUsedGb;
+    merged.storageTotalGb = update.storageTotalGb;
+    merged.storageUsedPercent = update.storageUsedPercent;
+    merged.storageInodePercent = update.storageInodePercent;
+    merged.storageMounts = update.storageMounts;
+    merged.storageInventory = update.storageInventory.length > 0 ? update.storageInventory : current.storageInventory;
+  }
+
+  if (normalizedSections.includes("services")) {
+    merged.services = update.services;
+  }
+
+  if (normalizedSections.includes("processes")) {
+    merged.processCount = update.processCount;
+    merged.processes = update.processes;
+  }
+
+  if (normalizedSections.includes("ports")) {
+    merged.listeningPorts = update.listeningPorts;
+  }
+
+  return withVmStatsLoadedSections(
+    merged,
+    dedupePreserveOrder([...getVmStatsLoadedSections(current), ...getVmStatsLoadedSections(update), ...sections]),
+  );
+}
+
+async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab): Promise<void> {
+  const systemId = systemStatusSelectedId;
+  if (!systemId || systemStatusDetailSectionLoading) {
+    return;
+  }
+  const current = systemStatusBySystem[systemId];
+  const sections = getSystemStatusDetailTabSections(tab);
+  const loadedSections = current ? getVmStatsLoadedSections(current) : [];
+  const missingSections = sections.filter((section) => {
+    if (!current) {
+      return true;
+    }
+    if (loadedSections.length === 0) {
+      return true;
+    }
+    return !hasVmStatsLoadedSection(current, section);
+  });
+  if (missingSections.length === 0) {
+    return;
+  }
+
+  systemStatusDetailSectionLoading = tab;
+  systemStatusError = null;
+  render();
+
+  try {
+    const update = await fetchVmStatsViaGraphQL(systemId, missingSections.join(","));
+    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(systemStatusBySystem[systemId], update, missingSections);
+    if (systemStatusSelectedId === systemId) {
+      syncSystemStatusSelectedService(systemStatusBySystem[systemId]);
+    }
+  } catch (error) {
+    systemStatusError = error instanceof Error ? error.message : `Failed to load ${tab} data.`;
+  } finally {
+    systemStatusDetailSectionLoading = null;
+    render();
+  }
 }
 
 async function loadSystemStatusSummary(systemId: string): Promise<void> {
