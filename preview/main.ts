@@ -2512,9 +2512,18 @@ function normalizeVmSystemProfile(raw: unknown): VmSystemProfile | null {
 
 function firstVmStatsNumber(values: unknown[]): number | null {
   for (const value of values) {
-    const parsed = asNumberValue(value);
-    if (typeof parsed === "number" && Number.isFinite(parsed)) {
-      return parsed;
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === "string") {
+      const normalized = value.trim().replace(/%$/, "");
+      if (!normalized) {
+        continue;
+      }
+      const parsed = Number(normalized);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
     }
   }
   return null;
@@ -2763,7 +2772,10 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     const storageTotalBytes = firstVmStatsNumber([
       summary.storageTotalBytes,
       summary.storage_total_bytes,
+      summary.size_bytes,
+      summary.sizeBytes,
       summary.total_bytes,
+      summary.size,
       summary.total,
     ]);
     if (storageUsedPercent !== null) {
