@@ -3964,6 +3964,47 @@ function getSystemStatusDetailTabSections(tab: SystemStatusDetailTab): string[] 
   return [];
 }
 
+function hasSystemStatusSectionData(snapshot: VmSystemStats | undefined, section: string): boolean {
+  if (!snapshot) {
+    return false;
+  }
+  const loadedSections = getVmStatsLoadedSections(snapshot);
+  if (loadedSections.length === 0 || !hasVmStatsLoadedSection(snapshot, section)) {
+    return false;
+  }
+  const normalized = section.toLowerCase();
+  if (normalized === "storage") {
+    return snapshot.storageMounts.length > 0 || snapshot.storageInventory.length > 0 || snapshot.storageTotalGb > 0;
+  }
+  if (normalized === "services") {
+    return snapshot.services.length > 0;
+  }
+  if (normalized === "processes") {
+    return (snapshot.processes?.length ?? 0) > 0 || snapshot.processCount > 0;
+  }
+  if (normalized === "ports") {
+    return snapshot.listeningPorts.length > 0;
+  }
+  return true;
+}
+
+function mergeVmServiceRows(current: VmSystemService[], update: VmSystemService[]): VmSystemService[] {
+  const merged = new Map<string, VmSystemService>();
+  for (const service of current) {
+    const key = service.id || service.name;
+    if (key) {
+      merged.set(key, service);
+    }
+  }
+  for (const service of update) {
+    const key = service.id || service.name;
+    if (key) {
+      merged.set(key, service);
+    }
+  }
+  return [...merged.values()];
+}
+
 function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, update: VmSystemStats, sections: string[]): VmSystemStats {
   if (!current) {
     return update;
@@ -3997,7 +4038,9 @@ function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, upd
   }
 
   if (normalizedSections.includes("services")) {
-    merged.services = update.services;
+    merged.services = update.services.length > 0
+      ? mergeVmServiceRows(current.services, update.services)
+      : current.services;
   }
 
   if (normalizedSections.includes("processes")) {
@@ -4022,16 +4065,7 @@ async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab): Promis
   }
   const current = systemStatusBySystem[systemId];
   const sections = getSystemStatusDetailTabSections(tab);
-  const loadedSections = current ? getVmStatsLoadedSections(current) : [];
-  const missingSections = sections.filter((section) => {
-    if (!current) {
-      return true;
-    }
-    if (loadedSections.length === 0) {
-      return true;
-    }
-    return !hasVmStatsLoadedSection(current, section);
-  });
+  const missingSections = sections.filter((section) => !hasSystemStatusSectionData(current, section));
   if (missingSections.length === 0) {
     return;
   }
@@ -4159,13 +4193,16 @@ async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
       }
     }
 
-    systemStatusBySystem[systemId] = {
-      ...currentSnapshot,
-      serviceLogs: {
-        ...currentSnapshot.serviceLogs,
-        ...mergedLogs,
+    systemStatusBySystem[systemId] = withVmStatsLoadedSections(
+      {
+        ...currentSnapshot,
+        serviceLogs: {
+          ...currentSnapshot.serviceLogs,
+          ...mergedLogs,
+        },
       },
-    };
+      dedupePreserveOrder([...getVmStatsLoadedSections(currentSnapshot), VM_STATS_LOGS_SECTION]),
+    );
   } catch (error) {
     systemStatusLogsError = error instanceof Error ? error.message : "Failed to load service logs.";
   } finally {
@@ -6872,6 +6909,39 @@ function createSystemStatusPage(): HTMLElement {
     }) ?? null;
   }
 
+  function getServiceLogAliases(service: VmSystemService): string[] {
+    return dedupePreserveOrder([
+      service.id,
+      service.name,
+      service.id && service.id.endsWith(".service") ? "" : `${service.id}.service`,
+      service.name && service.name.endsWith(".service") ? "" : `${service.name}.service`,
+      inferVmStatsLogUnitFallback(service),
+    ].filter((entry): entry is string => Boolean(entry)));
+  }
+
+  function hasServiceLogResult(service: VmSystemService): boolean {
+    const logs = selectedSnapshot?.serviceLogs ?? {};
+    return getServiceLogAliases(service).some((alias) => Object.prototype.hasOwnProperty.call(logs, alias));
+  }
+
+  function getServiceLogEntries(service: VmSystemService): VmServiceLogLine[] {
+    const logs = selectedSnapshot?.serviceLogs ?? {};
+    for (const alias of getServiceLogAliases(service)) {
+      const entries = logs[alias];
+      if (entries) {
+        return entries;
+      }
+    }
+    return [];
+  }
+
+  function isServiceLogLoading(service: VmSystemService): boolean {
+    return Boolean(
+      systemStatusLogsLoadingServiceId
+        && getServiceLogAliases(service).includes(systemStatusLogsLoadingServiceId),
+    );
+  }
+
   function formatPercentValue(value: number | undefined): string {
     if (value === undefined || !Number.isFinite(value)) {
       return "Pending";
@@ -7389,12 +7459,9 @@ function createSystemStatusPage(): HTMLElement {
           }
 
           for (const service of services) {
-            const hasLogResult = Boolean(
-              selectedSnapshot?.serviceLogs
-                && Object.prototype.hasOwnProperty.call(selectedSnapshot.serviceLogs, service.id),
-            );
-            const entries = hasLogResult ? selectedSnapshot?.serviceLogs[service.id] ?? [] : [];
-            const isLoadingLogs = systemStatusLogsLoadingServiceId === service.id;
+            const hasLogResult = hasServiceLogResult(service);
+            const entries = hasLogResult ? getServiceLogEntries(service) : [];
+            const isLoadingLogs = isServiceLogLoading(service);
             sourceList.append(
               createElement("article", (source) => {
                 source.className = "system-status__log-source";
@@ -7439,13 +7506,14 @@ function createSystemStatusPage(): HTMLElement {
       return null;
     }
     const service = selectedSnapshot.services.find((entry) => entry.id === systemStatusLogDialogServiceId)
+      ?? selectedSnapshot.services.find((entry) => getServiceLogAliases(entry).includes(systemStatusLogDialogServiceId))
       ?? selectedService
       ?? null;
     if (!service) {
       return null;
     }
-    const logs = selectedSnapshot.serviceLogs[service.id] ?? [];
-    const logsLoading = systemStatusLogsLoadingServiceId === service.id;
+    const logs = getServiceLogEntries(service);
+    const logsLoading = isServiceLogLoading(service);
     return createElement("div", (backdrop) => {
       backdrop.className = "system-status__log-dialog-backdrop";
       backdrop.addEventListener("click", (event) => {
