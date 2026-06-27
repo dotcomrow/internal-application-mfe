@@ -1145,15 +1145,15 @@ button:disabled {
   inset: 0;
   z-index: 90;
   display: grid;
-  align-items: end;
+  align-items: start;
+  justify-items: end;
   background: var(--system-status-scrim);
-  padding: 0.75rem;
-  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  padding: calc(4.25rem + env(safe-area-inset-top)) calc(0.75rem + env(safe-area-inset-right)) calc(0.75rem + env(safe-area-inset-bottom)) calc(0.75rem + env(safe-area-inset-left));
 }
 .system-status__log-dialog {
   width: min(100%, 46rem);
-  max-height: min(86svh, 48rem);
-  margin: 0 auto;
+  max-height: min(calc(100svh - 5.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 48rem);
+  margin: 0;
   border: 1px solid var(--app-border);
   border-radius: 24px;
   background: var(--app-surface);
