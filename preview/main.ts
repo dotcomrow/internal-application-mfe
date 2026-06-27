@@ -7505,8 +7505,9 @@ function createSystemStatusPage(): HTMLElement {
     if (!systemStatusLogDialogServiceId || !selectedSnapshot) {
       return null;
     }
-    const service = selectedSnapshot.services.find((entry) => entry.id === systemStatusLogDialogServiceId)
-      ?? selectedSnapshot.services.find((entry) => getServiceLogAliases(entry).includes(systemStatusLogDialogServiceId))
+    const dialogServiceId = systemStatusLogDialogServiceId;
+    const service = selectedSnapshot.services.find((entry) => entry.id === dialogServiceId)
+      ?? selectedSnapshot.services.find((entry) => getServiceLogAliases(entry).includes(dialogServiceId))
       ?? selectedService
       ?? null;
     if (!service) {
