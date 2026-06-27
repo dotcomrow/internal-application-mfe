@@ -172,6 +172,17 @@ interface VmListeningPort {
   description: string;
 }
 
+interface VmProcessInfo {
+  pid: number;
+  ppid: number;
+  user: string;
+  command: string;
+  cpuPercent: number;
+  memoryPercent: number;
+  state: string;
+  elapsed: string;
+}
+
 interface VmStorageMount {
   filesystem: string;
   mountpoint: string;
@@ -192,6 +203,7 @@ interface VmSystemStats {
   memoryPercent: number;
   diskPercent: number;
   swapPercent: number;
+  swapTotalGb?: number;
   networkInMbps: number;
   networkOutMbps: number;
   storageUsedGb: number;
@@ -201,6 +213,7 @@ interface VmSystemStats {
   dbSessions: number;
   sshSessions: number;
   processCount: number;
+  processes?: VmProcessInfo[];
   storageMounts: VmStorageMount[];
   services: VmSystemService[];
   listeningPorts: VmListeningPort[];
@@ -333,6 +346,7 @@ type VmStatsSnapshot = {
   loadAverage?: number;
   memoryPercent?: number;
   swapPercent?: number;
+  swapTotalGb?: number;
   diskPercent?: number;
   networkInMbps?: number;
   networkOutMbps?: number;
@@ -343,6 +357,7 @@ type VmStatsSnapshot = {
   dbSessions?: number;
   sshSessions?: number;
   processCount?: number;
+  processes?: VmProcessInfo[];
   storageMounts?: VmStorageMount[];
   services?: VmSystemService[];
   listeningPorts?: VmListeningPort[];
@@ -2431,6 +2446,28 @@ function normalizeVmListeningPort(raw: unknown): VmListeningPort {
   };
 }
 
+function normalizeVmProcess(raw: unknown): VmProcessInfo | null {
+  const source = asRecord(raw);
+  if (!source) {
+    return null;
+  }
+  const pid = asPositiveIntegerValue(source.pid, 0);
+  const command = asString(source.command, asString(source.name));
+  if (!pid && !command) {
+    return null;
+  }
+  return {
+    pid,
+    ppid: asPositiveIntegerValue(source.ppid, 0),
+    user: asString(source.user, "unknown"),
+    command,
+    cpuPercent: Math.max(0, firstVmStatsNumber([source.cpuPercent, source.cpu_pct, source.cpu]) ?? 0),
+    memoryPercent: Math.max(0, firstVmStatsNumber([source.memoryPercent, source.mem_pct, source.memory_pct, source.mem]) ?? 0),
+    state: asString(source.state, ""),
+    elapsed: asString(source.elapsed, asString(source.elapsed_seconds, "")),
+  };
+}
+
 function normalizeVmServiceLogSeverity(value: unknown): VmServiceLogSeverity {
   const normalized = asString(value, "info").toLowerCase();
   if (normalized === "warn" || normalized === "warning") {
@@ -2720,10 +2757,12 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     const cpuPercent = firstVmStatsNumber([system.cpuPercent, system.cpu_percent]);
     const memoryPercent = firstVmStatsNumber([memory.used_percent, memory.usedPercent, system.memoryPercent]);
     const swapPercent = firstVmStatsNumber([memory.swap_used_percent, memory.swapUsedPercent, system.swapPercent]);
+    const swapTotalBytes = firstVmStatsNumber([memory.swap_total_bytes, memory.swapTotalBytes]);
     const loadAverage = firstVmStatsNumber([load.load_1m, load.loadAverage, system.loadAverage]);
     if (cpuPercent !== null) snapshot.cpuPercent = clampNumber(cpuPercent, 0, 100);
     if (memoryPercent !== null) snapshot.memoryPercent = clampNumber(memoryPercent, 0, 100);
     if (swapPercent !== null) snapshot.swapPercent = clampNumber(swapPercent, 0, 100);
+    if (swapTotalBytes !== null) snapshot.swapTotalGb = bytesToVmStatsGb(swapTotalBytes) ?? 0;
     if (loadAverage !== null) snapshot.loadAverage = Math.max(0, loadAverage);
     const uptimeHours = firstVmStatsNumber([system.uptimeHours, system.uptime_hours]);
     const uptimeSeconds = firstVmStatsNumber([system.uptimeSeconds, system.uptime_seconds]);
@@ -2790,7 +2829,11 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
   }
 
   if (processes) {
-    snapshot.processCount = asArray(processes.processes).length;
+    const processList = asArray(processes.processes)
+      .map(normalizeVmProcess)
+      .filter((process): process is VmProcessInfo => Boolean(process));
+    snapshot.processCount = asPositiveIntegerValue(processes.count, processList.length);
+    snapshot.processes = processList;
   }
 
   if (services) {
@@ -2811,17 +2854,33 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     snapshot.listeningPorts = asArray(ports.listeners).flatMap((listener) => {
       const record = asRecord(listener) ?? {};
       const local = asRecord(record.local) ?? {};
-      return asArray(record.processes).map((process) => {
+      const peer = asRecord(record.peer) ?? {};
+      const rawProtocol = asString(record.protocol, "tcp").toLowerCase();
+      const protocol = rawProtocol === "udp" ? "udp" : rawProtocol === "tcp" ? "tcp" : "";
+      if (!protocol) {
+        return [];
+      }
+      const localPort = asPositiveIntegerValue(local.port, 0);
+      const peerPort = asPositiveIntegerValue(peer.port, 0);
+      const port = localPort || peerPort;
+      if (!port) {
+        return [];
+      }
+      const localAddress = localPort
+        ? asString(local.host, "0.0.0.0")
+        : asString(peer.host, asString(local.host, "0.0.0.0"));
+      const processRows = asArray(record.processes);
+      const rowSources = processRows.length > 0 ? processRows : [null];
+      return rowSources.map((process) => {
         const processRecord = asRecord(process) ?? {};
-        const protocol = asString(record.protocol, "tcp").toLowerCase() === "udp" ? "udp" : "tcp";
         return {
           protocol,
-          localAddress: asString(local.host, "0.0.0.0"),
-          port: asPositiveIntegerValue(local.port, 0),
-          processName: asString(processRecord.name),
+          localAddress,
+          port,
+          processName: asString(processRecord.name, asString(processRecord.command, processRows.length > 0 ? "process" : "unreported")),
           pid: asPositiveIntegerValue(processRecord.pid, 0),
           serviceId: "",
-          description: "",
+          description: asString(record.description, processRows.length > 0 ? "" : "No owning process returned by listener collector."),
         };
       });
     });
@@ -2885,8 +2944,12 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
   const loadAverage = firstVmStatsNumber([snapshot.loadAverage, snapshotRecord.load_average, snapshotRecord.load_1m]);
   const memoryPercent = firstVmStatsNumber([snapshot.memoryPercent, snapshotRecord.memory_percent, snapshotRecord.memory_used_percent]);
   const swapPercent = firstVmStatsNumber([snapshot.swapPercent, snapshotRecord.swap_percent, snapshotRecord.swap_used_percent]);
+  const swapTotalGb = firstVmStatsNumber([snapshot.swapTotalGb, snapshotRecord.swap_total_gb]);
   const diskPercent = firstVmStatsNumber([snapshot.diskPercent, snapshotRecord.disk_percent]);
   const storageInodePercent = firstVmStatsNumber([snapshot.storageInodePercent, snapshotRecord.storage_inode_percent, snapshotRecord.inode_used_percent]);
+  const processList = asArray(snapshot.processes)
+    .map(normalizeVmProcess)
+    .filter((process): process is VmProcessInfo => Boolean(process));
 
   const serviceLogsRecord = asRecord(snapshot.serviceLogs) ?? {};
   const serviceLogs: Record<string, VmServiceLogLine[]> = {};
@@ -2908,6 +2971,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     loadAverage: clampNumber(loadAverage ?? 0, 0, Number.MAX_SAFE_INTEGER),
     memoryPercent: clampNumber(memoryPercent ?? 0, 0, 100),
     swapPercent: clampNumber(swapPercent ?? 0, 0, 100),
+    swapTotalGb: swapTotalGb ?? undefined,
     diskPercent: clampNumber(diskPercent ?? storageUsedPercent ?? 0, 0, 100),
     networkInMbps: Math.max(0, asNumberValue(snapshot.networkInMbps, 0)),
     networkOutMbps: Math.max(0, asNumberValue(snapshot.networkOutMbps, 0)),
@@ -2918,6 +2982,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     dbSessions: asPositiveIntegerValue(snapshot.dbSessions, 0),
     sshSessions: asPositiveIntegerValue(snapshot.sshSessions, 0),
     processCount: asPositiveIntegerValue(snapshot.processCount, 0),
+    processes: processList,
     storageMounts: asArray(snapshot.storageMounts).map(normalizeVmStorageMount).filter((entry): entry is VmStorageMount => Boolean(entry)),
     services: asArray(snapshot.services).map(normalizeVmService),
     listeningPorts: asArray(snapshot.listeningPorts)
@@ -3024,6 +3089,7 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
         "loadAverage",
         "memoryPercent",
         "swapPercent",
+        "swapTotalGb",
         "diskPercent",
         "networkInMbps",
         "networkOutMbps",
@@ -3045,7 +3111,7 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
     }
 
     if (section === "processes") {
-      assignVmStatsSnapshotFields(merged, snapshot, ["processCount"]);
+      assignVmStatsSnapshotFields(merged, snapshot, ["processCount", "processes"]);
       continue;
     }
 
@@ -3756,7 +3822,7 @@ function ensureSystemStatusSummaryRefresh(): void {
     return;
   }
   systemStatusSummaryRefreshHandle = window.setInterval(() => {
-    if (state.activeView === "system-status" && !systemStatusDetailsOpen) {
+    if (state.activeView === "system-status") {
       void loadSystemStatusSummaries();
     } else {
       stopSystemStatusSummaryRefresh();
@@ -3774,6 +3840,7 @@ function mergeSystemStatusSummary(current: VmSystemStats | undefined, summary: V
     dbSessions: current.dbSessions,
     sshSessions: current.sshSessions,
     processCount: current.processCount,
+    processes: current.processes,
     services: current.services,
     listeningPorts: current.listeningPorts,
     serviceLogs: current.serviceLogs,
@@ -3802,12 +3869,18 @@ async function loadSystemStatusSummary(systemId: string): Promise<void> {
 }
 
 async function loadSystemStatusSummaries(): Promise<void> {
-  if (systemStatusSummaryLoading || monitoredSystems.length === 0 || systemStatusDetailsOpen) {
+  if (systemStatusSummaryLoading || monitoredSystems.length === 0) {
+    return;
+  }
+  const targetSystems = systemStatusDetailsOpen && systemStatusSelectedId
+    ? monitoredSystems.filter((system) => system.id === systemStatusSelectedId)
+    : monitoredSystems;
+  if (targetSystems.length === 0) {
     return;
   }
   systemStatusSummaryLoading = true;
   try {
-    await Promise.all(monitoredSystems.map((system) => loadSystemStatusSummary(system.id)));
+    await Promise.all(targetSystems.map((system) => loadSystemStatusSummary(system.id)));
   } catch (error) {
     systemStatusError = error instanceof Error ? error.message : "Failed to load system summaries.";
   } finally {
@@ -6171,9 +6244,7 @@ function createSystemStatusPage(): HTMLElement {
   const loadedSections = getVmStatsLoadedSections(selectedSnapshot);
   const isLoading = systemStatusLoading || systemStatusSystemsLoading;
   const inDetailMode = systemStatusDetailsOpen && Boolean(selectedSystem);
-  if (inDetailMode) {
-    stopSystemStatusSummaryRefresh();
-  } else if (systemStatusSystemsLoaded) {
+  if (systemStatusSystemsLoaded) {
     ensureSystemStatusSummaryRefresh();
   }
   const isCritical = selectedSnapshot?.status === "critical";
@@ -6526,7 +6597,7 @@ function createSystemStatusPage(): HTMLElement {
               detailMetrics.className = "system-status__detail-metrics";
               detailMetrics.append(
                 createSystemStatusKpi("Load", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], String(selectedSnapshot.loadAverage)), "1 min"),
-                createSystemStatusKpi("Swap", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], formatPercentValue(swapPercent)), "used", metricTone(swapPercent)),
+                createSystemStatusKpi("Swap", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], formatSwapValue(selectedSnapshot, swapPercent)), "used", metricTone(swapPercent)),
                 createSystemStatusKpi("Inodes", formatVmStatsLoadedValue(selectedSnapshot, ["storage"], formatPercentValue(inodePercent)), "used", metricTone(inodePercent)),
                 createSystemStatusKpi("Net in", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkInMbps}`), "Mbps"),
                 createSystemStatusKpi("Net out", formatVmStatsLoadedValue(selectedSnapshot, ["quick"], `${selectedSnapshot.networkOutMbps}`), "Mbps"),
@@ -6581,10 +6652,39 @@ function createSystemStatusPage(): HTMLElement {
     return candidates.find((value) => value > 0) ?? candidates[0];
   }
 
+  function findProcessForService(service: VmSystemService): VmProcessInfo | null {
+    const processes = selectedSnapshot?.processes ?? [];
+    if (service.pid > 0) {
+      const byPid = processes.find((process) => process.pid === service.pid);
+      if (byPid) {
+        return byPid;
+      }
+    }
+    const tokens = [service.name, service.id]
+      .map((value) => value.toLowerCase())
+      .filter((value) => value.length > 2);
+    return processes.find((process) => {
+      const command = process.command.toLowerCase();
+      return tokens.some((token) => command.includes(token));
+    }) ?? null;
+  }
+
   function formatPercentValue(value: number | undefined): string {
     if (value === undefined || !Number.isFinite(value)) {
       return "Pending";
     }
+    const rounded = Math.abs(value) < 10 ? Math.round(value * 10) / 10 : Math.round(value);
+    return `${rounded}%`;
+  }
+
+  function formatSwapValue(snapshot: VmSystemStats | null, value: number | undefined): string {
+    if (snapshot?.swapTotalGb === 0) {
+      return "No swap";
+    }
+    return formatPercentValue(value);
+  }
+
+  function formatProcessPercent(value: number): string {
     const rounded = Math.abs(value) < 10 ? Math.round(value * 10) / 10 : Math.round(value);
     return `${rounded}%`;
   }
@@ -6845,61 +6945,116 @@ function createSystemStatusPage(): HTMLElement {
         }),
         createElement("div", (serviceList) => {
           serviceList.className = "system-status__services-list";
-          if (!selectedSnapshot || selectedServices.length === 0) {
+          const processes = (selectedSnapshot?.processes ?? [])
+            .filter((process) => process.command)
+            .sort((lhs, rhs) => rhs.cpuPercent - lhs.cpuPercent)
+            .slice(0, 8);
+
+          if (!selectedSnapshot) {
             serviceList.append(
-              createInlineNotice(
-                selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, "services")
-                  ? "No service data available."
-                  : "Service data is still loading.",
-              ),
+              createInlineNotice("Service data is still loading."),
             );
             return;
           }
 
-          for (const service of selectedServices) {
-            const isActive = selectedService?.id === service.id;
+          if (selectedServices.length === 0) {
             serviceList.append(
-              createElement("article", (serviceItem) => {
-                serviceItem.className = `system-status__service-item${isActive ? " system-status__service-item--active" : ""}`;
-                serviceItem.append(
-                  createElement("div", (serviceHead) => {
-                    serviceHead.className = "system-status__service-item-head";
-                    serviceHead.append(
-                      createElement("h5", (h5) => {
-                        h5.className = "system-status__service-name";
-                        h5.textContent = service.name;
-                      }),
-                      createElement("span", (statusChip) => {
-                        statusChip.className = `chip chip--${
-                          service.status === "running"
-                            ? "success"
-                            : service.status === "degraded"
-                              ? "pending"
-                              : "disabled"
-                        }`;
-                        statusChip.textContent = service.status.toUpperCase();
-                      }),
-                    );
-                  }),
-                  createElement("p", (meta) => {
-                    meta.className = "system-status__service-meta";
-                    meta.textContent = `PID ${service.pid} · ${service.command}`;
-                  }),
-                  createElement("p", (meta) => {
-                    meta.className = "system-status__service-meta";
-                    meta.textContent = service.description;
-                  }),
-                  createElement("button", (button) => {
-                    button.type = "button";
-                    button.className = "secondary system-status__service-button";
-                    button.textContent = "View logs";
-                    button.addEventListener("click", () => {
-                      openSystemStatusLogDialog(service.id);
-                    });
-                  }),
-                );
+              createInlineNotice(
+                hasVmStatsLoadedSection(selectedSnapshot, "services")
+                  ? "No service data available."
+                  : "Service data is still loading.",
+              ),
+            );
+          } else {
+            for (const service of selectedServices) {
+              const isActive = selectedService?.id === service.id;
+              const serviceProcess = findProcessForService(service);
+              serviceList.append(
+                createElement("article", (serviceItem) => {
+                  serviceItem.className = `system-status__service-item${isActive ? " system-status__service-item--active" : ""}`;
+                  serviceItem.append(
+                    createElement("div", (serviceHead) => {
+                      serviceHead.className = "system-status__service-item-head";
+                      serviceHead.append(
+                        createElement("h5", (h5) => {
+                          h5.className = "system-status__service-name";
+                          h5.textContent = service.name;
+                        }),
+                        createElement("span", (statusChip) => {
+                          statusChip.className = `chip chip--${
+                            service.status === "running"
+                              ? "success"
+                              : service.status === "degraded"
+                                ? "pending"
+                                : "disabled"
+                          }`;
+                          statusChip.textContent = service.status.toUpperCase();
+                        }),
+                      );
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__service-meta";
+                      meta.textContent = `PID ${service.pid} · ${service.command}`;
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__service-meta";
+                      meta.textContent = serviceProcess
+                        ? `Process: ${formatProcessPercent(serviceProcess.cpuPercent)} CPU · ${formatProcessPercent(serviceProcess.memoryPercent)} MEM · ${serviceProcess.user}`
+                        : service.description;
+                    }),
+                    createElement("button", (button) => {
+                      button.type = "button";
+                      button.className = "secondary system-status__service-button";
+                      button.textContent = "View logs";
+                      button.addEventListener("click", () => {
+                        openSystemStatusLogDialog(service.id);
+                      });
+                    }),
+                  );
+                }),
+              );
+            }
+          }
+
+          if (processes.length > 0) {
+            serviceList.append(
+              createElement("h5", (title) => {
+                title.className = "system-status__subsection-title";
+                title.textContent = "Top CPU processes";
               }),
             );
+            for (const process of processes) {
+              serviceList.append(
+                createElement("article", (processItem) => {
+                  processItem.className = "system-status__service-item";
+                  processItem.append(
+                    createElement("div", (processHead) => {
+                      processHead.className = "system-status__service-item-head";
+                      processHead.append(
+                        createElement("h5", (name) => {
+                          name.className = "system-status__service-name";
+                          name.textContent = process.command;
+                        }),
+                        createElement("span", (chip) => {
+                          chip.className = `chip chip--${metricTone(process.cpuPercent) === "warning" ? "pending" : metricTone(process.cpuPercent)}`;
+                          chip.textContent = `${formatProcessPercent(process.cpuPercent)} CPU`;
+                        }),
+                      );
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__service-meta";
+                      meta.textContent = `PID ${process.pid} · PPID ${process.ppid} · ${process.user} · state ${process.state || "unknown"}`;
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "system-status__service-meta";
+                      meta.textContent = `Memory ${formatProcessPercent(process.memoryPercent)}${process.elapsed ? ` · elapsed ${process.elapsed}` : ""}`;
+                    }),
+                  );
+                }),
+              );
+            }
+          } else if (hasVmStatsLoadedSection(selectedSnapshot, "processes")) {
+            serviceList.append(createInlineNotice("No process rows were returned."));
           }
         }),
       );
@@ -6936,7 +7091,7 @@ function createSystemStatusPage(): HTMLElement {
 
           for (const port of sortedPorts) {
             const ownsService = selectedSnapshot?.services.find((candidate) => candidate.id === port.serviceId);
-            const owner = ownsService ? ownsService.name : port.serviceId;
+            const owner = ownsService ? ownsService.name : port.serviceId || "No owner reported";
             ports.append(
               createElement("article", (portItem) => {
                 portItem.className = "system-status__port-row";
@@ -6956,7 +7111,9 @@ function createSystemStatusPage(): HTMLElement {
                   }),
                   createElement("p", (processLine) => {
                     processLine.className = "system-status__port-process";
-                    processLine.textContent = `${port.processName} (${port.pid}) · ${owner}`;
+                    processLine.textContent = port.pid > 0
+                      ? `${port.processName} (${port.pid}) · ${owner}`
+                      : owner;
                   }),
                   createElement("p", (desc) => {
                     desc.className = "system-status__port-description";

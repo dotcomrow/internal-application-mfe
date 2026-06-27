@@ -1064,6 +1064,7 @@ button:disabled {
 .system-status__service-name {
   margin: 0;
   line-height: 1.15;
+  word-break: break-word;
 }
 .system-status__service-meta,
 .system-status__port-process,
