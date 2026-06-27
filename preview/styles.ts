@@ -1151,6 +1151,9 @@ button:disabled {
   padding: calc(4.25rem + env(safe-area-inset-top)) calc(0.75rem + env(safe-area-inset-right)) calc(0.75rem + env(safe-area-inset-bottom)) calc(0.75rem + env(safe-area-inset-left));
 }
 .system-status__log-dialog {
+  position: fixed;
+  top: calc(4.25rem + env(safe-area-inset-top));
+  right: calc(0.75rem + env(safe-area-inset-right));
   width: min(100%, 46rem);
   max-height: min(calc(100svh - 5.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 48rem);
   margin: 0;
