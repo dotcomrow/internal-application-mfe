@@ -1146,15 +1146,17 @@ button:disabled {
   z-index: 90;
   display: grid;
   align-items: start;
-  justify-items: end;
-  background: var(--system-status-scrim);
+  justify-items: center;
+  background: rgb(2 6 23 / 0.62);
+  backdrop-filter: blur(3px);
   padding: calc(4.25rem + env(safe-area-inset-top)) calc(0.75rem + env(safe-area-inset-right)) calc(0.75rem + env(safe-area-inset-bottom)) calc(0.75rem + env(safe-area-inset-left));
 }
 .system-status__log-dialog {
   position: fixed;
   top: calc(4.25rem + env(safe-area-inset-top));
-  right: calc(0.75rem + env(safe-area-inset-right));
-  width: min(100%, 46rem);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)), 46rem);
   max-height: min(calc(100svh - 5.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 48rem);
   margin: 0;
   border: 1px solid var(--app-border);
