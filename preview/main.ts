@@ -4697,6 +4697,17 @@ function closeSystemStatusHardwareDialog(): void {
   render();
 }
 
+function ensureSystemStatusHardwareSummaryLoaded(): void {
+  const systemId = systemStatusSelectedId;
+  if (!systemId || systemStatusHardwareLoading) {
+    return;
+  }
+  if (normalizeVmHardwareInfo(systemStatusBySystem[systemId]?.hardware)) {
+    return;
+  }
+  void loadSystemStatusHardwareDetails(false);
+}
+
 function getSystemStatusHardwareDialogBody(): HTMLElement | null {
   return appRoot?.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR)
     ?? document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR);
@@ -4807,6 +4818,7 @@ function setActiveSystemStatusId(systemId: string): void {
   systemStatusHardwareDialogScrollTop = 0;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
+    ensureSystemStatusHardwareSummaryLoaded();
     void loadSystemStatusSnapshot(systemId);
     return;
   }
@@ -4815,6 +4827,7 @@ function setActiveSystemStatusId(systemId: string): void {
   systemStatusSelectedServiceId = null;
   syncSystemStatusSelectedService(systemStatusBySystem[systemId] ?? null);
   render();
+  ensureSystemStatusHardwareSummaryLoaded();
   void loadSystemStatusSnapshot(systemId);
 }
 
