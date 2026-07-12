@@ -39,7 +39,7 @@
       "tokenExchangeRequestedAudience": "",
       "tokenExchangeRequestedScope": "",
       "requestTimeoutMs": 120000,
-      "sections": "quick,storage,processes,services,ports,sessions,logs",
+      "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
       "useGraphql": true
     }
   },
@@ -178,7 +178,7 @@
             "tokenExchangeRequestedAudience": "",
             "tokenExchangeRequestedScope": "",
             "requestTimeoutMs": 120000,
-            "sections": "quick,storage,processes,services,ports,sessions,logs",
+            "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
             "useGraphql": true
           },
           "properties": {
@@ -268,7 +268,7 @@
               "type": "string",
               "title": "Sections",
               "description": "Comma-separated section list for VM stats snapshots.",
-              "default": "quick,storage,processes,services,ports,sessions,logs"
+              "default": "quick,storage,processes,services,hardware,ports,sessions,logs"
             },
             "useGraphql": {
               "type": "boolean",

@@ -35,7 +35,7 @@
     "tokenExchangeRequestedAudience": "",
     "tokenExchangeRequestedScope": "",
     "requestTimeoutMs": 120000,
-    "sections": "quick,storage,processes,services,ports,sessions,logs",
+    "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
     "useGraphql": true
   }
 }

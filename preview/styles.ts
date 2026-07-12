@@ -983,6 +983,102 @@ button:disabled {
   font-weight: 820;
   letter-spacing: -0.015em;
 }
+.system-status__subsection-head,
+.system-status__dialog-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.system-status__subsection-head > div {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+.system-status__filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  min-height: 2.1rem;
+  padding: 0.16rem;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--system-status-panel-soft), transparent 8%);
+  white-space: nowrap;
+}
+.system-status__filter-label {
+  padding: 0 0.34rem;
+  color: var(--app-muted);
+  font-size: 0.68rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+.system-status__filter-option {
+  min-height: 1.68rem;
+  border: 0;
+  border-radius: 6px;
+  padding: 0 0.5rem;
+  background: transparent;
+  color: var(--app-muted);
+  font-size: 0.74rem;
+  font-weight: 850;
+  cursor: pointer;
+}
+.system-status__filter-option--active {
+  background: var(--system-status-brand-soft);
+  color: var(--app-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-brand), transparent 45%);
+}
+.system-status__hardware-panel {
+  display: grid;
+  gap: 0.58rem;
+  padding: 0.72rem;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--system-status-panel-soft);
+}
+.system-status__hardware-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.42rem;
+}
+.system-status__hardware-dialog {
+  position: fixed;
+  top: calc(4.25rem + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)), 64rem);
+  max-height: min(calc(100svh - 5.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 52rem);
+  margin: 0;
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  background: var(--app-surface);
+  box-shadow: 0 24px 80px color-mix(in srgb, var(--app-text), transparent 68%);
+  padding: 0.85rem;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.7rem;
+  min-height: 0;
+}
+.system-status__hardware-dialog-body {
+  display: grid;
+  gap: 0.56rem;
+  min-height: 0;
+  overflow: auto;
+}
+.system-status__hardware-json {
+  margin: 0;
+  padding: 0.72rem;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-surface-2), var(--app-text) 4%);
+  color: var(--app-text);
+  font: 0.73rem/1.45 ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .system-status__services-list,
 .system-status__ports-list,
 .system-status__log-list,
@@ -1177,6 +1273,21 @@ button:disabled {
   margin: 0;
 }
 @media (max-width: 759px) {
+  .system-status__subsection-head,
+  .system-status__log-dialog-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .system-status__dialog-actions {
+    flex-wrap: wrap;
+  }
+  .system-status__filter-toggle {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .system-status__hardware-summary {
+    grid-template-columns: 1fr;
+  }
   .system-status-page--list .system-status__hero {
     align-items: flex-start;
   }
@@ -1225,7 +1336,8 @@ button:disabled {
   }
   .system-status__services-list,
   .system-status__ports-list,
-  .system-status__storage-list {
+  .system-status__storage-list,
+  .system-status__hardware-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .system-status__log-list {

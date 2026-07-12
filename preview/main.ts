@@ -22,7 +22,9 @@ type RegistryChannel = "all" | "preview" | "prod";
 type PublishChannel = "preview" | "prod";
 type VmHealthState = "healthy" | "warning" | "critical";
 type AuthAppFilter = "all" | "enabled" | "disabled";
-type SystemStatusDetailTab = "storage" | "services" | "ports" | "logs" | "sections";
+type VmStatsServiceStateFilter = "running" | "all";
+type VmStatsLogRange = "today" | "all";
+type SystemStatusDetailTab = "storage" | "hardware" | "services" | "ports" | "logs" | "sections";
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -212,6 +214,21 @@ interface VmStorageInventoryMount {
   usedPercent?: number;
 }
 
+type VmHardwareInfo = Record<string, unknown>;
+type VmHardwareSummary = {
+  cpuModel: string;
+  cpuTopology: string;
+  platform: string;
+  kernel: string;
+  virtualization: string;
+  pciDevices: string;
+  usb: string;
+  blockDevices: string;
+  networkInterfaces: string;
+  flags: string;
+  rawDetail: string;
+};
+
 interface VmSystemStats {
   systemId: string;
   collectedAt: string;
@@ -234,6 +251,7 @@ interface VmSystemStats {
   processes?: VmProcessInfo[];
   storageMounts: VmStorageMount[];
   storageInventory: VmStorageInventoryMount[];
+  hardware: VmHardwareInfo | null;
   services: VmSystemService[];
   listeningPorts: VmListeningPort[];
   logFiles: VmLogFile[];
@@ -381,6 +399,7 @@ type VmStatsSnapshot = {
   processes?: VmProcessInfo[];
   storageMounts?: VmStorageMount[];
   storageInventory?: VmStorageInventoryMount[];
+  hardware?: VmHardwareInfo | null;
   services?: VmSystemService[];
   listeningPorts?: VmListeningPort[];
   logFiles?: VmLogFile[];
@@ -509,7 +528,7 @@ const DEFAULT_VM_STATS_SYSTEMS_PATH = "/stats/systems";
 const DEFAULT_VM_STATS_SNAPSHOT_PATH = "/stats/snapshot";
 const DEFAULT_VM_STATS_HASURA_ACTION_PATH = "/hasura/actions/stats";
 const DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS = 120_000;
-const DEFAULT_VM_STATS_QUERY_SECTIONS = "quick,storage,processes,services,ports,sessions,logs";
+const DEFAULT_VM_STATS_QUERY_SECTIONS = "quick,storage,processes,services,hardware,ports,sessions,logs";
 const LEGACY_VM_STATS_ACTION_CANDIDATES = [
   "gravitee_vm_stats_api_hasura_actions_stats_post",
   "gravitee_vmstats_api_hasura_actions_stats_post",
@@ -687,6 +706,58 @@ const ORACLE_CLOUD_LISTENING_PORTS: VmListeningPort[] = [
   },
 ];
 
+const ORACLE_CLOUD_HARDWARE_INFO: VmHardwareInfo = {
+  generated_at_unix: Math.floor(Date.now() / 1000),
+  include_raw: false,
+  cpu: {
+    logical_cpu_count: 16,
+    sockets_detected: 1,
+    cores_detected: 8,
+    vendor_id: "GenuineIntel",
+    model_name: "Oracle Cloud VM virtual CPU",
+    cpu_mhz: 2600,
+    flags_count: 96,
+  },
+  platform: {
+    dmi: {
+      sys_vendor: "Oracle",
+      product_name: "Oracle Cloud Infrastructure VM",
+      product_version: "production",
+      bios_version: "UEFI",
+    },
+    kernel: "Linux oracle-db 6.x",
+    virtualization: "kvm",
+  },
+  pci: {
+    count: 8,
+    devices: [],
+    sysfs_devices: [],
+  },
+  usb: {
+    available: false,
+    raw: "",
+  },
+  block_devices: {
+    blockdevices: [
+      {
+        name: "sda",
+        type: "disk",
+        size: 1_073_741_824_000,
+        model: "OCI Block Volume",
+      },
+    ],
+  },
+  network_interfaces: [
+    {
+      name: "ens3",
+      operstate: "up",
+      speed_mbps: "10000",
+      driver: "virtio_net",
+    },
+  ],
+  command_status: {},
+};
+
 const ORACLE_CLOUD_SERVICE_LOGS: Record<string, VmServiceLogLine[]> = {
   "postgresql": [
     { timestamp: `${nowStamp()}`, severity: "info", message: "CHECKPOINT: restartpoint complete, wrote 143 WAL segments." },
@@ -733,6 +804,7 @@ const SYSTEM_STATUS_BASELINE_STATS: Record<string, Omit<VmSystemStats, "systemId
     processCount: 214,
     storageMounts: [],
     storageInventory: [],
+    hardware: ORACLE_CLOUD_HARDWARE_INFO,
     services: ORACLE_CLOUD_SERVICES,
     listeningPorts: ORACLE_CLOUD_LISTENING_PORTS,
     logFiles: [],
@@ -811,6 +883,8 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
       sshSessions: 3,
       processCount: 214,
       storageMounts: [],
+      storageInventory: [],
+      hardware: ORACLE_CLOUD_HARDWARE_INFO,
       services: [],
       listeningPorts: [],
       logFiles: [],
@@ -840,6 +914,7 @@ function getLocalVmStatsFallbackSnapshot(systemId: string): VmSystemStats {
     processCount: snapshot.processCount,
     storageMounts: snapshot.storageMounts.map((entry) => ({ ...entry })),
     storageInventory: [],
+    hardware: snapshot.hardware ? { ...snapshot.hardware } : null,
     services: snapshot.services.map((service) => ({ ...service })),
     listeningPorts: snapshot.listeningPorts.map((entry) => ({ ...entry })),
     logFiles: snapshot.logFiles?.map((entry) => ({ ...entry })) ?? [],
@@ -1603,12 +1678,17 @@ let systemStatusSelectedId: string | null = ORACLE_CLOUD_DIRECTUS_VM.id;
 let systemStatusSelectedServiceId: string | null = null;
 let systemStatusDetailsOpen = false;
 let systemStatusDetailTab: SystemStatusDetailTab = "storage";
+let systemStatusServiceStateFilter: VmStatsServiceStateFilter = "running";
+let systemStatusLogRange: VmStatsLogRange = "today";
 let systemStatusLogDialogServiceId: string | null = null;
 let systemStatusLogFileDialogPath: string | null = null;
 let systemStatusLogsLoadingServiceId: string | null = null;
 let systemStatusLogFileLoadingPath: string | null = null;
 let systemStatusLogsError: string | null = null;
 let systemStatusLogFileError: string | null = null;
+let systemStatusHardwareDialogOpen = false;
+let systemStatusHardwareLoading = false;
+let systemStatusHardwareError: string | null = null;
 let systemStatusSummaryLoading = false;
 let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
@@ -2571,6 +2651,126 @@ function normalizeVmLogFile(raw: unknown): VmLogFile | null {
   };
 }
 
+function normalizeVmHardwareInfo(raw: unknown): VmHardwareInfo | null {
+  const source = asRecord(raw);
+  if (!source || Object.keys(source).length === 0) {
+    return null;
+  }
+  return source;
+}
+
+function getVmHardwareLscpuValue(lscpu: unknown, labels: string[]): string {
+  const normalizedLabels = labels.map((label) => label.replace(/:$/, "").toLowerCase());
+  const lscpuRecord = asRecord(lscpu);
+  const rows = asArray(lscpuRecord?.lscpu);
+  for (const row of rows) {
+    const record = asRecord(row);
+    if (!record) {
+      continue;
+    }
+    const field = asString(record.field).replace(/:$/, "").toLowerCase();
+    if (normalizedLabels.includes(field)) {
+      return asString(record.data);
+    }
+  }
+  if (lscpuRecord) {
+    for (const label of labels) {
+      const exact = asString(lscpuRecord[label]);
+      if (exact) {
+        return exact;
+      }
+      const withoutColon = label.replace(/:$/, "");
+      const normalized = asString(lscpuRecord[withoutColon]);
+      if (normalized) {
+        return normalized;
+      }
+    }
+  }
+  return "";
+}
+
+function formatVmHardwareList(items: string[], fallback: string): string {
+  const values = dedupePreserveOrder(items.map((item) => item.trim()).filter(Boolean));
+  if (values.length === 0) {
+    return fallback;
+  }
+  if (values.length <= 3) {
+    return values.join(", ");
+  }
+  return `${values.slice(0, 3).join(", ")} +${values.length - 3}`;
+}
+
+function summarizeVmHardware(hardware: VmHardwareInfo | null | undefined): VmHardwareSummary | null {
+  const source = normalizeVmHardwareInfo(hardware);
+  if (!source) {
+    return null;
+  }
+  const cpu = asRecord(source.cpu) ?? {};
+  const platform = asRecord(source.platform) ?? {};
+  const dmi = asRecord(platform.dmi) ?? {};
+  const pci = asRecord(source.pci) ?? {};
+  const usb = asRecord(source.usb) ?? {};
+  const blockRoot = asRecord(source.block_devices);
+  const networkRows = asArray(source.network_interfaces)
+    .map(asRecord)
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry));
+  const blockRows = blockRoot
+    ? asArray(blockRoot.blockdevices)
+    : asArray(source.block_devices);
+  const pciDevices = asArray(pci.devices);
+  const pciSysfsDevices = asArray(pci.sysfs_devices);
+  const logicalCpuCount = firstVmStatsNumber([cpu.logical_cpu_count, cpu.logicalCpuCount]);
+  const coresDetected = firstVmStatsNumber([cpu.cores_detected, cpu.coresDetected]);
+  const socketsDetected = firstVmStatsNumber([cpu.sockets_detected, cpu.socketsDetected]);
+  const flagsCount = firstVmStatsNumber([cpu.flags_count, cpu.flagsCount]) ?? asArray(cpu.flags).length;
+  const pciCount = firstVmStatsNumber([pci.count]) ?? Math.max(pciDevices.length, pciSysfsDevices.length);
+  const cpuModel = firstNonEmptyValue([
+    asString(cpu.model_name),
+    getVmHardwareLscpuValue(cpu.lscpu, ["Model name", "BIOS Model name", "CPU"]),
+    asString(cpu.vendor_id),
+  ]);
+  const platformName = firstNonEmptyValue([
+    [asString(dmi.sys_vendor), asString(dmi.product_name), asString(dmi.product_version)]
+      .filter(Boolean)
+      .join(" "),
+    [asString(dmi.board_vendor), asString(dmi.board_name)]
+      .filter(Boolean)
+      .join(" "),
+  ]);
+  const networkNames = networkRows.map((row) => {
+    const name = asString(row.name);
+    const state = asString(row.operstate);
+    return state ? `${name} ${state}` : name;
+  });
+  const blockNames = blockRows
+    .map((row) => {
+      const record = asRecord(row) ?? {};
+      return asString(record.name, asString(record.kname, asString(record.model)));
+    });
+  const topology = [
+    logicalCpuCount !== null ? `${logicalCpuCount} logical` : "",
+    coresDetected !== null ? `${coresDetected} cores` : "",
+    socketsDetected !== null ? `${socketsDetected} socket${socketsDetected === 1 ? "" : "s"}` : "",
+  ].filter(Boolean).join(" / ");
+  return {
+    cpuModel: cpuModel || "Unknown CPU",
+    cpuTopology: topology || "Unknown topology",
+    platform: platformName || "Unknown platform",
+    kernel: asString(platform.kernel, "Unknown kernel"),
+    virtualization: asString(platform.virtualization, "Unknown"),
+    pciDevices: pciCount > 0 ? `${pciCount} device${pciCount === 1 ? "" : "s"}` : "No PCI inventory",
+    usb: asBooleanValue(usb.available) === false ? "No USB output" : asString(usb.raw) ? "USB inventory available" : "Unknown",
+    blockDevices: blockRows.length > 0
+      ? `${blockRows.length} device${blockRows.length === 1 ? "" : "s"}: ${formatVmHardwareList(blockNames, "unnamed")}`
+      : "No block inventory",
+    networkInterfaces: networkRows.length > 0
+      ? `${networkRows.length} interface${networkRows.length === 1 ? "" : "s"}: ${formatVmHardwareList(networkNames, "unnamed")}`
+      : "No network inventory",
+    flags: flagsCount > 0 ? `${flagsCount} CPU flag${flagsCount === 1 ? "" : "s"}` : "No flags reported",
+    rawDetail: isVmHardwareRawLoaded(source) ? "Full raw detail loaded" : "Summary detail loaded",
+  };
+}
+
 function normalizeVmStatsSectionDefinition(raw: unknown): VmStatsSectionDefinition | null {
   const source = asRecord(raw);
   if (!source) {
@@ -2860,6 +3060,7 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
   const storage = getVmStatsCollectorPayload(source, "storage") ?? asRecord(quick?.storage);
   const processes = getVmStatsCollectorPayload(source, "processes");
   const services = getVmStatsCollectorPayload(source, "services");
+  const hardware = getVmStatsCollectorPayload(source, "hardware");
   const ports = getVmStatsCollectorPayload(source, "ports");
   const sessions = getVmStatsCollectorPayload(source, "sessions");
   const logs = getVmStatsCollectorPayload(source, "service_logs");
@@ -2975,6 +3176,10 @@ function buildVmStatsSnapshotFromActionResult(source: Record<string, unknown>, s
     }).filter((service): service is VmSystemService => Boolean(service));
   }
 
+  if (hardware) {
+    snapshot.hardware = hardware;
+  }
+
   if (ports) {
     snapshot.listeningPorts = asArray(ports.listeners).flatMap((listener) => {
       const record = asRecord(listener) ?? {};
@@ -3081,6 +3286,9 @@ function mergeVmStatsSnapshotWithActionResult(
   if (asArray(snapshot.processes).length === 0 && asArray(fallback.processes).length > 0) {
     merged.processes = fallback.processes;
   }
+  if (!normalizeVmHardwareInfo(snapshot.hardware) && normalizeVmHardwareInfo(fallback.hardware)) {
+    merged.hardware = fallback.hardware;
+  }
   if (!snapshot.sshSessions && fallback.sshSessions) {
     merged.sshSessions = fallback.sshSessions;
   }
@@ -3182,6 +3390,7 @@ function normalizeVmStatsSnapshot(snapshot: VmStatsSnapshot, systemIdFallback: s
     storageInventory: asArray(snapshot.storageInventory)
       .map(normalizeVmStorageInventoryMount)
       .filter((entry): entry is VmStorageInventoryMount => Boolean(entry)),
+    hardware: normalizeVmHardwareInfo(snapshot.hardware),
     services: asArray(snapshot.services).map(normalizeVmService).filter((entry): entry is VmSystemService => Boolean(entry)),
     listeningPorts: asArray(snapshot.listeningPorts)
       .map(normalizeVmListeningPort)
@@ -3230,6 +3439,28 @@ type VmStatsSectionRequest = {
 
 function buildVmStatsSectionRequests(sections: string[]): VmStatsSectionRequest[] {
   return sections.flatMap((section) => {
+    const normalizedSection = section.toLowerCase();
+    if (normalizedSection === "services") {
+      return [{
+        key: section,
+        section,
+        input: { state: systemStatusServiceStateFilter },
+      }];
+    }
+    if (normalizedSection === "hardware") {
+      return [{
+        key: section,
+        section,
+        input: { hardware_raw: false },
+      }];
+    }
+    if (normalizedSection === VM_STATS_LOGS_SECTION) {
+      return [{
+        key: section,
+        section,
+        input: { range: systemStatusLogRange },
+      }];
+    }
     if (section.toLowerCase() !== "sessions") {
       return [{
         key: section,
@@ -3333,6 +3564,11 @@ function mergeVmStatsSectionSnapshots(systemId: string, parts: VmStatsSectionSna
 
     if (section === "services") {
       assignVmStatsSnapshotFields(merged, snapshot, ["services"]);
+      continue;
+    }
+
+    if (section === "hardware") {
+      assignVmStatsSnapshotFields(merged, snapshot, ["hardware"]);
       continue;
     }
 
@@ -3543,7 +3779,8 @@ async function fetchVmStatsViaGraphQL(
     sectionRequests.length > 1 && !sectionList.some((section) => section.toLowerCase() === "all");
 
   if (!shouldSplitSections) {
-    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, normalizedSections, headers, endpoint);
+    const singleInput = sectionRequests.length === 1 ? sectionRequests[0]?.input : undefined;
+    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, normalizedSections, headers, endpoint, singleInput);
     return withVmStatsLoadedSections(
       normalizeVmStatsSnapshot(snapshot, systemId),
       sectionList.length > 0 ? sectionList : [normalizedSections].filter(Boolean),
@@ -3751,6 +3988,15 @@ async function fetchVmStatsViaSnapshot(systemId: string, sections?: string): Pro
   });
   if (normalizedSections) {
     params.set("sections", normalizedSections);
+  }
+  if (hasVmStatsSection(normalizedSections, "services")) {
+    params.set("state", systemStatusServiceStateFilter);
+  }
+  if (hasVmStatsSection(normalizedSections, "hardware")) {
+    params.set("hardware_raw", "false");
+  }
+  if (hasVmStatsSection(normalizedSections, VM_STATS_LOGS_SECTION)) {
+    params.set("range", systemStatusLogRange);
   }
   try {
     const response = await requestVmStatsJson<VmStatsSnapshotEnvelope>(
@@ -3960,6 +4206,64 @@ function inferVmStatsLogUnitFallback(service: VmSystemService | undefined): stri
   return "";
 }
 
+function setSystemStatusServiceStateFilter(value: VmStatsServiceStateFilter): void {
+  if (systemStatusServiceStateFilter === value) {
+    return;
+  }
+  systemStatusServiceStateFilter = value;
+  systemStatusSelectedServiceId = null;
+  systemStatusLogsError = null;
+  render();
+  void loadSystemStatusDetailTabData("services", true);
+}
+
+function setSystemStatusLogRange(value: VmStatsLogRange): void {
+  if (systemStatusLogRange === value) {
+    return;
+  }
+  systemStatusLogRange = value;
+  systemStatusLogsError = null;
+  systemStatusLogFileError = null;
+  render();
+  if (systemStatusDetailTab === "logs") {
+    void loadSystemStatusDetailTabData("logs", true);
+  }
+  if (systemStatusLogDialogServiceId) {
+    void loadSystemStatusServiceLogs(systemStatusLogDialogServiceId);
+  }
+  if (systemStatusLogFileDialogPath) {
+    void loadSystemStatusLogFile(systemStatusLogFileDialogPath);
+  }
+}
+
+function isVmHardwareRawLoaded(hardware: VmHardwareInfo | null | undefined): boolean {
+  const source = normalizeVmHardwareInfo(hardware);
+  if (!source) {
+    return false;
+  }
+  if (asBooleanValue(source.include_raw) === true) {
+    return true;
+  }
+  const pci = asRecord(source.pci);
+  return Boolean(asString(source.kernel_modules) || asString(pci?.raw_verbose));
+}
+
+function openSystemStatusHardwareDialog(): void {
+  systemStatusHardwareDialogOpen = true;
+  systemStatusHardwareError = null;
+  render();
+  const systemId = systemStatusSelectedId;
+  const currentHardware = systemId ? systemStatusBySystem[systemId]?.hardware : null;
+  if (!isVmHardwareRawLoaded(currentHardware)) {
+    void loadSystemStatusHardwareDetails(true);
+  }
+}
+
+function closeSystemStatusHardwareDialog(): void {
+  systemStatusHardwareDialogOpen = false;
+  render();
+}
+
 function openSystemStatusLogDialog(serviceId: string): void {
   systemStatusSelectedServiceId = serviceId;
   systemStatusLogDialogServiceId = serviceId;
@@ -3995,6 +4299,8 @@ function closeSystemStatusDetails(): void {
   systemStatusLogFileLoadingPath = null;
   systemStatusLogsError = null;
   systemStatusLogFileError = null;
+  systemStatusHardwareDialogOpen = false;
+  systemStatusHardwareError = null;
   render();
   ensureSystemStatusSummaryRefresh();
   void loadSystemStatusSummaries();
@@ -4010,6 +4316,8 @@ function setActiveSystemStatusId(systemId: string): void {
   systemStatusDetailTab = "storage";
   systemStatusLogDialogServiceId = null;
   systemStatusLogFileDialogPath = null;
+  systemStatusHardwareDialogOpen = false;
+  systemStatusHardwareError = null;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
     void loadSystemStatusSnapshot(systemId);
@@ -4072,6 +4380,7 @@ function mergeSystemStatusSummary(current: VmSystemStats | undefined, summary: V
     processCount: current.processCount,
     processes: current.processes,
     storageInventory: summary.storageInventory.length > 0 ? summary.storageInventory : current.storageInventory,
+    hardware: current.hardware,
     services: current.services,
     listeningPorts: current.listeningPorts,
     logFiles: summary.logFiles.length > 0 ? summary.logFiles : current.logFiles,
@@ -4090,6 +4399,9 @@ function getSystemStatusDetailTabSections(tab: SystemStatusDetailTab): string[] 
   }
   if (tab === "services") {
     return ["services", "processes"];
+  }
+  if (tab === "hardware") {
+    return ["hardware"];
   }
   if (tab === "ports") {
     return ["ports"];
@@ -4118,6 +4430,9 @@ function hasSystemStatusSectionData(snapshot: VmSystemStats | undefined, section
   if (normalized === "processes") {
     return (snapshot.processes?.length ?? 0) > 0 || snapshot.processCount > 0;
   }
+  if (normalized === "hardware") {
+    return Boolean(snapshot.hardware && Object.keys(snapshot.hardware).length > 0);
+  }
   if (normalized === "ports") {
     return snapshot.listeningPorts.length > 0;
   }
@@ -4144,7 +4459,12 @@ function mergeVmServiceRows(current: VmSystemService[], update: VmSystemService[
   return [...merged.values()];
 }
 
-function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, update: VmSystemStats, sections: string[]): VmSystemStats {
+function mergeSystemStatusDetailSections(
+  current: VmSystemStats | undefined,
+  update: VmSystemStats,
+  sections: string[],
+  replaceSections = false,
+): VmSystemStats {
   if (!current) {
     return update;
   }
@@ -4177,14 +4497,20 @@ function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, upd
   }
 
   if (normalizedSections.includes("services")) {
-    merged.services = update.services.length > 0
-      ? mergeVmServiceRows(current.services, update.services)
-      : current.services;
+    merged.services = replaceSections
+      ? update.services
+      : update.services.length > 0
+        ? mergeVmServiceRows(current.services, update.services)
+        : current.services;
   }
 
   if (normalizedSections.includes("processes")) {
-    merged.processCount = update.processCount;
-    merged.processes = update.processes;
+    merged.processCount = replaceSections || update.processCount > 0 ? update.processCount : current.processCount;
+    merged.processes = replaceSections ? update.processes : update.processes ?? current.processes;
+  }
+
+  if (normalizedSections.includes("hardware")) {
+    merged.hardware = replaceSections ? update.hardware : update.hardware ?? current.hardware;
   }
 
   if (normalizedSections.includes("ports")) {
@@ -4192,15 +4518,19 @@ function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, upd
   }
 
   if (normalizedSections.includes(VM_STATS_LOGS_SECTION)) {
-    merged.logFiles = update.logFiles.length > 0 ? update.logFiles : current.logFiles;
-    merged.logFileContents = {
-      ...current.logFileContents,
-      ...update.logFileContents,
-    };
-    merged.serviceLogs = {
-      ...current.serviceLogs,
-      ...update.serviceLogs,
-    };
+    merged.logFiles = replaceSections ? update.logFiles : update.logFiles.length > 0 ? update.logFiles : current.logFiles;
+    merged.logFileContents = replaceSections
+      ? update.logFileContents
+      : {
+        ...current.logFileContents,
+        ...update.logFileContents,
+      };
+    merged.serviceLogs = replaceSections
+      ? update.serviceLogs
+      : {
+        ...current.serviceLogs,
+        ...update.serviceLogs,
+      };
   }
 
   return withVmStatsLoadedSections(
@@ -4209,14 +4539,14 @@ function mergeSystemStatusDetailSections(current: VmSystemStats | undefined, upd
   );
 }
 
-async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab): Promise<void> {
+async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab, forceReload = false): Promise<void> {
   const systemId = systemStatusSelectedId;
   if (!systemId || systemStatusDetailSectionLoading) {
     return;
   }
   const current = systemStatusBySystem[systemId];
   const sections = getSystemStatusDetailTabSections(tab);
-  const missingSections = sections.filter((section) => !hasSystemStatusSectionData(current, section));
+  const missingSections = forceReload ? sections : sections.filter((section) => !hasSystemStatusSectionData(current, section));
   if (missingSections.length === 0) {
     return;
   }
@@ -4227,7 +4557,12 @@ async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab): Promis
 
   try {
     const update = await fetchVmStatsViaGraphQL(systemId, missingSections.join(","));
-    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(systemStatusBySystem[systemId], update, missingSections);
+    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
+      systemStatusBySystem[systemId],
+      update,
+      missingSections,
+      forceReload,
+    );
     if (systemStatusSelectedId === systemId) {
       syncSystemStatusSelectedService(systemStatusBySystem[systemId]);
     }
@@ -4235,6 +4570,41 @@ async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab): Promis
     systemStatusError = error instanceof Error ? error.message : `Failed to load ${tab} data.`;
   } finally {
     systemStatusDetailSectionLoading = null;
+    render();
+  }
+}
+
+async function loadSystemStatusHardwareDetails(includeRaw = false): Promise<void> {
+  const systemId = systemStatusSelectedId;
+  if (!systemId || systemStatusHardwareLoading) {
+    return;
+  }
+
+  systemStatusHardwareLoading = true;
+  systemStatusHardwareError = null;
+  render();
+
+  try {
+    const headers = await buildVmStatsHeaders(true);
+    const endpoint = resolveVmStatsGraphQLEndpoint();
+    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(
+      systemId,
+      "hardware",
+      headers,
+      endpoint,
+      { hardware_raw: includeRaw },
+    );
+    const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
+    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
+      systemStatusBySystem[systemId],
+      normalized,
+      ["hardware"],
+      true,
+    );
+  } catch (error) {
+    systemStatusHardwareError = error instanceof Error ? error.message : "Failed to load hardware inventory.";
+  } finally {
+    systemStatusHardwareLoading = false;
     render();
   }
 }
@@ -4328,7 +4698,7 @@ async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
         VM_STATS_LOGS_SECTION,
         headers,
         endpoint,
-        { service: logServiceId, lines: 200 },
+        { service: logServiceId, lines: 200, range: systemStatusLogRange },
       );
       const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
       mergedLogs = {
@@ -4380,7 +4750,7 @@ async function loadSystemStatusLogFile(filePath: string): Promise<void> {
       VM_STATS_LOGS_SECTION,
       headers,
       endpoint,
-      { file: filePath, lines: 300 },
+      { file: filePath, lines: 300, range: systemStatusLogRange },
     );
     const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
     systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
@@ -7024,6 +7394,7 @@ function createSystemStatusPage(): HTMLElement {
                 createSystemStatusKpi("Services", formatVmStatsLoadedValue(selectedSnapshot, ["services"], `${selectedSnapshot.services.length}`), "reported"),
               );
             }),
+            createHardwareSummaryPanel(),
             createDetailTabSelector(),
             createActiveDetailSection(),
           );
@@ -7038,6 +7409,10 @@ function createSystemStatusPage(): HTMLElement {
     const logFileDialog = createLogFileDialog();
     if (logFileDialog) {
       section.append(logFileDialog);
+    }
+    const hardwareDialog = createHardwareDialog();
+    if (hardwareDialog) {
+      section.append(hardwareDialog);
     }
   });
 
@@ -7161,6 +7536,126 @@ function createSystemStatusPage(): HTMLElement {
     return `${rounded} ${units[unitIndex]}`;
   }
 
+  function createFilterToggle(
+    label: string,
+    options: Array<{ label: string; active: boolean; onSelect: () => void }>,
+  ): HTMLElement {
+    return createElement("div", (toggle) => {
+      toggle.className = "system-status__filter-toggle";
+      toggle.append(
+        createElement("span", (toggleLabel) => {
+          toggleLabel.className = "system-status__filter-label";
+          toggleLabel.textContent = label;
+        }),
+      );
+      for (const option of options) {
+        toggle.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = `system-status__filter-option${option.active ? " system-status__filter-option--active" : ""}`;
+            button.setAttribute("aria-pressed", String(option.active));
+            button.textContent = option.label;
+            button.addEventListener("click", option.onSelect);
+          }),
+        );
+      }
+    });
+  }
+
+  function createServicesStateControl(): HTMLElement {
+    return createFilterToggle("State", [
+      {
+        label: "Running",
+        active: systemStatusServiceStateFilter === "running",
+        onSelect: () => setSystemStatusServiceStateFilter("running"),
+      },
+      {
+        label: "All",
+        active: systemStatusServiceStateFilter === "all",
+        onSelect: () => setSystemStatusServiceStateFilter("all"),
+      },
+    ]);
+  }
+
+  function createLogRangeControl(): HTMLElement {
+    return createFilterToggle("Range", [
+      {
+        label: "Today",
+        active: systemStatusLogRange === "today",
+        onSelect: () => setSystemStatusLogRange("today"),
+      },
+      {
+        label: "All",
+        active: systemStatusLogRange === "all",
+        onSelect: () => setSystemStatusLogRange("all"),
+      },
+    ]);
+  }
+
+  function createHardwareSummaryPanel(): HTMLElement {
+    return createElement("section", (panel) => {
+      panel.className = "system-status__hardware-panel";
+      const summary = summarizeVmHardware(selectedSnapshot?.hardware);
+      panel.append(
+        createElement("div", (head) => {
+          head.className = "system-status__subsection-head";
+          head.append(
+            createElement("div", (copy) => {
+              copy.append(
+                createElement("h4", (title) => {
+                  title.className = "system-status__subsection-title";
+                  title.textContent = "Hardware";
+                }),
+                createElement("p", (meta) => {
+                  meta.className = "section-muted";
+                  meta.textContent = summary
+                    ? summary.rawDetail
+                    : systemStatusHardwareLoading
+                      ? "Loading hardware inventory..."
+                      : "Hardware inventory has not been returned yet.";
+                }),
+              );
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.textContent = systemStatusHardwareLoading ? "Loading..." : "All hardware";
+              button.disabled = systemStatusHardwareLoading && !selectedSnapshot?.hardware;
+              button.addEventListener("click", () => {
+                openSystemStatusHardwareDialog();
+              });
+            }),
+          );
+        }),
+      );
+
+      if (!summary) {
+        panel.append(
+          createInlineNotice(
+            hasVmStatsLoadedSection(selectedSnapshot, "hardware")
+              ? "No hardware fields were returned."
+              : "Hardware data is still loading.",
+          ),
+        );
+        return;
+      }
+
+      panel.append(
+        createElement("div", (facts) => {
+          facts.className = "system-status__hardware-summary";
+          facts.append(
+            createFact("CPU", summary.cpuModel),
+            createFact("Topology", summary.cpuTopology),
+            createFact("Platform", summary.platform),
+            createFact("Kernel", summary.kernel),
+            createFact("Network", summary.networkInterfaces),
+            createFact("PCI", summary.pciDevices),
+          );
+        }),
+      );
+    });
+  }
+
   function parsePercentText(value: string): number | null {
     const match = value.match(/(-?\d+(?:\.\d+)?)%/);
     if (!match) {
@@ -7201,6 +7696,7 @@ function createSystemStatusPage(): HTMLElement {
   function createDetailTabSelector(): HTMLElement {
     const tabs: Array<{ id: SystemStatusDetailTab; label: string }> = [
       { id: "storage", label: "Storage" },
+      { id: "hardware", label: "Hardware" },
       { id: "services", label: "Services" },
       { id: "ports", label: "Ports" },
       { id: "logs", label: "Logs" },
@@ -7233,6 +7729,9 @@ function createSystemStatusPage(): HTMLElement {
     }
     if (systemStatusDetailTab === "services") {
       return createServicesSection();
+    }
+    if (systemStatusDetailTab === "hardware") {
+      return createHardwareSection();
     }
     if (systemStatusDetailTab === "ports") {
       return createPortsSection();
@@ -7448,13 +7947,89 @@ function createSystemStatusPage(): HTMLElement {
     });
   }
 
+  function createHardwareSection(): HTMLElement {
+    return createElement("section", (hardwareSection) => {
+      hardwareSection.className = "system-status__subsection";
+      const summary = summarizeVmHardware(selectedSnapshot?.hardware);
+      hardwareSection.append(
+        createElement("div", (head) => {
+          head.className = "system-status__subsection-head";
+          head.append(
+            createElement("h4", (title) => {
+              title.className = "system-status__subsection-title";
+              title.textContent = "Hardware inventory";
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.textContent = systemStatusHardwareLoading ? "Loading..." : "All hardware";
+              button.disabled = systemStatusHardwareLoading && !selectedSnapshot?.hardware;
+              button.addEventListener("click", () => {
+                openSystemStatusHardwareDialog();
+              });
+            }),
+          );
+        }),
+      );
+
+      if (!summary) {
+        hardwareSection.append(
+          createInlineNotice(
+            selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, "hardware")
+              ? "No hardware inventory was returned."
+              : "Hardware inventory is still loading.",
+          ),
+        );
+        return;
+      }
+
+      hardwareSection.append(
+        createElement("div", (facts) => {
+          facts.className = "system-status__hardware-summary";
+          facts.append(
+            createFact("CPU", summary.cpuModel),
+            createFact("Topology", summary.cpuTopology),
+            createFact("Platform", summary.platform),
+            createFact("Virtualization", summary.virtualization),
+            createFact("Kernel", summary.kernel),
+            createFact("Network", summary.networkInterfaces),
+            createFact("Block", summary.blockDevices),
+            createFact("PCI", summary.pciDevices),
+            createFact("USB", summary.usb),
+            createFact("CPU flags", summary.flags),
+          );
+        }),
+      );
+
+      if (systemStatusHardwareError) {
+        hardwareSection.append(createInlineNotice(`Unable to load full hardware inventory: ${systemStatusHardwareError}`, "error"));
+      }
+    });
+  }
+
   function createServicesSection(): HTMLElement {
     return createElement("section", (serviceSection) => {
       serviceSection.className = "system-status__subsection";
       serviceSection.append(
-        createElement("h4", (title) => {
-          title.className = "system-status__subsection-title";
-          title.textContent = "Services";
+        createElement("div", (head) => {
+          head.className = "system-status__subsection-head";
+          head.append(
+            createElement("div", (copy) => {
+              copy.append(
+                createElement("h4", (title) => {
+                  title.className = "system-status__subsection-title";
+                  title.textContent = "Services";
+                }),
+                createElement("p", (meta) => {
+                  meta.className = "section-muted";
+                  meta.textContent = systemStatusServiceStateFilter === "all"
+                    ? "Showing all service units returned by systemd."
+                    : "Showing running service units.";
+                }),
+              );
+            }),
+            createServicesStateControl(),
+          );
         }),
         createElement("div", (serviceList) => {
           serviceList.className = "system-status__services-list";
@@ -7645,9 +8220,25 @@ function createSystemStatusPage(): HTMLElement {
     return createElement("section", (logSection) => {
       logSection.className = "system-status__subsection";
       logSection.append(
-        createElement("h4", (title) => {
-          title.className = "system-status__subsection-title";
-          title.textContent = "/var/log files";
+        createElement("div", (head) => {
+          head.className = "system-status__subsection-head";
+          head.append(
+            createElement("div", (copy) => {
+              copy.append(
+                createElement("h4", (title) => {
+                  title.className = "system-status__subsection-title";
+                  title.textContent = "/var/log files";
+                }),
+                createElement("p", (meta) => {
+                  meta.className = "section-muted";
+                  meta.textContent = systemStatusLogRange === "today"
+                    ? "Showing files modified today."
+                    : "Showing all returned log files.";
+                }),
+              );
+            }),
+            createLogRangeControl(),
+          );
         }),
         createElement("div", (sourceList) => {
           sourceList.className = "system-status__log-sources";
@@ -7751,13 +8342,19 @@ function createSystemStatusPage(): HTMLElement {
                     }),
                   );
                 }),
-                createElement("button", (button) => {
-                  button.type = "button";
-                  button.className = "secondary";
-                  button.textContent = "Close";
-                  button.addEventListener("click", () => {
-                    closeSystemStatusLogFileDialog();
-                  });
+                createElement("div", (actions) => {
+                  actions.className = "system-status__dialog-actions";
+                  actions.append(
+                    createLogRangeControl(),
+                    createElement("button", (button) => {
+                      button.type = "button";
+                      button.className = "secondary";
+                      button.textContent = "Close";
+                      button.addEventListener("click", () => {
+                        closeSystemStatusLogFileDialog();
+                      });
+                    }),
+                  );
                 }),
               );
             }),
@@ -7788,6 +8385,95 @@ function createSystemStatusPage(): HTMLElement {
                   }),
                 );
               }
+            }),
+          );
+        }),
+      );
+    });
+  }
+
+  function createHardwareDialog(): HTMLElement | null {
+    if (!systemStatusHardwareDialogOpen || !selectedSnapshot) {
+      return null;
+    }
+    const hardware = selectedSnapshot.hardware;
+    const summary = summarizeVmHardware(hardware);
+    return createElement("div", (backdrop) => {
+      backdrop.className = "system-status__log-dialog-backdrop";
+      backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) {
+          closeSystemStatusHardwareDialog();
+        }
+      });
+      backdrop.append(
+        createElement("article", (dialog) => {
+          dialog.className = "system-status__hardware-dialog";
+          dialog.setAttribute("role", "dialog");
+          dialog.setAttribute("aria-modal", "true");
+          dialog.setAttribute("aria-label", "Full hardware inventory");
+          dialog.append(
+            createElement("div", (head) => {
+              head.className = "system-status__log-dialog-head";
+              head.append(
+                createElement("div", (copy) => {
+                  copy.append(
+                    createElement("span", (eyebrow) => {
+                      eyebrow.className = "system-status__eyebrow";
+                      eyebrow.textContent = "Hardware inventory";
+                    }),
+                    createElement("h3", (title) => {
+                      title.textContent = selectedSystem ? selectedSystem.name : "Selected system";
+                    }),
+                    createElement("p", (meta) => {
+                      meta.className = "section-muted";
+                      meta.textContent = summary?.rawDetail ?? "Waiting for hardware detail.";
+                    }),
+                  );
+                }),
+                createElement("div", (actions) => {
+                  actions.className = "system-status__dialog-actions";
+                  actions.append(
+                    createElement("button", (button) => {
+                      button.type = "button";
+                      button.className = "secondary";
+                      button.textContent = systemStatusHardwareLoading ? "Refreshing..." : "Refresh full";
+                      button.disabled = systemStatusHardwareLoading;
+                      button.addEventListener("click", () => {
+                        void loadSystemStatusHardwareDetails(true);
+                      });
+                    }),
+                    createElement("button", (button) => {
+                      button.type = "button";
+                      button.className = "secondary";
+                      button.textContent = "Close";
+                      button.addEventListener("click", () => {
+                        closeSystemStatusHardwareDialog();
+                      });
+                    }),
+                  );
+                }),
+              );
+            }),
+            createElement("div", (body) => {
+              body.className = "system-status__hardware-dialog-body";
+              if (systemStatusHardwareError) {
+                body.append(createInlineNotice(`Unable to load hardware inventory: ${systemStatusHardwareError}`, "error"));
+              }
+              if (systemStatusHardwareLoading) {
+                body.append(createInlineNotice("Loading full hardware inventory..."));
+              }
+              if (!hardware) {
+                if (!systemStatusHardwareLoading) {
+                  body.append(createInlineNotice("No hardware inventory has been returned."));
+                }
+                return;
+              }
+              body.append(
+                createElement("pre", (pre) => {
+                  pre.className = "system-status__hardware-json";
+                  pre.textContent = JSON.stringify(hardware, null, 2);
+                }),
+              );
             }),
           );
         }),
@@ -7837,13 +8523,19 @@ function createSystemStatusPage(): HTMLElement {
                     }),
                   );
                 }),
-                createElement("button", (button) => {
-                  button.type = "button";
-                  button.className = "secondary";
-                  button.textContent = "Close";
-                  button.addEventListener("click", () => {
-                    closeSystemStatusLogDialog();
-                  });
+                createElement("div", (actions) => {
+                  actions.className = "system-status__dialog-actions";
+                  actions.append(
+                    createLogRangeControl(),
+                    createElement("button", (button) => {
+                      button.type = "button";
+                      button.className = "secondary";
+                      button.textContent = "Close";
+                      button.addEventListener("click", () => {
+                        closeSystemStatusLogDialog();
+                      });
+                    }),
+                  );
                 }),
               );
             }),
