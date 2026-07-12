@@ -7633,6 +7633,9 @@ function createSystemStatusPage(): HTMLElement {
                 });
               }),
             );
+            if (selectedSnapshot) {
+              status.append(createHardwareDialogButton("system-status__hardware-action--mobile-hero", "Hardware"));
+            }
           }),
         );
       }),
@@ -7958,6 +7961,18 @@ function createSystemStatusPage(): HTMLElement {
     ]);
   }
 
+  function createHardwareDialogButton(extraClassName = "", label = "All hardware"): HTMLButtonElement {
+    return createElement("button", (button) => {
+      button.type = "button";
+      button.className = `secondary system-status__hardware-action${extraClassName ? ` ${extraClassName}` : ""}`;
+      button.textContent = systemStatusHardwareLoading ? "Loading..." : label;
+      button.disabled = systemStatusHardwareLoading && !selectedSnapshot?.hardware;
+      button.addEventListener("click", () => {
+        openSystemStatusHardwareDialog();
+      });
+    });
+  }
+
   function createHardwareSummaryPanel(): HTMLElement {
     return createElement("section", (panel) => {
       panel.className = "system-status__hardware-panel";
@@ -7982,15 +7997,7 @@ function createSystemStatusPage(): HTMLElement {
                 }),
               );
             }),
-            createElement("button", (button) => {
-              button.type = "button";
-              button.className = "secondary";
-              button.textContent = systemStatusHardwareLoading ? "Loading..." : "All hardware";
-              button.disabled = systemStatusHardwareLoading && !selectedSnapshot?.hardware;
-              button.addEventListener("click", () => {
-                openSystemStatusHardwareDialog();
-              });
-            }),
+            createHardwareDialogButton(),
           );
         }),
       );
@@ -8325,15 +8332,7 @@ function createSystemStatusPage(): HTMLElement {
               title.className = "system-status__subsection-title";
               title.textContent = "Hardware inventory";
             }),
-            createElement("button", (button) => {
-              button.type = "button";
-              button.className = "secondary";
-              button.textContent = systemStatusHardwareLoading ? "Loading..." : "All hardware";
-              button.disabled = systemStatusHardwareLoading && !selectedSnapshot?.hardware;
-              button.addEventListener("click", () => {
-                openSystemStatusHardwareDialog();
-              });
-            }),
+            createHardwareDialogButton(),
           );
         }),
       );

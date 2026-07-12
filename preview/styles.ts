@@ -745,6 +745,13 @@ button:disabled {
   min-height: 2.2rem;
   white-space: nowrap;
 }
+.system-status__hardware-action {
+  min-height: 2.2rem;
+  white-space: nowrap;
+}
+.system-status__hardware-action--mobile-hero {
+  display: none;
+}
 .system-status__system-cards {
   display: grid;
   gap: 0.55rem;
@@ -1375,6 +1382,14 @@ button:disabled {
   }
   .system-status__dialog-actions {
     flex-wrap: wrap;
+  }
+  .system-status__hardware-action {
+    width: 100%;
+  }
+  .system-status__hardware-action--mobile-hero {
+    display: inline-flex;
+    justify-content: center;
+    width: auto;
   }
   .system-status__filter-toggle {
     flex-wrap: wrap;
