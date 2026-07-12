@@ -4608,12 +4608,17 @@ function getSystemStatusHardwareDialogScrollTop(): number {
   return document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR)?.scrollTop ?? 0;
 }
 
+function applySystemStatusHardwareDialogScrollTop(scrollTop: number): void {
+  const dialogBody = document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR);
+  if (dialogBody) {
+    dialogBody.scrollTop = scrollTop;
+  }
+}
+
 function restoreSystemStatusHardwareDialogScrollTop(scrollTop: number): void {
+  applySystemStatusHardwareDialogScrollTop(scrollTop);
   window.requestAnimationFrame(() => {
-    const dialogBody = document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR);
-    if (dialogBody) {
-      dialogBody.scrollTop = scrollTop;
-    }
+    applySystemStatusHardwareDialogScrollTop(scrollTop);
   });
 }
 
@@ -10208,6 +10213,7 @@ function render(): void {
     return;
   }
   const scrollState = captureMfeManagementScrollState();
+  const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? getSystemStatusHardwareDialogScrollTop() : 0;
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
   const showToast = toastState.message.length > 0;
@@ -10269,8 +10275,14 @@ function render(): void {
   }
 
   restoreMfeManagementScrollState(scrollState);
+  if (systemStatusHardwareDialogOpen) {
+    restoreSystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+  }
   window.requestAnimationFrame(() => {
     restoreMfeManagementScrollState(scrollState);
+    if (systemStatusHardwareDialogOpen) {
+      applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+    }
   });
 
   if (navMode === "touch") {
