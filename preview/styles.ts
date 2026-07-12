@@ -1067,17 +1067,112 @@ button:disabled {
   min-height: 0;
   overflow: auto;
 }
-.system-status__hardware-json {
-  margin: 0;
-  padding: 0.72rem;
+.system-status__hardware-tree {
+  display: grid;
+  gap: 0.1rem;
+  min-height: 0;
+  padding: 0.35rem;
   border: 1px solid var(--app-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--app-surface-2), var(--app-text) 4%);
+}
+.system-status__hardware-tree-item {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+}
+.system-status__hardware-tree-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.05rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 2.1rem;
+  margin: 0;
+  padding: 0.32rem 0.45rem 0.32rem calc(0.38rem + (var(--hardware-depth, 0) * 1.05rem));
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--app-text);
-  font: 0.73rem/1.45 ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  overflow: auto;
-  white-space: pre-wrap;
+  text-align: left;
+}
+.system-status__hardware-tree-row--button {
+  cursor: pointer;
+}
+.system-status__hardware-tree-row--button:hover,
+.system-status__hardware-tree-row--button:focus-visible {
+  background: var(--system-status-brand-soft);
+  outline: none;
+}
+.system-status__hardware-tree-item--expanded > .system-status__hardware-tree-row {
+  background: color-mix(in srgb, var(--system-status-brand-soft), var(--app-surface) 18%);
+}
+.system-status__hardware-tree-indicator {
+  color: var(--app-muted);
+  font: 0.74rem/1 ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  text-align: center;
+}
+.system-status__hardware-tree-label {
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 780;
+  line-height: 1.2;
   word-break: break-word;
+}
+.system-status__hardware-tree-meta {
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  line-height: 1.2;
+  text-align: right;
+  white-space: nowrap;
+}
+.system-status__hardware-tree-children {
+  display: grid;
+  gap: 0.08rem;
+}
+.system-status__hardware-node-details {
+  display: grid;
+  gap: 0.28rem;
+  margin: 0.02rem 0 0.24rem calc(1.42rem + (var(--hardware-depth, 0) * 1.05rem));
+  padding: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--app-brand), var(--app-border) 60%);
+  border-radius: 8px;
+  background: var(--app-surface);
+}
+.system-status__hardware-detail-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.32fr) minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: start;
+  min-width: 0;
+}
+.system-status__hardware-detail-row--multiline {
+  grid-template-columns: 1fr;
+}
+.system-status__hardware-detail-key {
+  color: var(--app-muted);
+  font-size: 0.7rem;
+  font-weight: 850;
+  line-height: 1.35;
+}
+.system-status__hardware-detail-value,
+.system-status__hardware-detail-pre {
+  min-width: 0;
+  color: var(--app-text);
+  font-size: 0.76rem;
+  line-height: 1.36;
+  word-break: break-word;
+}
+.system-status__hardware-detail-pre {
+  max-height: 18rem;
+  margin: 0;
+  padding: 0.55rem;
+  overflow: auto;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-surface-2), var(--app-text) 4%);
+  white-space: pre-wrap;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 .system-status__services-list,
 .system-status__ports-list,
@@ -1287,6 +1382,21 @@ button:disabled {
   }
   .system-status__hardware-summary {
     grid-template-columns: 1fr;
+  }
+  .system-status__hardware-tree-row {
+    grid-template-columns: 1.05rem minmax(0, 1fr);
+  }
+  .system-status__hardware-tree-meta {
+    grid-column: 2;
+    text-align: left;
+    white-space: normal;
+  }
+  .system-status__hardware-node-details {
+    margin-left: calc(0.4rem + (var(--hardware-depth, 0) * 0.8rem));
+  }
+  .system-status__hardware-detail-row {
+    grid-template-columns: 1fr;
+    gap: 0.18rem;
   }
   .system-status-page--list .system-status__hero {
     align-items: flex-start;

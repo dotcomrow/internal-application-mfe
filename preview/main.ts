@@ -228,6 +228,13 @@ type VmHardwareSummary = {
   flags: string;
   rawDetail: string;
 };
+type VmHardwareTreeNode = {
+  id: string;
+  label: string;
+  meta?: string;
+  details?: unknown;
+  children?: VmHardwareTreeNode[];
+};
 
 interface VmSystemStats {
   systemId: string;
@@ -1689,6 +1696,7 @@ let systemStatusLogFileError: string | null = null;
 let systemStatusHardwareDialogOpen = false;
 let systemStatusHardwareLoading = false;
 let systemStatusHardwareError: string | null = null;
+let systemStatusHardwareExpandedNodeId: string | null = null;
 let systemStatusSummaryLoading = false;
 let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
@@ -2769,6 +2777,336 @@ function summarizeVmHardware(hardware: VmHardwareInfo | null | undefined): VmHar
     flags: flagsCount > 0 ? `${flagsCount} CPU flag${flagsCount === 1 ? "" : "s"}` : "No flags reported",
     rawDetail: isVmHardwareRawLoaded(source) ? "Full raw detail loaded" : "Summary detail loaded",
   };
+}
+
+function formatVmHardwareByteCount(value: unknown): string {
+  const bytes = firstVmStatsNumber([value]);
+  if (bytes === null || !Number.isFinite(bytes) || bytes <= 0) {
+    return "";
+  }
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let size = bytes;
+  let unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+  const rounded = size < 10 && unitIndex > 0 ? Math.round(size * 10) / 10 : Math.round(size);
+  return `${rounded} ${units[unitIndex]}`;
+}
+
+function vmHardwareNodeId(...parts: Array<string | number>): string {
+  return parts
+    .map((part) => String(part).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""))
+    .filter(Boolean)
+    .join("--") || "hardware-node";
+}
+
+function createVmHardwareTreeNode(
+  id: string,
+  label: string,
+  meta?: string,
+  details?: unknown,
+  children?: VmHardwareTreeNode[],
+): VmHardwareTreeNode {
+  return {
+    id,
+    label,
+    meta: meta || undefined,
+    details,
+    children: children?.filter((child) => Boolean(child.label)) ?? [],
+  };
+}
+
+function parseVmHardwareUsbDevices(raw: unknown): VmHardwareTreeNode[] {
+  const text = asString(raw);
+  if (!text) {
+    return [];
+  }
+  const groups: Array<{ summary: string; lines: string[] }> = [];
+  let current: { summary: string; lines: string[] } | null = null;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trimEnd();
+    if (/^Bus\s+\d+\s+Device\s+\d+:/i.test(trimmed)) {
+      if (current) {
+        groups.push(current);
+      }
+      current = { summary: trimmed.trim(), lines: [trimmed] };
+      continue;
+    }
+    if (current) {
+      current.lines.push(trimmed);
+    }
+  }
+  if (current) {
+    groups.push(current);
+  }
+  if (groups.length === 0) {
+    return [
+      createVmHardwareTreeNode(
+        vmHardwareNodeId("usb", "raw"),
+        "USB inventory",
+        "raw output",
+        { raw: text },
+      ),
+    ];
+  }
+  return groups.map((group, index) => {
+    const idMatch = group.summary.match(/\bID\s+([0-9a-fA-F:]+)/);
+    const label = group.summary.replace(/^Bus\s+\d+\s+Device\s+\d+:\s*/i, "").trim() || `USB device ${index + 1}`;
+    return createVmHardwareTreeNode(
+      vmHardwareNodeId("usb", index, label),
+      label,
+      idMatch?.[1] ? `ID ${idMatch[1]}` : undefined,
+      {
+        summary: group.summary,
+        raw: group.lines.join("\n").trim(),
+      },
+    );
+  });
+}
+
+function buildVmHardwareBlockDeviceNode(raw: unknown, index: number, parentId = "block"): VmHardwareTreeNode | null {
+  const source = asRecord(raw);
+  if (!source) {
+    return null;
+  }
+  const name = firstNonEmptyValue([
+    asString(source.name),
+    asString(source.kname),
+    asString(source.path),
+    `block-${index + 1}`,
+  ]);
+  const type = asString(source.type);
+  const model = asString(source.model);
+  const size = formatVmHardwareByteCount(source.size);
+  const meta = [type, model, size].filter(Boolean).join(" · ");
+  const children = asArray(source.children)
+    .map((child, childIndex) => buildVmHardwareBlockDeviceNode(child, childIndex, `${parentId}-${name}`))
+    .filter((child): child is VmHardwareTreeNode => Boolean(child));
+  return createVmHardwareTreeNode(
+    vmHardwareNodeId(parentId, index, name),
+    name,
+    meta,
+    source,
+    children,
+  );
+}
+
+function parseVmHardwareKernelModules(raw: unknown): VmHardwareTreeNode[] {
+  const text = asString(raw);
+  if (!text) {
+    return [];
+  }
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) {
+    return [];
+  }
+  return [
+    createVmHardwareTreeNode(
+      vmHardwareNodeId("kernel-modules", "loaded"),
+      "Loaded kernel modules",
+      `${lines.length} module${lines.length === 1 ? "" : "s"}`,
+      {
+        count: lines.length,
+        raw: text,
+      },
+    ),
+  ];
+}
+
+function buildVmHardwareTree(hardware: VmHardwareInfo | null | undefined): VmHardwareTreeNode[] {
+  const source = normalizeVmHardwareInfo(hardware);
+  if (!source) {
+    return [];
+  }
+  const nodes: VmHardwareTreeNode[] = [];
+  const cpu = asRecord(source.cpu);
+  if (cpu) {
+    const processors = asArray(cpu.processors)
+      .map(asRecord)
+      .filter((processor): processor is Record<string, unknown> => Boolean(processor));
+    const processorNodes = processors.length > 0
+      ? processors.map((processor, index) => {
+        const processorId = firstNonEmptyValue([asString(processor.processor), String(index)]);
+        const model = asString(processor["model name"], asString(processor.Processor, asString(cpu.model_name, "Processor")));
+        const mhz = firstVmStatsNumber([processor["cpu MHz"], processor.cpu_mhz]);
+        return createVmHardwareTreeNode(
+          vmHardwareNodeId("cpu", index, processorId),
+          `Processor ${processorId}`,
+          [model, mhz !== null ? `${Math.round(mhz)} MHz` : ""].filter(Boolean).join(" · "),
+          processor,
+        );
+      })
+      : [
+        createVmHardwareTreeNode(
+          vmHardwareNodeId("cpu", "package"),
+          "Processor package",
+          summarizeVmHardware(source)?.cpuTopology,
+          cpu,
+        ),
+      ];
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "processors"),
+      "Processors",
+      `${processorNodes.length} item${processorNodes.length === 1 ? "" : "s"}`,
+      cpu,
+      processorNodes,
+    ));
+  }
+
+  const platform = asRecord(source.platform);
+  if (platform) {
+    const dmi = asRecord(platform.dmi);
+    const platformChildren = [
+      dmi ? createVmHardwareTreeNode(
+        vmHardwareNodeId("platform", "system"),
+        firstNonEmptyValue([asString(dmi.product_name), asString(dmi.board_name), "System"]),
+        firstNonEmptyValue([asString(dmi.sys_vendor), asString(dmi.board_vendor)]),
+        dmi,
+      ) : null,
+      createVmHardwareTreeNode(
+        vmHardwareNodeId("platform", "kernel"),
+        "Kernel",
+        asString(platform.kernel, "not reported"),
+        { kernel: platform.kernel },
+      ),
+      createVmHardwareTreeNode(
+        vmHardwareNodeId("platform", "virtualization"),
+        "Virtualization",
+        asString(platform.virtualization, "not reported"),
+        { virtualization: platform.virtualization },
+      ),
+    ].filter((child): child is VmHardwareTreeNode => Boolean(child));
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "platform"),
+      "System devices",
+      `${platformChildren.length} item${platformChildren.length === 1 ? "" : "s"}`,
+      platform,
+      platformChildren,
+    ));
+  }
+
+  const pci = asRecord(source.pci);
+  if (pci) {
+    const pciRows = (asArray(pci.devices).length > 0 ? asArray(pci.devices) : asArray(pci.sysfs_devices))
+      .map(asRecord)
+      .filter((device): device is Record<string, unknown> => Boolean(device));
+    const pciChildren = pciRows.map((device, index) => {
+      const label = firstNonEmptyValue([
+        [asString(device.vendor), asString(device.device)].filter(Boolean).join(" "),
+        asString(device.device_id),
+        asString(device.slot),
+        `PCI device ${index + 1}`,
+      ]);
+      const meta = [asString(device.class), asString(device.driver), asString(device.slot)].filter(Boolean).join(" · ");
+      return createVmHardwareTreeNode(
+        vmHardwareNodeId("pci", index, label),
+        label,
+        meta,
+        device,
+      );
+    });
+    if (asString(pci.raw_verbose)) {
+      pciChildren.push(createVmHardwareTreeNode(
+        vmHardwareNodeId("pci", "raw-verbose"),
+        "Verbose PCI output",
+        "raw lspci output",
+        { raw: pci.raw_verbose },
+      ));
+    }
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "pci"),
+      "PCI devices",
+      `${pciChildren.length} item${pciChildren.length === 1 ? "" : "s"}`,
+      pci,
+      pciChildren,
+    ));
+  }
+
+  const usb = asRecord(source.usb);
+  if (usb) {
+    const usbChildren = parseVmHardwareUsbDevices(usb.raw);
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "usb"),
+      "USB controllers and devices",
+      usbChildren.length > 0 ? `${usbChildren.length} item${usbChildren.length === 1 ? "" : "s"}` : "no devices returned",
+      usb,
+      usbChildren,
+    ));
+  }
+
+  const blockRoot = asRecord(source.block_devices);
+  const blockRows = blockRoot ? asArray(blockRoot.blockdevices) : asArray(source.block_devices);
+  const blockChildren = blockRows
+    .map((device, index) => buildVmHardwareBlockDeviceNode(device, index))
+    .filter((device): device is VmHardwareTreeNode => Boolean(device));
+  if (blockRoot || blockChildren.length > 0) {
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "block"),
+      "Disk drives",
+      `${blockChildren.length} device${blockChildren.length === 1 ? "" : "s"}`,
+      blockRoot ?? source.block_devices,
+      blockChildren,
+    ));
+  }
+
+  const networkRows = asArray(source.network_interfaces)
+    .map(asRecord)
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry));
+  if (networkRows.length > 0) {
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "network"),
+      "Network adapters",
+      `${networkRows.length} adapter${networkRows.length === 1 ? "" : "s"}`,
+      source.network_interfaces,
+      networkRows.map((adapter, index) => {
+        const label = asString(adapter.name, `Network adapter ${index + 1}`);
+        const meta = [asString(adapter.operstate), asString(adapter.driver), asString(adapter.speed_mbps) ? `${asString(adapter.speed_mbps)} Mbps` : ""]
+          .filter(Boolean)
+          .join(" · ");
+        return createVmHardwareTreeNode(
+          vmHardwareNodeId("network", index, label),
+          label,
+          meta,
+          adapter,
+        );
+      }),
+    ));
+  }
+
+  const moduleChildren = parseVmHardwareKernelModules(source.kernel_modules);
+  if (moduleChildren.length > 0) {
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "modules"),
+      "Kernel modules",
+      moduleChildren[0]?.meta,
+      source.kernel_modules,
+      moduleChildren,
+    ));
+  }
+
+  const commandStatus = asRecord(source.command_status);
+  if (commandStatus && Object.keys(commandStatus).length > 0) {
+    nodes.push(createVmHardwareTreeNode(
+      vmHardwareNodeId("category", "command-status"),
+      "Collector command status",
+      `${Object.keys(commandStatus).length} command${Object.keys(commandStatus).length === 1 ? "" : "s"}`,
+      commandStatus,
+      Object.entries(commandStatus).map(([command, status]) => {
+        const statusRecord = asRecord(status) ?? {};
+        const ok = asBooleanValue(statusRecord.ok);
+        return createVmHardwareTreeNode(
+          vmHardwareNodeId("command-status", command),
+          command,
+          ok === null ? asString(statusRecord.exit_code, "status") : ok ? "ok" : "failed",
+          status,
+        );
+      }),
+    ));
+  }
+
+  return nodes;
 }
 
 function normalizeVmStatsSectionDefinition(raw: unknown): VmStatsSectionDefinition | null {
@@ -4261,6 +4599,12 @@ function openSystemStatusHardwareDialog(): void {
 
 function closeSystemStatusHardwareDialog(): void {
   systemStatusHardwareDialogOpen = false;
+  systemStatusHardwareExpandedNodeId = null;
+  render();
+}
+
+function setSystemStatusHardwareExpandedNode(nodeId: string): void {
+  systemStatusHardwareExpandedNodeId = systemStatusHardwareExpandedNodeId === nodeId ? null : nodeId;
   render();
 }
 
@@ -4301,6 +4645,7 @@ function closeSystemStatusDetails(): void {
   systemStatusLogFileError = null;
   systemStatusHardwareDialogOpen = false;
   systemStatusHardwareError = null;
+  systemStatusHardwareExpandedNodeId = null;
   render();
   ensureSystemStatusSummaryRefresh();
   void loadSystemStatusSummaries();
@@ -4318,6 +4663,7 @@ function setActiveSystemStatusId(systemId: string): void {
   systemStatusLogFileDialogPath = null;
   systemStatusHardwareDialogOpen = false;
   systemStatusHardwareError = null;
+  systemStatusHardwareExpandedNodeId = null;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
     void loadSystemStatusSnapshot(systemId);
@@ -8392,6 +8738,189 @@ function createSystemStatusPage(): HTMLElement {
     });
   }
 
+  function formatHardwareDetailLabel(key: string): string {
+    return key
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (letter) => letter.toUpperCase());
+  }
+
+  function formatHardwareDetailValue(value: unknown): { text: string; multiline: boolean } {
+    if (value === null || value === undefined) {
+      return { text: "Not reported", multiline: false };
+    }
+    if (typeof value === "boolean") {
+      return { text: value ? "true" : "false", multiline: false };
+    }
+    if (typeof value === "number") {
+      return { text: Number.isFinite(value) ? String(value) : "Not reported", multiline: false };
+    }
+    if (typeof value === "string") {
+      const text = value.trim();
+      return {
+        text: text || "Not reported",
+        multiline: text.includes("\n") || text.length > 180,
+      };
+    }
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        return { text: "None", multiline: false };
+      }
+      const primitiveItems = value.filter((entry) => entry === null || typeof entry !== "object");
+      if (primitiveItems.length === value.length) {
+        const text = primitiveItems.map((entry) => String(entry)).join(", ");
+        return { text, multiline: text.length > 180 };
+      }
+      return { text: `${value.length} item${value.length === 1 ? "" : "s"}`, multiline: false };
+    }
+    const record = asRecord(value);
+    if (record) {
+      const count = Object.keys(record).length;
+      return { text: `${count} field${count === 1 ? "" : "s"}`, multiline: false };
+    }
+    return { text: String(value), multiline: false };
+  }
+
+  function flattenHardwareDetailRows(
+    value: unknown,
+    prefix = "",
+    depth = 0,
+  ): Array<{ label: string; value: string; multiline: boolean }> {
+    const record = asRecord(value);
+    if (!record) {
+      const formatted = formatHardwareDetailValue(value);
+      return [{ label: prefix || "Value", value: formatted.text, multiline: formatted.multiline }];
+    }
+
+    const rows: Array<{ label: string; value: string; multiline: boolean }> = [];
+    for (const [key, entry] of Object.entries(record)) {
+      const label = prefix ? `${prefix}.${formatHardwareDetailLabel(key)}` : formatHardwareDetailLabel(key);
+      const nested = asRecord(entry);
+      if (nested && depth < 1 && !Array.isArray(entry)) {
+        rows.push(...flattenHardwareDetailRows(entry, label, depth + 1));
+        continue;
+      }
+      const formatted = formatHardwareDetailValue(entry);
+      rows.push({ label, value: formatted.text, multiline: formatted.multiline });
+    }
+    return rows;
+  }
+
+  function createHardwareNodeDetails(details: unknown): HTMLElement {
+    return createElement("div", (panel) => {
+      panel.className = "system-status__hardware-node-details";
+      const rows = flattenHardwareDetailRows(details);
+      if (rows.length === 0) {
+        panel.append(createInlineNotice("No detail fields were returned for this device."));
+        return;
+      }
+      for (const row of rows) {
+        panel.append(
+          createElement("div", (detailRow) => {
+            detailRow.className = row.multiline
+              ? "system-status__hardware-detail-row system-status__hardware-detail-row--multiline"
+              : "system-status__hardware-detail-row";
+            detailRow.append(
+              createElement("span", (label) => {
+                label.className = "system-status__hardware-detail-key";
+                label.textContent = row.label;
+              }),
+            );
+            if (row.multiline) {
+              detailRow.append(
+                createElement("pre", (value) => {
+                  value.className = "system-status__hardware-detail-pre";
+                  value.textContent = row.value;
+                }),
+              );
+            } else {
+              detailRow.append(
+                createElement("span", (value) => {
+                  value.className = "system-status__hardware-detail-value";
+                  value.textContent = row.value;
+                }),
+              );
+            }
+          }),
+        );
+      }
+    });
+  }
+
+  function createHardwareTreeNode(node: VmHardwareTreeNode, depth: number): HTMLElement {
+    return createElement("div", (item) => {
+      const hasDetails = depth > 0 && node.details !== undefined && node.details !== null;
+      const hasChildren = (node.children?.length ?? 0) > 0;
+      const isExpanded = hasDetails && systemStatusHardwareExpandedNodeId === node.id;
+      item.className = `system-status__hardware-tree-item${isExpanded ? " system-status__hardware-tree-item--expanded" : ""}`;
+      item.style.setProperty("--hardware-depth", String(depth));
+      item.setAttribute("role", "treeitem");
+      item.setAttribute("aria-level", String(depth + 1));
+      if (hasDetails) {
+        item.setAttribute("aria-expanded", String(isExpanded));
+      }
+      const row = createElement(hasDetails ? "button" : "div", (rowElement) => {
+        rowElement.className = hasDetails
+          ? "system-status__hardware-tree-row system-status__hardware-tree-row--button"
+          : "system-status__hardware-tree-row";
+        if (rowElement instanceof HTMLButtonElement) {
+          rowElement.type = "button";
+          rowElement.addEventListener("click", () => {
+            setSystemStatusHardwareExpandedNode(node.id);
+          });
+        }
+        rowElement.append(
+          createElement("span", (indicator) => {
+            indicator.className = "system-status__hardware-tree-indicator";
+            indicator.textContent = hasDetails ? (isExpanded ? "v" : ">") : hasChildren ? "v" : "";
+            indicator.setAttribute("aria-hidden", "true");
+          }),
+          createElement("span", (label) => {
+            label.className = "system-status__hardware-tree-label";
+            label.textContent = node.label;
+          }),
+        );
+        if (node.meta) {
+          rowElement.append(
+            createElement("span", (meta) => {
+              meta.className = "system-status__hardware-tree-meta";
+              meta.textContent = node.meta ?? "";
+            }),
+          );
+        }
+      });
+      item.append(row);
+      if (isExpanded) {
+        item.append(createHardwareNodeDetails(node.details));
+      }
+      if (hasChildren) {
+        item.append(
+          createElement("div", (children) => {
+            children.className = "system-status__hardware-tree-children";
+            children.setAttribute("role", "group");
+            for (const child of node.children ?? []) {
+              children.append(createHardwareTreeNode(child, depth + 1));
+            }
+          }),
+        );
+      }
+    });
+  }
+
+  function createHardwareTreeView(hardware: VmHardwareInfo): HTMLElement {
+    return createElement("div", (tree) => {
+      tree.className = "system-status__hardware-tree";
+      tree.setAttribute("role", "tree");
+      const nodes = buildVmHardwareTree(hardware);
+      if (nodes.length === 0) {
+        tree.append(createInlineNotice("No hardware tree nodes could be built from this payload."));
+        return;
+      }
+      for (const node of nodes) {
+        tree.append(createHardwareTreeNode(node, 0));
+      }
+    });
+  }
+
   function createHardwareDialog(): HTMLElement | null {
     if (!systemStatusHardwareDialogOpen || !selectedSnapshot) {
       return null;
@@ -8469,10 +8998,7 @@ function createSystemStatusPage(): HTMLElement {
                 return;
               }
               body.append(
-                createElement("pre", (pre) => {
-                  pre.className = "system-status__hardware-json";
-                  pre.textContent = JSON.stringify(hardware, null, 2);
-                }),
+                createHardwareTreeView(hardware),
               );
             }),
           );
