@@ -14,6 +14,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_BLOCKS = {
   --app-error: #b91c1c;
   --app-shadow: 0 8px 30px rgb(15 23 42 / 0.08);
   --app-touch-nav-clearance: calc(5.85rem + env(safe-area-inset-bottom));
+  --app-mobile-top-chrome-clearance: calc(4.25rem + env(safe-area-inset-top));
   --app-mobile-dialog-margin: 0.75rem;
 }
 @media (prefers-color-scheme: dark) {
@@ -1379,17 +1380,17 @@ button:disabled {
 }
 @media (max-width: 759px) {
   .system-status__log-dialog-backdrop {
-    inset: 0 0 var(--app-touch-nav-clearance) 0;
-    padding: calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-top)) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
+    inset: var(--app-mobile-top-chrome-clearance) 0 var(--app-touch-nav-clearance) 0;
+    padding: var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
     overflow: hidden;
   }
   .system-status__log-dialog,
   .system-status__hardware-dialog {
-    top: calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-top));
-    max-height: min(calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem), 48rem);
+    top: calc(var(--app-mobile-top-chrome-clearance) + var(--app-mobile-dialog-margin));
+    max-height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 48rem);
   }
   .system-status__hardware-dialog {
-    max-height: min(calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem), 52rem);
+    max-height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 52rem);
   }
   .system-status__subsection-head,
   .system-status__log-dialog-head {
@@ -1801,15 +1802,16 @@ a.secondary:hover {
   .module-detail-dialog {
     width: 100%;
     max-width: 100%;
-    height: min(calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem), 60rem);
-    max-height: min(calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem), 60rem);
+    height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 60rem);
+    max-height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 60rem);
   }
 
   .module-detail-backdrop {
     place-items: start center;
     align-items: start;
+    top: var(--app-mobile-top-chrome-clearance);
     bottom: var(--app-touch-nav-clearance);
-    padding-top: calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-top));
+    padding-top: var(--app-mobile-dialog-margin);
     padding-bottom: var(--app-mobile-dialog-margin);
   }
 
@@ -1825,8 +1827,8 @@ a.secondary:hover {
   }
 
   .app-shell--touch .module-detail-dialog {
-    height: min(calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem), 60rem);
-    max-height: min(calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem), 60rem);
+    height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 60rem);
+    max-height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 60rem);
   }
 
   .function-nav .nav-button,
@@ -1871,15 +1873,16 @@ a.secondary:hover {
   .publish-modal {
     width: min(32rem, 100%);
     max-width: min(100%, 35rem);
-    max-height: calc(100svh - var(--app-touch-nav-clearance) - env(safe-area-inset-top) - 1.5rem);
+    max-height: calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem);
     overflow: auto;
     background: var(--app-surface);
     border-color: var(--app-border);
   }
 
   .publish-modal-backdrop {
+    top: var(--app-mobile-top-chrome-clearance);
     bottom: var(--app-touch-nav-clearance);
-    padding: calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-top)) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
+    padding: var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
   }
 
   .publish-modal__actions button {
