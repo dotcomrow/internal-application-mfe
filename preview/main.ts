@@ -7782,7 +7782,7 @@ function createSystemStatusPage(): HTMLElement {
               }),
             );
             if (selectedSnapshot) {
-              status.append(createHardwareDialogButton("system-status__hardware-action--mobile-hero", "Hardware"));
+              status.append(createHardwareDialogButton("system-status__hardware-action--mobile-hero"));
             }
           }),
         );
