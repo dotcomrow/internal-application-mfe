@@ -562,6 +562,8 @@ const VM_STATS_DEFAULT_STATUSES = new Set(["healthy", "warning", "critical"]);
 const VM_STATS_HEALTH_WARNING_PERCENT = 80;
 const VM_STATS_HEALTH_CRITICAL_PERCENT = 90;
 const VM_STATS_MAX_PORT_LISTENERS = 128;
+const VM_STATS_HARDWARE_REQUEST_ATTEMPTS = 3;
+const VM_STATS_HARDWARE_RETRY_DELAY_MS = 650;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
 const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
@@ -1698,6 +1700,7 @@ let systemStatusHardwareDialogOpen = false;
 let systemStatusHardwareLoading = false;
 let systemStatusHardwareError: string | null = null;
 let systemStatusHardwareExpandedNodeId: string | null = null;
+let systemStatusHardwareDialogScrollTop = 0;
 let systemStatusSummaryLoading = false;
 let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
@@ -3765,6 +3768,14 @@ function hasVmStatsLoadedSection(snapshot: VmSystemStats | null, section: string
   return loadedSections.some((entry) => entry.toLowerCase() === normalized);
 }
 
+function getVmStatsMergeSections(snapshot: VmSystemStats): string[] {
+  return dedupePreserveOrder(
+    getVmStatsLoadedSections(snapshot)
+      .map((section) => section.split(":")[0]?.toLowerCase() ?? "")
+      .filter((section) => section.length > 0),
+  );
+}
+
 type VmStatsSectionSnapshotResult = {
   section: string;
   snapshot: VmStatsSnapshot;
@@ -3818,6 +3829,51 @@ function buildVmStatsSectionRequests(sections: string[]): VmStatsSectionRequest[
         input: { scope: "ssh" },
       },
     ];
+  });
+}
+
+function isVmStatsHardwareRequest(sections: string | undefined, extraInput?: Record<string, unknown>): boolean {
+  const normalizedSections = sections === undefined
+    ? normalizeVmStatsSections(vmStatsConfig.sections, vmStatsConfig.sections)
+    : normalizeVmStatsSections(sections, "");
+  const sectionList = splitVmStatsSections(normalizedSections);
+  return sectionList.some((section) => {
+    const normalized = section.toLowerCase();
+    return normalized === "hardware" || normalized === "all";
+  }) || Object.prototype.hasOwnProperty.call(extraInput ?? {}, "hardware_raw");
+}
+
+function hasVmStatsHardwarePayload(snapshot: VmStatsSnapshot): boolean {
+  return Boolean(normalizeVmHardwareInfo(snapshot.hardware));
+}
+
+function getVmStatsStatusFromMessage(message: string): number | null {
+  const match = message.match(/\b(?:http|status|upstream)[^\d]*(\d{3})\b/i);
+  if (!match?.[1]) {
+    return null;
+  }
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isRetryableVmStatsHardwareError(error: unknown): boolean {
+  const status = getHttpStatusFromError(error);
+  if (status !== null) {
+    return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  const messageStatus = getVmStatsStatusFromMessage(message);
+  if (messageStatus !== null) {
+    return messageStatus === 408 || messageStatus === 409 || messageStatus === 425 || messageStatus === 429 || messageStatus >= 500;
+  }
+
+  return /timed?\s*out|timeout|network|failed to fetch|load failed|temporar|econnreset|socket|payload without snapshot|empty payload|hardware inventory was not returned/i.test(message);
+}
+
+function waitForVmStatsRetry(delayMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, delayMs);
   });
 }
 
@@ -4102,6 +4158,39 @@ async function fetchVmStatsSnapshotViaGraphQLSingle(
   throw new Error(lastErrorMessage);
 }
 
+async function fetchVmStatsSnapshotViaGraphQLSingleWithRetry(
+  systemId: string,
+  sections?: string,
+  suppliedHeaders?: Headers,
+  suppliedEndpoint?: string,
+  extraInput?: Record<string, unknown>,
+): Promise<VmStatsSnapshot> {
+  const isHardwareRequest = isVmStatsHardwareRequest(sections, extraInput);
+  const maxAttempts = isHardwareRequest ? VM_STATS_HARDWARE_REQUEST_ATTEMPTS : 1;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, sections, suppliedHeaders, suppliedEndpoint, extraInput);
+      if (isHardwareRequest && !hasVmStatsHardwarePayload(snapshot)) {
+        throw new Error("Hardware inventory was not returned by vm stats response.");
+      }
+      return snapshot;
+    } catch (error) {
+      lastError = error;
+      const canRetry = isHardwareRequest
+        && attempt < maxAttempts
+        && isRetryableVmStatsHardwareError(error);
+      if (!canRetry) {
+        throw error;
+      }
+      await waitForVmStatsRetry(VM_STATS_HARDWARE_RETRY_DELAY_MS * attempt);
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("VM stats hardware request failed.");
+}
+
 async function fetchVmStatsViaGraphQL(
   systemId: string,
   sections?: string,
@@ -4119,7 +4208,7 @@ async function fetchVmStatsViaGraphQL(
 
   if (!shouldSplitSections) {
     const singleInput = sectionRequests.length === 1 ? sectionRequests[0]?.input : undefined;
-    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(systemId, normalizedSections, headers, endpoint, singleInput);
+    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingleWithRetry(systemId, normalizedSections, headers, endpoint, singleInput);
     return withVmStatsLoadedSections(
       normalizeVmStatsSnapshot(snapshot, systemId),
       sectionList.length > 0 ? sectionList : [normalizedSections].filter(Boolean),
@@ -4151,7 +4240,7 @@ async function fetchVmStatsViaGraphQL(
       .map(async (request) => {
         const value = {
           section: request.key,
-          snapshot: await fetchVmStatsSnapshotViaGraphQLSingle(
+          snapshot: await fetchVmStatsSnapshotViaGraphQLSingleWithRetry(
             systemId,
             request.section,
             headers,
@@ -4588,6 +4677,9 @@ function isVmHardwareRawLoaded(hardware: VmHardwareInfo | null | undefined): boo
 }
 
 function openSystemStatusHardwareDialog(): void {
+  if (!systemStatusHardwareDialogOpen) {
+    systemStatusHardwareDialogScrollTop = 0;
+  }
   systemStatusHardwareDialogOpen = true;
   systemStatusHardwareError = null;
   render();
@@ -4601,17 +4693,33 @@ function openSystemStatusHardwareDialog(): void {
 function closeSystemStatusHardwareDialog(): void {
   systemStatusHardwareDialogOpen = false;
   systemStatusHardwareExpandedNodeId = null;
+  systemStatusHardwareDialogScrollTop = 0;
   render();
 }
 
-function getSystemStatusHardwareDialogScrollTop(): number {
-  return document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR)?.scrollTop ?? 0;
+function getSystemStatusHardwareDialogBody(): HTMLElement | null {
+  return appRoot?.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR)
+    ?? document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR);
+}
+
+function rememberSystemStatusHardwareDialogScrollTop(scrollTop: number): number {
+  systemStatusHardwareDialogScrollTop = Math.max(0, Math.floor(scrollTop));
+  return systemStatusHardwareDialogScrollTop;
+}
+
+function captureSystemStatusHardwareDialogScrollTop(): number {
+  const dialogBody = getSystemStatusHardwareDialogBody();
+  if (dialogBody && dialogBody.scrollTop > 0) {
+    return rememberSystemStatusHardwareDialogScrollTop(dialogBody.scrollTop);
+  }
+  return systemStatusHardwareDialogScrollTop;
 }
 
 function applySystemStatusHardwareDialogScrollTop(scrollTop: number): void {
-  const dialogBody = document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR);
+  const targetScrollTop = rememberSystemStatusHardwareDialogScrollTop(scrollTop);
+  const dialogBody = getSystemStatusHardwareDialogBody();
   if (dialogBody) {
-    dialogBody.scrollTop = scrollTop;
+    dialogBody.scrollTop = targetScrollTop;
   }
 }
 
@@ -4619,11 +4727,17 @@ function restoreSystemStatusHardwareDialogScrollTop(scrollTop: number): void {
   applySystemStatusHardwareDialogScrollTop(scrollTop);
   window.requestAnimationFrame(() => {
     applySystemStatusHardwareDialogScrollTop(scrollTop);
+    window.requestAnimationFrame(() => {
+      applySystemStatusHardwareDialogScrollTop(scrollTop);
+    });
   });
+  window.setTimeout(() => {
+    applySystemStatusHardwareDialogScrollTop(scrollTop);
+  }, 80);
 }
 
 function renderSystemStatusHardwareDialogPreservingScroll(): void {
-  const scrollTop = getSystemStatusHardwareDialogScrollTop();
+  const scrollTop = captureSystemStatusHardwareDialogScrollTop();
   render();
   restoreSystemStatusHardwareDialogScrollTop(scrollTop);
 }
@@ -4671,6 +4785,7 @@ function closeSystemStatusDetails(): void {
   systemStatusHardwareDialogOpen = false;
   systemStatusHardwareError = null;
   systemStatusHardwareExpandedNodeId = null;
+  systemStatusHardwareDialogScrollTop = 0;
   render();
   ensureSystemStatusSummaryRefresh();
   void loadSystemStatusSummaries();
@@ -4689,6 +4804,7 @@ function setActiveSystemStatusId(systemId: string): void {
   systemStatusHardwareDialogOpen = false;
   systemStatusHardwareError = null;
   systemStatusHardwareExpandedNodeId = null;
+  systemStatusHardwareDialogScrollTop = 0;
   if (systemStatusSelectedId === systemId) {
     syncSystemStatusSelectedService(getActiveSystemStatusSnapshot());
     void loadSystemStatusSnapshot(systemId);
@@ -4958,7 +5074,7 @@ async function loadSystemStatusHardwareDetails(includeRaw = false): Promise<void
   try {
     const headers = await buildVmStatsHeaders(true);
     const endpoint = resolveVmStatsGraphQLEndpoint();
-    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(
+    const snapshot = await fetchVmStatsSnapshotViaGraphQLSingleWithRetry(
       systemId,
       "hardware",
       headers,
@@ -5147,14 +5263,28 @@ async function loadSystemStatusSnapshot(systemId: string | null): Promise<void> 
 
   try {
     const applySnapshot = (snapshot: VmSystemStats): void => {
-      systemStatusBySystem[systemId] = snapshot;
+      const currentSnapshot = systemStatusBySystem[systemId];
+      const mergeSections = getVmStatsMergeSections(snapshot);
+      systemStatusBySystem[systemId] = currentSnapshot && mergeSections.length > 0 && !mergeSections.includes("all")
+        ? mergeSystemStatusDetailSections(currentSnapshot, snapshot, mergeSections)
+        : snapshot;
       if (systemStatusSelectedId === systemId) {
-        syncSystemStatusSelectedService(snapshot);
+        syncSystemStatusSelectedService(systemStatusBySystem[systemId]);
       }
       render();
     };
     const snapshot = await vmMonitoringService.fetchLatestStats(systemId, applySnapshot);
     applySnapshot(snapshot);
+    const appliedSnapshot = systemStatusBySystem[systemId];
+    const configuredSections = normalizeVmStatsSections(vmStatsConfig.sections, DEFAULT_VM_STATS_QUERY_SECTIONS);
+    if (
+      systemStatusSelectedId === systemId
+      && !normalizeVmHardwareInfo(appliedSnapshot?.hardware)
+      && !systemStatusHardwareLoading
+      && (hasVmStatsSection(configuredSections, "hardware") || hasVmStatsSection(configuredSections, "all"))
+    ) {
+      void loadSystemStatusHardwareDetails(false);
+    }
   } catch (error) {
     systemStatusError = error instanceof Error ? error.message : "Failed to load system status.";
   } finally {
@@ -8009,11 +8139,13 @@ function createSystemStatusPage(): HTMLElement {
 
       if (!summary) {
         panel.append(
-          createInlineNotice(
-            hasVmStatsLoadedSection(selectedSnapshot, "hardware")
-              ? "No hardware fields were returned."
-              : "Hardware data is still loading.",
-          ),
+          systemStatusHardwareError
+            ? createInlineNotice(`Unable to load hardware inventory: ${systemStatusHardwareError}`, "error")
+            : createInlineNotice(
+              hasVmStatsLoadedSection(selectedSnapshot, "hardware")
+                ? "No hardware fields were returned."
+                : "Hardware data is still loading.",
+            ),
         );
         return;
       }
@@ -8344,11 +8476,13 @@ function createSystemStatusPage(): HTMLElement {
 
       if (!summary) {
         hardwareSection.append(
-          createInlineNotice(
-            selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, "hardware")
-              ? "No hardware inventory was returned."
-              : "Hardware inventory is still loading.",
-          ),
+          systemStatusHardwareError
+            ? createInlineNotice(`Unable to load hardware inventory: ${systemStatusHardwareError}`, "error")
+            : createInlineNotice(
+              selectedSnapshot && hasVmStatsLoadedSection(selectedSnapshot, "hardware")
+                ? "No hardware inventory was returned."
+                : "Hardware inventory is still loading.",
+            ),
         );
         return;
       }
@@ -9009,6 +9143,9 @@ function createSystemStatusPage(): HTMLElement {
             }),
             createElement("div", (body) => {
               body.className = "system-status__hardware-dialog-body";
+              body.addEventListener("scroll", () => {
+                rememberSystemStatusHardwareDialogScrollTop(body.scrollTop);
+              }, { passive: true });
               if (systemStatusHardwareError) {
                 body.append(createInlineNotice(`Unable to load hardware inventory: ${systemStatusHardwareError}`, "error"));
               }
@@ -10213,7 +10350,7 @@ function render(): void {
     return;
   }
   const scrollState = captureMfeManagementScrollState();
-  const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? getSystemStatusHardwareDialogScrollTop() : 0;
+  const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
   const showToast = toastState.message.length > 0;

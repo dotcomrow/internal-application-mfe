@@ -1074,6 +1074,7 @@ button:disabled {
   min-height: 0;
   padding: 0.35rem;
   overflow: auto;
+  overflow-anchor: none;
   border: 1px solid var(--app-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--app-surface-2), var(--app-text) 4%);
