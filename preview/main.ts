@@ -566,6 +566,7 @@ const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
 const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
 const SYSTEM_STATUS_SUMMARY_REFRESH_MS = 30_000;
+const SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR = ".system-status__hardware-dialog-body";
 const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
@@ -4603,9 +4604,28 @@ function closeSystemStatusHardwareDialog(): void {
   render();
 }
 
+function getSystemStatusHardwareDialogScrollTop(): number {
+  return document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR)?.scrollTop ?? 0;
+}
+
+function restoreSystemStatusHardwareDialogScrollTop(scrollTop: number): void {
+  window.requestAnimationFrame(() => {
+    const dialogBody = document.querySelector<HTMLElement>(SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR);
+    if (dialogBody) {
+      dialogBody.scrollTop = scrollTop;
+    }
+  });
+}
+
+function renderSystemStatusHardwareDialogPreservingScroll(): void {
+  const scrollTop = getSystemStatusHardwareDialogScrollTop();
+  render();
+  restoreSystemStatusHardwareDialogScrollTop(scrollTop);
+}
+
 function setSystemStatusHardwareExpandedNode(nodeId: string): void {
   systemStatusHardwareExpandedNodeId = systemStatusHardwareExpandedNodeId === nodeId ? null : nodeId;
-  render();
+  renderSystemStatusHardwareDialogPreservingScroll();
 }
 
 function openSystemStatusLogDialog(serviceId: string): void {
@@ -4928,7 +4948,7 @@ async function loadSystemStatusHardwareDetails(includeRaw = false): Promise<void
 
   systemStatusHardwareLoading = true;
   systemStatusHardwareError = null;
-  render();
+  renderSystemStatusHardwareDialogPreservingScroll();
 
   try {
     const headers = await buildVmStatsHeaders(true);
@@ -4951,7 +4971,7 @@ async function loadSystemStatusHardwareDetails(includeRaw = false): Promise<void
     systemStatusHardwareError = error instanceof Error ? error.message : "Failed to load hardware inventory.";
   } finally {
     systemStatusHardwareLoading = false;
-    render();
+    renderSystemStatusHardwareDialogPreservingScroll();
   }
 }
 
@@ -8988,7 +9008,7 @@ function createSystemStatusPage(): HTMLElement {
               if (systemStatusHardwareError) {
                 body.append(createInlineNotice(`Unable to load hardware inventory: ${systemStatusHardwareError}`, "error"));
               }
-              if (systemStatusHardwareLoading) {
+              if (systemStatusHardwareLoading && !hardware) {
                 body.append(createInlineNotice("Loading full hardware inventory..."));
               }
               if (!hardware) {

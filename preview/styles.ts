@@ -1065,16 +1065,16 @@ button:disabled {
   display: grid;
   gap: 0.56rem;
   min-height: 0;
+  padding: 0.35rem;
   overflow: auto;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-surface-2), var(--app-text) 4%);
 }
 .system-status__hardware-tree {
   display: grid;
   gap: 0.1rem;
-  min-height: 0;
-  padding: 0.35rem;
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--app-surface-2), var(--app-text) 4%);
+  min-height: 100%;
 }
 .system-status__hardware-tree-item {
   display: grid;
