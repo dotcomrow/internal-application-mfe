@@ -1380,8 +1380,8 @@ button:disabled {
 }
 @media (max-width: 759px) {
   .system-status__log-dialog-backdrop {
-    inset: var(--app-mobile-top-chrome-clearance) 0 var(--app-touch-nav-clearance) 0;
-    padding: var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
+    inset: 0 0 var(--app-touch-nav-clearance) 0;
+    padding: 0;
     overflow: hidden;
   }
   .system-status__log-dialog,
@@ -1809,9 +1809,9 @@ a.secondary:hover {
   .module-detail-backdrop {
     place-items: start center;
     align-items: start;
-    top: var(--app-mobile-top-chrome-clearance);
+    top: 0;
     bottom: var(--app-touch-nav-clearance);
-    padding-top: var(--app-mobile-dialog-margin);
+    padding-top: calc(var(--app-mobile-top-chrome-clearance) + var(--app-mobile-dialog-margin));
     padding-bottom: var(--app-mobile-dialog-margin);
   }
 
@@ -1880,9 +1880,9 @@ a.secondary:hover {
   }
 
   .publish-modal-backdrop {
-    top: var(--app-mobile-top-chrome-clearance);
+    top: 0;
     bottom: var(--app-touch-nav-clearance);
-    padding: var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
+    padding: calc(var(--app-mobile-top-chrome-clearance) + var(--app-mobile-dialog-margin)) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
   }
 
   .publish-modal__actions button {
