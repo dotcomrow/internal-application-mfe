@@ -13,6 +13,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_BLOCKS = {
   --app-warning: #b45309;
   --app-error: #b91c1c;
   --app-shadow: 0 8px 30px rgb(15 23 42 / 0.08);
+  --app-touch-nav-height: calc(4.55rem + env(safe-area-inset-bottom));
   --app-touch-nav-clearance: calc(5.85rem + env(safe-area-inset-bottom));
   --app-mobile-top-chrome-clearance: calc(4.25rem + env(safe-area-inset-top));
   --app-mobile-dialog-margin: 0.75rem;
@@ -1380,7 +1381,7 @@ button:disabled {
 }
 @media (max-width: 759px) {
   .system-status__log-dialog-backdrop {
-    inset: 0 0 var(--app-touch-nav-clearance) 0;
+    inset: 0 0 var(--app-touch-nav-height) 0;
     padding: 0;
     overflow: hidden;
   }
@@ -1810,7 +1811,7 @@ a.secondary:hover {
     place-items: start center;
     align-items: start;
     top: 0;
-    bottom: var(--app-touch-nav-clearance);
+    bottom: var(--app-touch-nav-height);
     padding-top: calc(var(--app-mobile-top-chrome-clearance) + var(--app-mobile-dialog-margin));
     padding-bottom: var(--app-mobile-dialog-margin);
   }
@@ -1881,7 +1882,7 @@ a.secondary:hover {
 
   .publish-modal-backdrop {
     top: 0;
-    bottom: var(--app-touch-nav-clearance);
+    bottom: var(--app-touch-nav-height);
     padding: calc(var(--app-mobile-top-chrome-clearance) + var(--app-mobile-dialog-margin)) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-right)) var(--app-mobile-dialog-margin) calc(var(--app-mobile-dialog-margin) + env(safe-area-inset-left));
   }
 
