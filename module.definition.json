@@ -41,6 +41,16 @@
       "requestTimeoutMs": 120000,
       "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
       "useGraphql": true
+    },
+    "runtimeStatus": {
+      "hasuraActionName": "",
+      "hasuraActionCandidates": [
+        "gravitee_runtime_status_api_hasurafetchruntimestatus",
+        "gravitee_runtime_status_api_runtime_status_post",
+        "gravitee_runtime_status_api_hasura_actions_runtime_status_post",
+        "runtime_status"
+      ],
+      "requestTimeoutMs": 45000
     }
   },
   "kind": "mfe",
@@ -286,11 +296,61 @@
             "sections",
             "useGraphql"
           ]
+        },
+        "runtimeStatus": {
+          "type": "object",
+          "title": "Runtime Status Service",
+          "description": "Configuration for the runtime canary status GraphQL action.",
+          "additionalProperties": false,
+          "default": {
+            "hasuraActionName": "",
+            "hasuraActionCandidates": [
+              "gravitee_runtime_status_api_hasurafetchruntimestatus",
+              "gravitee_runtime_status_api_runtime_status_post",
+              "gravitee_runtime_status_api_hasura_actions_runtime_status_post",
+              "runtime_status"
+            ],
+            "requestTimeoutMs": 45000
+          },
+          "properties": {
+            "hasuraActionName": {
+              "type": "string",
+              "title": "Hasura Action Name",
+              "description": "Explicit Hasura action mutation name to use.",
+              "default": ""
+            },
+            "hasuraActionCandidates": {
+              "type": "array",
+              "title": "Hasura Action Candidates",
+              "description": "Ordered candidate action names used if the explicit name is missing.",
+              "default": [
+                "gravitee_runtime_status_api_hasurafetchruntimestatus",
+                "gravitee_runtime_status_api_runtime_status_post",
+                "gravitee_runtime_status_api_hasura_actions_runtime_status_post",
+                "runtime_status"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "requestTimeoutMs": {
+              "type": "integer",
+              "title": "Request Timeout (ms)",
+              "minimum": 1000,
+              "maximum": 120000,
+              "default": 45000
+            }
+          },
+          "required": [
+            "hasuraActionCandidates",
+            "requestTimeoutMs"
+          ]
         }
       },
       "required": [
         "moduleRegistry",
-        "vmStats"
+        "vmStats",
+        "runtimeStatus"
       ]
     },
     "events_out": [],

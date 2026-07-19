@@ -182,6 +182,22 @@ function extractVmStatsConfig(rawProps: ModuleRecord): ModuleRecord | null {
   return vmStats;
 }
 
+function extractRuntimeStatusConfig(rawProps: ModuleRecord): ModuleRecord | null {
+  const runtimeStatus =
+    firstRecord(rawProps, [
+      "runtimeStatus",
+      "runtime_status",
+      "runtimeStatusConfig",
+      "runtime_status_config",
+      "runtimeStatusService",
+      "runtime_status_service",
+    ]) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).runtimeStatus) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).runtime_status) ||
+    null;
+  return runtimeStatus;
+}
+
 function asAsyncMode(value: unknown): MfeOperationsAsyncConfig["mode"] {
   const normalized = asString(value).trim().toLowerCase();
   if (normalized === "request-response" || normalized === "subscribe" || normalized === "mixed") {
@@ -328,6 +344,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
     return {
       moduleRegistry: extractRegistryConfig(props),
       vmStats: extractVmStatsConfig(props),
+      runtimeStatus: extractRuntimeStatusConfig(props),
     };
   };
 

@@ -544,6 +544,206 @@ button:disabled {
   outline: 2px solid color-mix(in srgb, var(--app-brand-strong), transparent);
 }`,
 
+  runtimeStatus: `.runtime-status-page {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: 0;
+}
+.runtime-status__hero,
+.runtime-status__panel,
+.runtime-status__value-card {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-2);
+}
+.runtime-status__hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  align-items: flex-start;
+  padding: 0.9rem;
+}
+.runtime-status__hero-copy,
+.runtime-status__check-copy {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.runtime-status__eyebrow {
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.runtime-status__hero h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.18;
+}
+.runtime-status__hero-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.runtime-status__summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.55rem;
+}
+.runtime-status__value-card {
+  padding: 0.7rem;
+  display: grid;
+  gap: 0.12rem;
+  min-height: 5.2rem;
+}
+.runtime-status__value-card--success {
+  border-color: color-mix(in srgb, var(--app-success), var(--app-border) 62%);
+}
+.runtime-status__value-card--warning {
+  border-color: color-mix(in srgb, var(--app-warning), var(--app-border) 58%);
+}
+.runtime-status__value-card--error {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 58%);
+}
+.runtime-status__value-card h4 {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+}
+.runtime-status__value-card p {
+  margin: 0;
+  font-size: 1.42rem;
+  line-height: 1.1;
+  font-weight: 800;
+}
+.runtime-status__value-card span {
+  color: var(--app-muted);
+  font-size: 0.78rem;
+}
+.runtime-status__body {
+  display: grid;
+  gap: 0.7rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.runtime-status__panel {
+  padding: 0.85rem;
+  min-width: 0;
+}
+.runtime-status__panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+.runtime-status__subsection-title {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.22;
+}
+.runtime-status__check-list,
+.runtime-status__steps {
+  display: grid;
+  gap: 0.55rem;
+}
+.runtime-status__check-card,
+.runtime-status__step-card {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface);
+  padding: 0.7rem;
+  display: grid;
+  gap: 0.55rem;
+}
+.runtime-status__check-card--active {
+  border-color: var(--app-brand-strong);
+  outline: 2px solid color-mix(in srgb, var(--app-brand-strong), transparent 65%);
+}
+.runtime-status__check-top,
+.runtime-status__step-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.65rem;
+  align-items: flex-start;
+}
+.runtime-status__check-copy strong {
+  overflow-wrap: anywhere;
+  line-height: 1.24;
+}
+.runtime-status__check-copy span,
+.runtime-status__check-summary {
+  color: var(--app-muted);
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+.runtime-status__check-summary {
+  margin: 0;
+}
+.runtime-status__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 0.4rem;
+}
+.runtime-status__facts--detail {
+  margin-bottom: 0.65rem;
+}
+.runtime-status__fact {
+  border: 1px solid color-mix(in srgb, var(--app-border), transparent 28%);
+  border-radius: 8px;
+  background: var(--app-surface-2);
+  padding: 0.45rem;
+  min-width: 0;
+}
+.runtime-status__fact span {
+  color: var(--app-muted);
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.runtime-status__fact strong {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.runtime-status__actions {
+  justify-content: flex-end;
+}
+.runtime-status__notice {
+  border: 1px dashed var(--app-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-surface-2), transparent 16%);
+  color: var(--app-muted);
+  padding: 0.65rem;
+  font-size: 0.82rem;
+  line-height: 1.32;
+}
+.runtime-status__notice--error {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 50%);
+  color: var(--app-error);
+}
+@media (min-width: 1080px) {
+  .runtime-status__body {
+    grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+  }
+}
+@media (max-width: 680px) {
+  .runtime-status__hero,
+  .runtime-status__check-top,
+  .runtime-status__step-top {
+    flex-direction: column;
+  }
+  .runtime-status__hero-actions,
+  .runtime-status__actions {
+    justify-content: flex-start;
+  }
+}`,
+
   systemStatus: `.system-status-page {
   --system-status-panel: color-mix(in srgb, var(--app-surface), var(--app-surface-2) 18%);
   --system-status-panel-strong: color-mix(in srgb, var(--app-surface), var(--app-text) 3%);
@@ -2035,6 +2235,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_ORDER: Array<keyof typeof INTERNAL_OPE
   "activity",
   "records",
   "chips",
+  "runtimeStatus",
   "systemStatus",
   "moduleManagement",
   "dialogs",

@@ -37,5 +37,15 @@
     "requestTimeoutMs": 120000,
     "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
     "useGraphql": true
+  },
+  "runtimeStatus": {
+    "hasuraActionName": "",
+    "hasuraActionCandidates": [
+      "gravitee_runtime_status_api_hasurafetchruntimestatus",
+      "gravitee_runtime_status_api_runtime_status_post",
+      "gravitee_runtime_status_api_hasura_actions_runtime_status_post",
+      "runtime_status"
+    ],
+    "requestTimeoutMs": 45000
   }
 }

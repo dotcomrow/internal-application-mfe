@@ -6,6 +6,7 @@ import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
 type ViewId =
   | "overview"
   | "system-status"
+  | "runtime-status"
   | "auth-gateways"
   | "mfe-management"
   | "settings"
@@ -382,6 +383,81 @@ type GraphQLVmStatsSystemsResult = GraphQLHasuraResult & {
   systems?: VmStatsSystemRecord[];
 };
 
+type RuntimeCanarySeverity = "healthy" | "warning" | "critical" | "unknown";
+type RuntimeCanaryRunStatus = "running" | "succeeded" | "failed" | "skipped";
+
+type RuntimeCanaryDefinition = {
+  key: string;
+  name: string;
+  domain: string;
+  status: string;
+  description?: string | null;
+  enabled: boolean;
+  impact_level: string;
+  schedule_hint?: string | null;
+  max_frequency_seconds?: number | null;
+  timeout_ms?: number | null;
+  sort?: number | null;
+};
+
+type RuntimeCanaryRun = {
+  id: string;
+  definition_key: string;
+  trigger_source: string;
+  status: RuntimeCanaryRunStatus | string;
+  severity: RuntimeCanarySeverity | string;
+  started_at: string;
+  completed_at?: string | null;
+  duration_ms?: number | null;
+  summary?: string | null;
+  details_json?: Record<string, unknown> | null;
+  evidence_json?: Record<string, unknown> | null;
+  error?: string | null;
+  request_id?: string | null;
+};
+
+type RuntimeCanaryStep = {
+  id?: string;
+  run_id: string;
+  definition_key: string;
+  step_key: string;
+  name: string;
+  status: RuntimeCanaryRunStatus | string;
+  severity: RuntimeCanarySeverity | string;
+  started_at: string;
+  completed_at?: string | null;
+  duration_ms?: number | null;
+  summary?: string | null;
+  details_json?: Record<string, unknown> | null;
+  error?: string | null;
+  sort?: number | null;
+};
+
+type RuntimeCanarySummaryItem = {
+  definition: RuntimeCanaryDefinition;
+  latest_run: RuntimeCanaryRun | null;
+};
+
+type RuntimeCanarySummary = {
+  ok: boolean;
+  generated_at: string;
+  counts: {
+    definitions: number;
+    enabled: number;
+    healthy: number;
+    warning: number;
+    critical: number;
+    unknown: number;
+  };
+  items: RuntimeCanarySummaryItem[];
+};
+
+type RuntimeCanaryRunDetail = {
+  ok: boolean;
+  run: RuntimeCanaryRun | null;
+  steps: RuntimeCanaryStep[];
+};
+
 type VmStatsSnapshot = {
   system_id?: string;
   systemId?: string;
@@ -455,6 +531,12 @@ interface VmStatsServiceConfig {
   tokenExchangeRequestedScope: string;
 }
 
+interface RuntimeStatusServiceConfig {
+  hasuraActionName: string;
+  hasuraActionCandidates: string[];
+  requestTimeoutMs: number;
+}
+
 interface MfeRegistryConfig {
   baseUrl: string;
   query: string;
@@ -505,6 +587,7 @@ type NavItem = { id: ViewId; label: string; summary: string; icon: string };
 const NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "Overview", summary: "System status", icon: "🏠" },
   { id: "system-status", label: "Systems", summary: "Monitored VM status", icon: "🖥️" },
+  { id: "runtime-status", label: "Runtime", summary: "Canary status", icon: "📡" },
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
@@ -526,6 +609,7 @@ const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
 const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v4";
+const RUNTIME_STATUS_CONFIG_STATE_KEY = "internal-application-mfe-runtime-status-config-v1";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
@@ -554,6 +638,13 @@ const DEFAULT_VM_STATS_ACTION_CANDIDATES = [
   "gravitee_vm_stats_api_getservicelogs",
   "gravitee_vm_stats_api_healthz",
 ];
+const DEFAULT_RUNTIME_STATUS_ACTION_CANDIDATES = [
+  "gravitee_runtime_status_api_hasurafetchruntimestatus",
+  "gravitee_runtime_status_api_runtime_status_post",
+  "gravitee_runtime_status_api_hasura_actions_runtime_status_post",
+  "runtime_status",
+];
+const RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD = "runtimeStatusAction";
 const VM_STATS_GRAPHQL_FIELD_NOT_FOUND_PATTERN =
   /field '([^']+)' not found in type:\s*'mutation_root'/i;
 const VM_STATS_ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
@@ -598,7 +689,15 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   tokenExchangeRequestedScope: "",
 };
 
+const DEFAULT_RUNTIME_STATUS_CONFIG: RuntimeStatusServiceConfig = {
+  hasuraActionName: "",
+  hasuraActionCandidates: [...DEFAULT_RUNTIME_STATUS_ACTION_CANDIDATES],
+  requestTimeoutMs: 45_000,
+};
+
 let discoveredVmStatsHasuraActionName: string | null = null;
+let discoveredRuntimeStatusHasuraActionName: string | null = null;
+let runtimeStatusActionDiscoveryAttemptMs = 0;
 let vmStatsActionDiscoveryAttemptMs = 0;
 let vmStatsGraphqlActionUnavailable = false;
 let vmStatsHasuraExchangeTokenCache: {
@@ -1222,6 +1321,42 @@ function parseVmStatsManagerState(raw: string | null): VmStatsServiceConfig | nu
   }
 }
 
+function parseRuntimeStatusConfigFromSource(source: unknown, defaults: RuntimeStatusServiceConfig): RuntimeStatusServiceConfig {
+  const parsed = asRecord(source) ?? {};
+  const rawCandidates = asStringList(parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates);
+  const hasuraActionCandidates = dedupePreserveOrder(rawCandidates.length > 0
+    ? [
+      ...rawCandidates.map((candidate) => normalizeGraphQLActionName(candidate, candidate)),
+      ...defaults.hasuraActionCandidates,
+    ]
+    : [...defaults.hasuraActionCandidates]);
+
+  return {
+    hasuraActionName: normalizeGraphQLActionName(
+      asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
+      defaults.hasuraActionName,
+    ),
+    hasuraActionCandidates: hasuraActionCandidates.length > 0
+      ? hasuraActionCandidates
+      : [...defaults.hasuraActionCandidates],
+    requestTimeoutMs: Math.max(
+      1_000,
+      Math.min(120_000, asPositiveIntegerValue(parsed.requestTimeoutMs ?? parsed.request_timeout_ms, defaults.requestTimeoutMs)),
+    ),
+  };
+}
+
+function parseRuntimeStatusManagerState(raw: string | null): RuntimeStatusServiceConfig | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return parseRuntimeStatusConfigFromSource(JSON.parse(raw), DEFAULT_RUNTIME_STATUS_CONFIG);
+  } catch {
+    return null;
+  }
+}
+
 function normalizeGraphQLEndpoint(rawEndpoint: string): string {
   const trimmed = asString(rawEndpoint, SHELL_GRAPHQL_ENDPOINT_FALLBACK).trim();
   if (!trimmed) {
@@ -1265,6 +1400,7 @@ function isView(value: unknown): value is ViewId {
   return (
     value === "overview" ||
     value === "system-status" ||
+    value === "runtime-status" ||
     value === "auth-gateways" ||
     value === "mfe-management" ||
     value === "settings" ||
@@ -1665,10 +1801,16 @@ const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
 };
 
 const defaultVmStatsConfig: VmStatsServiceConfig = parseVmStatsConfigFromSource({}, DEFAULT_VM_STATS_CONFIG);
+const defaultRuntimeStatusConfig: RuntimeStatusServiceConfig = parseRuntimeStatusConfigFromSource(
+  {},
+  DEFAULT_RUNTIME_STATUS_CONFIG,
+);
 
 let mfeRegistryConfig = parseMfeManagerState(readStorageState(MFE_REGISTRY_STATE_KEY)) ?? defaultMfeRegistryConfig;
 let authGatewayConfig = parseAuthGatewayManagerState(readStorageState(AUTH_GATEWAY_STATE_KEY)) ?? defaultAuthGatewayConfig;
 let vmStatsConfig = parseVmStatsManagerState(readStorageState(VM_STATS_CONFIG_STATE_KEY)) ?? defaultVmStatsConfig;
+let runtimeStatusConfig =
+  parseRuntimeStatusManagerState(readStorageState(RUNTIME_STATUS_CONFIG_STATE_KEY)) ?? defaultRuntimeStatusConfig;
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -1707,6 +1849,13 @@ let systemStatusLoading = false;
 let systemStatusDetailSectionLoading: string | null = null;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
+let runtimeStatusSummary: RuntimeCanarySummary | null = null;
+let runtimeStatusLoading = false;
+let runtimeStatusLoaded = false;
+let runtimeStatusError: string | null = null;
+let runtimeStatusSelectedRunDetail: RuntimeCanaryRunDetail | null = null;
+let runtimeStatusRunDetailLoadingId: string | null = null;
+let runtimeStatusActionInFlightKey: string | null = null;
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -2345,6 +2494,36 @@ async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promi
   throw createHttpError(exchangedAttempt.status, exchangedAttempt.errorMessage);
 }
 
+async function requestRuntimeStatusJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const timeoutMs = runtimeStatusConfig.requestTimeoutMs;
+  const sourceToken = await resolveVmStatsSourceAuthToken();
+  const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
+  if (sourceAttempt.ok) {
+    return sourceAttempt.payload as T;
+  }
+
+  const canRetryWithGatewayExchange = Boolean(
+    sourceToken &&
+      sourceAttempt.status === 401 &&
+      isGraviteeUpstreamAuthFailure(sourceAttempt.payload),
+  );
+  if (!canRetryWithGatewayExchange) {
+    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
+  }
+
+  const exchangedToken = await requestVmStatsHasuraToken(sourceToken, readVmStatsTokenExchangeConfig());
+  if (!exchangedToken || exchangedToken === sourceToken) {
+    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
+  }
+
+  const exchangedAttempt = await executeVmStatsRequest<T>(url, init, exchangedToken, timeoutMs);
+  if (exchangedAttempt.ok) {
+    return exchangedAttempt.payload as T;
+  }
+
+  throw createHttpError(exchangedAttempt.status, exchangedAttempt.errorMessage);
+}
+
 function isVmStatsActionMissingFieldError(message: string, attemptedField?: string): boolean {
   const match = message.match(VM_STATS_GRAPHQL_FIELD_NOT_FOUND_PATTERN);
   if (!match) {
@@ -2535,6 +2714,182 @@ async function discoverVmStatsActionName(headers: Headers, endpoint: string): Pr
   }
   discoveredVmStatsHasuraActionName = topMatch.name;
   return discoveredVmStatsHasuraActionName;
+}
+
+function getRuntimeStatusActionNameCandidates(): string[] {
+  const configuredName = normalizeGraphQLActionName(runtimeStatusConfig.hasuraActionName, "");
+  const configuredCandidates = dedupePreserveOrder(
+    asStringList(runtimeStatusConfig.hasuraActionCandidates)
+      .map((candidate) => normalizeGraphQLActionName(candidate, candidate))
+      .filter((candidate) => candidate.length > 0),
+  );
+  const fallbackCandidates = dedupePreserveOrder(DEFAULT_RUNTIME_STATUS_ACTION_CANDIDATES);
+  return dedupePreserveOrder([
+    ...(discoveredRuntimeStatusHasuraActionName ? [discoveredRuntimeStatusHasuraActionName] : []),
+    ...(configuredName ? [configuredName] : []),
+    ...configuredCandidates,
+    ...fallbackCandidates,
+  ]);
+}
+
+function scoreRuntimeStatusActionCandidate(name: string): number {
+  const normalized = name.toLowerCase();
+  let score = 0;
+  if (normalized.includes("runtime") && normalized.includes("status")) {
+    score += 120;
+  }
+  if (normalized.includes("canary")) {
+    score += 80;
+  }
+  if (normalized.includes("fetch")) {
+    score += 40;
+  }
+  if (normalized.includes("_post")) {
+    score += 20;
+  }
+  return score;
+}
+
+async function discoverRuntimeStatusActionName(headers: Headers, endpoint: string): Promise<string | null> {
+  if (discoveredRuntimeStatusHasuraActionName) {
+    return discoveredRuntimeStatusHasuraActionName;
+  }
+
+  const now = Date.now();
+  if (now - runtimeStatusActionDiscoveryAttemptMs < VM_STATS_ACTION_DISCOVERY_COOLDOWN_MS) {
+    return null;
+  }
+  runtimeStatusActionDiscoveryAttemptMs = now;
+
+  const payload = {
+    query: "query DiscoverMutationFields { __schema { mutationType { fields { name } } } }",
+  };
+
+  let introspectionPayload: GraphQLIntrospectionPayload;
+  try {
+    introspectionPayload = await requestRuntimeStatusJson<GraphQLIntrospectionPayload>(endpoint, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers,
+    });
+  } catch {
+    return null;
+  }
+
+  const fields = (
+    introspectionPayload.data?.__schema?.mutationType?.fields ?? []
+  ).map((field) => (field?.name ?? "").trim())
+    .filter((name) => name.length > 0)
+    .map((name) => name.trim());
+  const scored = fields
+    .filter((name) => VM_STATS_GRAPHQL_IDENTIFIER_PATTERN.test(name))
+    .map((name) => ({
+      name,
+      score: scoreRuntimeStatusActionCandidate(name),
+    }))
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name));
+
+  const topMatch = scored.find((entry) => entry.score > 0);
+  if (!topMatch) {
+    return null;
+  }
+  discoveredRuntimeStatusHasuraActionName = topMatch.name;
+  return discoveredRuntimeStatusHasuraActionName;
+}
+
+async function requestRuntimeStatusAction<T>(input: Record<string, unknown>): Promise<T> {
+  const headers = await buildVmStatsHeaders(true);
+  const endpoint = resolveVmStatsGraphQLEndpoint();
+  const actionPayload = {
+    input,
+  };
+  const actionCandidates = getRuntimeStatusActionNameCandidates();
+  let lastErrorMessage = "Runtime status GraphQL action request failed.";
+  let missingFieldErrorSeen = false;
+
+  for (const actionName of actionCandidates) {
+    try {
+      const payload = {
+        query: `mutation RuntimeStatusAction($input: json!) { ${RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input) }`,
+        variables: actionPayload,
+      };
+
+      const responsePayload = await requestRuntimeStatusJson<GraphQLEnvelope<{ runtimeStatusAction?: unknown }>>(endpoint, {
+        method: "POST",
+        body: JSON.stringify(payload),
+        headers,
+      });
+
+      const graphQLErrors = responsePayload.errors;
+      if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
+        const messageCandidates = graphQLErrors
+          .map((entry) => (entry?.message ?? "").trim())
+          .filter((entry) => entry.length > 0);
+        const resolvedMessage = messageCandidates[0] ?? "GraphQL action returned an unknown error.";
+        lastErrorMessage = resolvedMessage;
+        if (isVmStatsActionMissingFieldError(resolvedMessage, actionName) || isVmStatsActionMissingFieldError(resolvedMessage, RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD)) {
+          missingFieldErrorSeen = true;
+          continue;
+        }
+        throw new Error(resolvedMessage);
+      }
+
+      const actionResult = responsePayload.data?.[RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD];
+      if (!actionResult) {
+        lastErrorMessage = `GraphQL response for ${actionName} did not return ${RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD}.`;
+        missingFieldErrorSeen = true;
+        continue;
+      }
+
+      discoveredRuntimeStatusHasuraActionName = actionName;
+      return actionResult as T;
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+      if (isVmStatsActionMissingFieldError(lastErrorMessage, actionName)) {
+        missingFieldErrorSeen = true;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (missingFieldErrorSeen) {
+    try {
+      const discoveredName = await discoverRuntimeStatusActionName(headers, endpoint);
+      if (discoveredName && !actionCandidates.includes(discoveredName)) {
+        const payload = {
+          query: `mutation RuntimeStatusAction($input: json!) { ${RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD}: ${discoveredName}(input: $input) }`,
+          variables: actionPayload,
+        };
+        const responsePayload = await requestRuntimeStatusJson<GraphQLEnvelope<{ runtimeStatusAction?: unknown }>>(endpoint, {
+          method: "POST",
+          body: JSON.stringify(payload),
+          headers,
+        });
+        if (Array.isArray(responsePayload.errors) && responsePayload.errors.length > 0) {
+          const messageCandidates = responsePayload.errors
+            .map((entry) => (entry?.message ?? "").trim())
+            .filter((entry) => entry.length > 0);
+          throw new Error(messageCandidates[0] ?? "GraphQL action returned an unknown error.");
+        }
+
+        const actionResult = responsePayload.data?.[RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD];
+        if (!actionResult) {
+          throw new Error(`Discovered GraphQL action ${discoveredName} returned empty payload.`);
+        }
+        discoveredRuntimeStatusHasuraActionName = discoveredName;
+        return actionResult as T;
+      }
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+    }
+  }
+
+  throw new Error(lastErrorMessage);
 }
 
 function parseVmStatsStatus(statusValue: unknown): VmHealthState {
@@ -5306,6 +5661,132 @@ async function loadSystemStatusSnapshot(systemId: string | null): Promise<void> 
   }
 }
 
+function normalizeRuntimeStatusSummary(raw: unknown): RuntimeCanarySummary {
+  const source = asRecord(raw) ?? {};
+  const nestedSummary = asRecord(source.summary);
+  const summarySource = nestedSummary ?? source;
+  const countsSource = asRecord(summarySource.counts) ?? {};
+  const items = asArray(summarySource.items).map((entry) => {
+    const item = asRecord(entry) ?? {};
+    return {
+      definition: (asRecord(item.definition) ?? {}) as RuntimeCanaryDefinition,
+      latest_run: asRecord(item.latest_run) as RuntimeCanaryRun | null,
+    };
+  }).filter((entry) => Boolean(entry.definition.key));
+
+  return {
+    ok: asBooleanValue(summarySource.ok) !== false,
+    generated_at: asString(summarySource.generated_at, nowStamp()),
+    counts: {
+      definitions: asPositiveIntegerValue(countsSource.definitions, items.length),
+      enabled: asPositiveIntegerValue(countsSource.enabled, items.filter((entry) => entry.definition.enabled).length),
+      healthy: asPositiveIntegerValue(countsSource.healthy, 0),
+      warning: asPositiveIntegerValue(countsSource.warning, 0),
+      critical: asPositiveIntegerValue(countsSource.critical, 0),
+      unknown: asPositiveIntegerValue(countsSource.unknown, 0),
+    },
+    items,
+  };
+}
+
+function normalizeRuntimeStatusRunDetail(raw: unknown): RuntimeCanaryRunDetail {
+  const source = asRecord(raw) ?? {};
+  const nestedDetail = asRecord(source.detail);
+  const nestedResult = asRecord(source.result);
+  const detailSource = nestedDetail ?? nestedResult ?? source;
+  return {
+    ok: asBooleanValue(detailSource.ok) !== false,
+    run: asRecord(detailSource.run) as RuntimeCanaryRun | null,
+    steps: asArray(detailSource.steps)
+      .map((step) => asRecord(step) as RuntimeCanaryStep | null)
+      .filter((step): step is RuntimeCanaryStep => Boolean(step)),
+  };
+}
+
+async function loadRuntimeStatusSummary(force = false): Promise<void> {
+  if (runtimeStatusLoading) {
+    return;
+  }
+  if (runtimeStatusLoaded && !force) {
+    return;
+  }
+
+  runtimeStatusLoading = true;
+  runtimeStatusError = null;
+  render();
+
+  try {
+    const response = await requestRuntimeStatusAction<unknown>({
+      action: "summary",
+    });
+    runtimeStatusSummary = normalizeRuntimeStatusSummary(response);
+    runtimeStatusLoaded = true;
+    const selectedRunId = runtimeStatusSelectedRunDetail?.run?.id;
+    if (selectedRunId) {
+      const stillPresent = runtimeStatusSummary.items.some((item) => item.latest_run?.id === selectedRunId);
+      if (!stillPresent) {
+        runtimeStatusSelectedRunDetail = null;
+      }
+    }
+  } catch (error) {
+    runtimeStatusError = error instanceof Error ? error.message : "Failed to load runtime status.";
+  } finally {
+    runtimeStatusLoading = false;
+    render();
+  }
+}
+
+async function loadRuntimeStatusRunDetail(runId: string): Promise<void> {
+  if (!runId || runtimeStatusRunDetailLoadingId === runId) {
+    return;
+  }
+
+  runtimeStatusRunDetailLoadingId = runId;
+  runtimeStatusError = null;
+  render();
+
+  try {
+    const response = await requestRuntimeStatusAction<unknown>({
+      action: "run_detail",
+      run_id: runId,
+    });
+    runtimeStatusSelectedRunDetail = normalizeRuntimeStatusRunDetail(response);
+  } catch (error) {
+    runtimeStatusError = error instanceof Error ? error.message : "Failed to load canary run details.";
+  } finally {
+    runtimeStatusRunDetailLoadingId = null;
+    render();
+  }
+}
+
+async function triggerRuntimeStatusCanary(definitionKey: string): Promise<void> {
+  if (!definitionKey || runtimeStatusActionInFlightKey) {
+    return;
+  }
+
+  runtimeStatusActionInFlightKey = definitionKey;
+  runtimeStatusError = null;
+  render();
+
+  try {
+    const response = await requestRuntimeStatusAction<unknown>({
+      action: "trigger",
+      definition_key: definitionKey,
+      trigger_source: "manual",
+    });
+    const detail = normalizeRuntimeStatusRunDetail(response);
+    if (detail.run) {
+      runtimeStatusSelectedRunDetail = detail;
+    }
+    await loadRuntimeStatusSummary(true);
+  } catch (error) {
+    runtimeStatusError = error instanceof Error ? error.message : "Failed to trigger canary.";
+  } finally {
+    runtimeStatusActionInFlightKey = null;
+    render();
+  }
+}
+
 function openPublishToProdDialog(dialog: PublishToProdDialogState): void {
   if (publishToProdSubmitting) {
     return;
@@ -6000,6 +6481,22 @@ type MfeManagerProps = {
     useGraphql?: boolean;
     use_graphql?: boolean;
   };
+  runtimeStatus?: {
+    hasuraActionName?: string;
+    hasura_action_name?: string;
+    hasuraActionCandidates?: string | string[];
+    hasura_action_candidates?: string | string[];
+    requestTimeoutMs?: number;
+    request_timeout_ms?: number;
+  };
+  runtime_status?: {
+    hasuraActionName?: string;
+    hasura_action_name?: string;
+    hasuraActionCandidates?: string | string[];
+    hasura_action_candidates?: string | string[];
+    requestTimeoutMs?: number;
+    request_timeout_ms?: number;
+  };
 };
 
 function setModuleRegistryConfigFromProps(rawProps: unknown): void {
@@ -6122,6 +6619,17 @@ function persistVmStatsConfig(): void {
   );
 }
 
+function persistRuntimeStatusConfig(): void {
+  writeStorageState(
+    RUNTIME_STATUS_CONFIG_STATE_KEY,
+    JSON.stringify({
+      hasuraActionName: runtimeStatusConfig.hasuraActionName,
+      hasuraActionCandidates: runtimeStatusConfig.hasuraActionCandidates,
+      requestTimeoutMs: runtimeStatusConfig.requestTimeoutMs,
+    }),
+  );
+}
+
 function setVmStatsConfigFromProps(rawProps: unknown): void {
   const moduleProps = asRecord(rawProps);
   const properties = asRecord(moduleProps?.properties);
@@ -6216,6 +6724,48 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
   persistVmStatsConfig();
 }
 
+function setRuntimeStatusConfigFromProps(rawProps: unknown): void {
+  const moduleProps = asRecord(rawProps);
+  const properties = asRecord(moduleProps?.properties);
+  const runtimeStatus =
+    firstRecordValue(moduleProps, [
+      "runtimeStatus",
+      "runtime_status",
+      "runtimeStatusConfig",
+      "runtime_status_config",
+      "runtimeStatusService",
+      "runtime_status_service",
+    ]) ??
+    firstRecordValue(properties, [
+      "runtimeStatus",
+      "runtime_status",
+      "runtimeStatusConfig",
+      "runtime_status_config",
+      "runtimeStatusService",
+      "runtime_status_service",
+    ]) ??
+    asRecord(moduleProps?.runtimeStatus) ??
+    asRecord(moduleProps?.runtime_status) ??
+    asRecord(properties?.runtimeStatus) ??
+    asRecord(properties?.runtime_status) ??
+    null;
+
+  if (!runtimeStatus) {
+    persistRuntimeStatusConfig();
+    return;
+  }
+
+  const nextRuntimeStatusConfig = parseRuntimeStatusConfigFromSource(runtimeStatus, runtimeStatusConfig);
+  const hasActionConfigChanged = nextRuntimeStatusConfig.hasuraActionName !== runtimeStatusConfig.hasuraActionName
+    || !hasSameStringList(nextRuntimeStatusConfig.hasuraActionCandidates, runtimeStatusConfig.hasuraActionCandidates);
+  if (hasActionConfigChanged) {
+    discoveredRuntimeStatusHasuraActionName = null;
+    runtimeStatusActionDiscoveryAttemptMs = 0;
+  }
+  runtimeStatusConfig = nextRuntimeStatusConfig;
+  persistRuntimeStatusConfig();
+}
+
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   init?: (element: HTMLElementTagNameMap[K]) => void,
@@ -6293,6 +6843,11 @@ function maybeLoadDataForActiveView(view: ViewId): void {
     } else {
       ensureSystemStatusSelectedFallback();
     }
+    return;
+  }
+
+  if (view === "runtime-status") {
+    void loadRuntimeStatusSummary();
     return;
   }
 
@@ -7536,6 +8091,396 @@ function createOverviewPage(): HTMLElement {
   });
 }
 
+
+function createRuntimeStatusPage(): HTMLElement {
+  const summary = runtimeStatusSummary;
+  const items = summary?.items ?? [];
+  const selectedRunId = runtimeStatusSelectedRunDetail?.run?.id ?? null;
+
+  return createElement("section", (section) => {
+    section.className = "section-card runtime-status-page";
+    section.append(
+      createElement("div", (hero) => {
+        hero.className = "runtime-status__hero";
+        hero.append(
+          createElement("div", (copy) => {
+            copy.className = "runtime-status__hero-copy";
+            copy.append(
+              createElement("span", (eyebrow) => {
+                eyebrow.className = "runtime-status__eyebrow";
+                eyebrow.textContent = "Runtime checks";
+              }),
+              createElement("h2", (h2) => {
+                h2.textContent = "Canary status";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = summary
+                  ? `Updated ${formatStamp(summary.generated_at)}`
+                  : runtimeStatusLoading
+                    ? "Loading latest canary status..."
+                    : "No runtime status loaded yet.";
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "runtime-status__hero-actions";
+            actions.append(
+              createElement("span", (chip) => {
+                chip.className = `chip chip--${runtimeSummaryTone(summary)}`;
+                chip.textContent = runtimeSummaryLabel(summary);
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary runtime-status__refresh";
+                button.textContent = runtimeStatusLoading ? "Refreshing..." : "Refresh";
+                button.disabled = runtimeStatusLoading;
+                button.addEventListener("click", () => {
+                  void loadRuntimeStatusSummary(true);
+                });
+              }),
+            );
+          }),
+        );
+      }),
+      createElement("div", (strip) => {
+        strip.className = "runtime-status__summary-strip";
+        strip.append(
+          createRuntimeStatusKpi("Definitions", `${summary?.counts.definitions ?? 0}`, `${summary?.counts.enabled ?? 0} enabled`),
+          createRuntimeStatusKpi("Healthy", `${summary?.counts.healthy ?? 0}`, "passing", "success"),
+          createRuntimeStatusKpi("Warning", `${summary?.counts.warning ?? 0}`, "attention", "warning"),
+          createRuntimeStatusKpi("Critical", `${summary?.counts.critical ?? 0}`, "failed", "error"),
+        );
+      }),
+    );
+
+    if (runtimeStatusError) {
+      section.append(createRuntimeStatusNotice(`Unable to load runtime status: ${runtimeStatusError}`, "error"));
+    }
+
+    section.append(
+      createElement("div", (body) => {
+        body.className = "runtime-status__body";
+        body.append(
+          createElement("section", (listPanel) => {
+            listPanel.className = "runtime-status__panel";
+            listPanel.append(
+              createElement("div", (head) => {
+                head.className = "runtime-status__panel-head";
+                head.append(
+                  createElement("div", (copy) => {
+                    copy.append(
+                      createElement("h3", (h3) => {
+                        h3.className = "runtime-status__subsection-title";
+                        h3.textContent = "Checks";
+                      }),
+                      createElement("p", (p) => {
+                        p.className = "section-muted";
+                        p.textContent = items.length > 0
+                          ? `${items.length} configured check${items.length === 1 ? "" : "s"}`
+                          : runtimeStatusLoading
+                            ? "Loading configured checks..."
+                            : "No checks are configured.";
+                      }),
+                    );
+                  }),
+                );
+              }),
+              createElement("div", (list) => {
+                list.className = "runtime-status__check-list";
+                if (items.length === 0) {
+                  list.append(
+                    createRuntimeStatusNotice(
+                      runtimeStatusLoading ? "Loading canary checks..." : "No runtime checks were returned.",
+                    ),
+                  );
+                  return;
+                }
+
+                for (const item of items) {
+                  const run = item.latest_run;
+                  const definition = item.definition;
+                  const isSelected = Boolean(run?.id && run.id === selectedRunId);
+                  list.append(
+                    createElement("article", (card) => {
+                      card.className = `runtime-status__check-card${isSelected ? " runtime-status__check-card--active" : ""}`;
+                      card.append(
+                        createElement("div", (top) => {
+                          top.className = "runtime-status__check-top";
+                          top.append(
+                            createElement("div", (copy) => {
+                              copy.className = "runtime-status__check-copy";
+                              copy.append(
+                                createElement("strong", (name) => {
+                                  name.textContent = definition.name || definition.key;
+                                }),
+                                createElement("span", (meta) => {
+                                  meta.textContent = definition.domain || definition.key;
+                                }),
+                              );
+                            }),
+                            createRuntimeStatusChip(run),
+                          );
+                        }),
+                        createElement("p", (summaryLine) => {
+                          summaryLine.className = "runtime-status__check-summary";
+                          summaryLine.textContent = run?.summary
+                            || definition.description
+                            || "Waiting for first run.";
+                        }),
+                        createElement("div", (facts) => {
+                          facts.className = "runtime-status__facts";
+                          facts.append(
+                            createRuntimeStatusFact("Started", run?.started_at ? formatStamp(run.started_at) : "Never"),
+                            createRuntimeStatusFact("Duration", formatRuntimeDuration(run?.duration_ms)),
+                            createRuntimeStatusFact("Trigger", run?.trigger_source || "none"),
+                          );
+                        }),
+                        createElement("div", (actions) => {
+                          actions.className = "inline-actions runtime-status__actions";
+                          actions.append(
+                            createElement("button", (button) => {
+                              button.type = "button";
+                              button.className = "secondary";
+                              button.textContent = runtimeStatusRunDetailLoadingId === run?.id ? "Loading..." : "Details";
+                              button.disabled = !run?.id || runtimeStatusRunDetailLoadingId === run?.id;
+                              button.addEventListener("click", () => {
+                                if (run?.id) {
+                                  void loadRuntimeStatusRunDetail(run.id);
+                                }
+                              });
+                            }),
+                            createElement("button", (button) => {
+                              button.type = "button";
+                              button.textContent = runtimeStatusActionInFlightKey === definition.key ? "Running..." : "Run";
+                              button.disabled = runtimeStatusLoading
+                                || runtimeStatusActionInFlightKey !== null
+                                || definition.enabled === false;
+                              button.addEventListener("click", () => {
+                                void triggerRuntimeStatusCanary(definition.key);
+                              });
+                            }),
+                          );
+                        }),
+                      );
+                    }),
+                  );
+                }
+              }),
+            );
+          }),
+          createRuntimeStatusDetailPanel(),
+        );
+      }),
+    );
+  });
+}
+
+function createRuntimeStatusDetailPanel(): HTMLElement {
+  const detail = runtimeStatusSelectedRunDetail;
+  const run = detail?.run ?? null;
+  return createElement("section", (panel) => {
+    panel.className = "runtime-status__panel runtime-status__detail-panel";
+    panel.append(
+      createElement("div", (head) => {
+        head.className = "runtime-status__panel-head";
+        head.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h3", (h3) => {
+                h3.className = "runtime-status__subsection-title";
+                h3.textContent = "Run detail";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = run
+                  ? `${run.definition_key} · ${formatStamp(run.started_at)}`
+                  : "Select a check run to inspect its steps.";
+              }),
+            );
+          }),
+        );
+      }),
+    );
+
+    if (!run) {
+      panel.append(createRuntimeStatusNotice("No canary run selected."));
+      return;
+    }
+
+    panel.append(
+      createElement("div", (facts) => {
+        facts.className = "runtime-status__facts runtime-status__facts--detail";
+        facts.append(
+          createRuntimeStatusFact("Status", asString(run.status, "unknown").toUpperCase()),
+          createRuntimeStatusFact("Severity", asString(run.severity, "unknown").toUpperCase()),
+          createRuntimeStatusFact("Duration", formatRuntimeDuration(run.duration_ms)),
+          createRuntimeStatusFact("Request", run.request_id || "-"),
+        );
+      }),
+    );
+
+    if (run.error) {
+      panel.append(createRuntimeStatusNotice(run.error, "error"));
+    }
+
+    panel.append(
+      createElement("div", (steps) => {
+        steps.className = "runtime-status__steps";
+        const sortedSteps = [...(detail?.steps ?? [])].sort((left, right) => {
+          const leftSort = typeof left.sort === "number" ? left.sort : 0;
+          const rightSort = typeof right.sort === "number" ? right.sort : 0;
+          return leftSort - rightSort || left.name.localeCompare(right.name);
+        });
+        if (sortedSteps.length === 0) {
+          steps.append(createRuntimeStatusNotice("No step results were returned."));
+          return;
+        }
+        for (const step of sortedSteps) {
+          steps.append(
+            createElement("article", (stepCard) => {
+              stepCard.className = "runtime-status__step-card";
+              stepCard.append(
+                createElement("div", (top) => {
+                  top.className = "runtime-status__step-top";
+                  top.append(
+                    createElement("div", (copy) => {
+                      copy.className = "runtime-status__check-copy";
+                      copy.append(
+                        createElement("strong", (name) => {
+                          name.textContent = step.name || step.step_key;
+                        }),
+                        createElement("span", (meta) => {
+                          meta.textContent = `${step.step_key} · ${formatRuntimeDuration(step.duration_ms)}`;
+                        }),
+                      );
+                    }),
+                    createRuntimeStatusChip(step),
+                  );
+                }),
+                createElement("p", (summaryLine) => {
+                  summaryLine.className = "runtime-status__check-summary";
+                  summaryLine.textContent = step.summary || step.error || "No summary returned.";
+                }),
+              );
+            }),
+          );
+        }
+      }),
+    );
+  });
+}
+
+function createRuntimeStatusKpi(
+  label: string,
+  value: string,
+  subtext: string,
+  tone: "success" | "warning" | "error" | "neutral" = "neutral",
+): HTMLElement {
+  return createElement("article", (card) => {
+    card.className = `runtime-status__value-card runtime-status__value-card--${tone}`;
+    card.append(
+      createElement("h4", (h4) => {
+        h4.textContent = label;
+      }),
+      createElement("p", (p) => {
+        p.textContent = value;
+      }),
+      createElement("span", (span) => {
+        span.textContent = subtext;
+      }),
+    );
+  });
+}
+
+function createRuntimeStatusFact(label: string, value: string): HTMLElement {
+  return createElement("div", (fact) => {
+    fact.className = "runtime-status__fact";
+    fact.append(
+      createElement("span", (span) => {
+        span.textContent = label;
+      }),
+      createElement("strong", (strong) => {
+        strong.textContent = value;
+      }),
+    );
+  });
+}
+
+function createRuntimeStatusChip(source: RuntimeCanaryRun | RuntimeCanaryStep | null): HTMLElement {
+  const status = asString(source?.status, "unknown").toLowerCase();
+  const severity = asString(source?.severity, "unknown").toLowerCase();
+  const tone = runtimeStatusTone(status, severity);
+  return createElement("span", (chip) => {
+    chip.className = `chip chip--${tone}`;
+    chip.textContent = status.toUpperCase();
+  });
+}
+
+function createRuntimeStatusNotice(message: string, tone: "info" | "error" = "info"): HTMLElement {
+  return createElement("div", (notice) => {
+    notice.className = `runtime-status__notice${tone === "error" ? " runtime-status__notice--error" : ""}`;
+    notice.textContent = message;
+  });
+}
+
+function runtimeStatusTone(status: string, severity: string): "success" | "warning" | "error" | "pending" | "disabled" {
+  if (status === "running") {
+    return "pending";
+  }
+  if (status === "skipped") {
+    return "disabled";
+  }
+  if (status === "failed" || severity === "critical") {
+    return "error";
+  }
+  if (severity === "warning") {
+    return "warning";
+  }
+  if (status === "succeeded" || severity === "healthy") {
+    return "success";
+  }
+  return "disabled";
+}
+
+function runtimeSummaryTone(summary: RuntimeCanarySummary | null): "success" | "warning" | "error" | "disabled" {
+  if (!summary) {
+    return "disabled";
+  }
+  if (summary.counts.critical > 0) {
+    return "error";
+  }
+  if (summary.counts.warning > 0 || summary.counts.unknown > 0) {
+    return "warning";
+  }
+  return "success";
+}
+
+function runtimeSummaryLabel(summary: RuntimeCanarySummary | null): string {
+  if (!summary) {
+    return runtimeStatusLoading ? "LOADING" : "NOT LOADED";
+  }
+  if (summary.counts.critical > 0) {
+    return "CRITICAL";
+  }
+  if (summary.counts.warning > 0) {
+    return "WARNING";
+  }
+  if (summary.counts.unknown > 0) {
+    return "UNKNOWN";
+  }
+  return "HEALTHY";
+}
+
+function formatRuntimeDuration(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "-";
+  }
+  if (value < 1000) {
+    return `${Math.round(value)}ms`;
+  }
+  return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}s`;
+}
 
 function createSystemStatusPage(): HTMLElement {
   const systems = getSystemStatusSystems();
@@ -10231,6 +11176,8 @@ function createContent(): HTMLElement {
   switch (state.activeView) {
     case "system-status":
       return createSystemStatusPage();
+    case "runtime-status":
+      return createRuntimeStatusPage();
     case "auth-gateways":
       return createAuthGatewayPage();
     case "mfe-management":
@@ -10478,6 +11425,7 @@ export function mountInternalOperationsMfe(
   setModuleRegistryConfigFromProps(rawProps);
   setAuthGatewayConfigFromProps(rawProps);
   setVmStatsConfigFromProps(rawProps);
+  setRuntimeStatusConfigFromProps(rawProps);
   render();
   maybeLoadDataForActiveView(state.activeView);
   return {
@@ -10491,6 +11439,9 @@ export function mountInternalOperationsMfe(
       mfeDetailsLoadingModuleKey = null;
       mfeDetailsLoadSequence = 0;
       authGatewayAppsLoading = false;
+      runtimeStatusLoading = false;
+      runtimeStatusRunDetailLoadingId = null;
+      runtimeStatusActionInFlightKey = null;
       removeTouchNavigationPortal();
       if (appRoot) {
         appRoot.innerHTML = "";
@@ -10498,6 +11449,7 @@ export function mountInternalOperationsMfe(
       persistMfeRegistryConfig();
       persistAuthGatewayConfig();
       persistVmStatsConfig();
+      persistRuntimeStatusConfig();
       if (runtimeProfileListener && typeof window !== "undefined") {
         runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
         if (runtimeProfileListenerCount === 0) {
