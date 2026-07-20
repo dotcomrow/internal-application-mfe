@@ -7,6 +7,7 @@ type ViewId =
   | "overview"
   | "system-status"
   | "runtime-status"
+  | "billing"
   | "auth-gateways"
   | "mfe-management"
   | "settings"
@@ -26,6 +27,8 @@ type AuthAppFilter = "all" | "enabled" | "disabled";
 type VmStatsServiceStateFilter = "running" | "all";
 type VmStatsLogRange = "today" | "all";
 type SystemStatusDetailTab = "storage" | "hardware" | "services" | "ports" | "logs" | "sections";
+type CloudBillingProvider = "aws" | "azure" | "gcp" | "oci" | "generic" | "other";
+type CloudBillingStatus = "healthy" | "watch" | "over-budget" | "unknown";
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -537,6 +540,74 @@ interface RuntimeStatusServiceConfig {
   requestTimeoutMs: number;
 }
 
+interface CloudBillingServiceConfig {
+  baseUrl: string;
+  summaryPath: string;
+  services: string[];
+  currency: string;
+  lookbackDays: number;
+  requestTimeoutMs: number;
+  allowLocalFallback: boolean;
+}
+
+interface CloudBillingCostBreakdown {
+  label: string;
+  amount: number;
+  currency: string;
+  percent: number;
+}
+
+interface CloudBillingServiceCost {
+  serviceId: string;
+  name: string;
+  provider: CloudBillingProvider;
+  providerLabel: string;
+  accountRef: string;
+  region: string;
+  environment: string;
+  owner: string;
+  currency: string;
+  periodStart: string;
+  periodEnd: string;
+  monthToDateCost: number;
+  forecastCost: number;
+  previousMonthCost: number;
+  budgetMonthly: number;
+  dailyAverageCost: number;
+  costChangePercent: number;
+  status: CloudBillingStatus;
+  lastUpdated: string;
+  breakdown: CloudBillingCostBreakdown[];
+}
+
+interface CloudBillingProviderTotal {
+  provider: CloudBillingProvider;
+  providerLabel: string;
+  currency: string;
+  monthToDateCost: number;
+  forecastCost: number;
+  budgetMonthly: number;
+  serviceCount: number;
+}
+
+interface CloudBillingSummary {
+  ok: boolean;
+  generatedAt: string;
+  currency: string;
+  periodStart: string;
+  periodEnd: string;
+  totals: {
+    monthToDateCost: number;
+    forecastCost: number;
+    previousMonthCost: number;
+    budgetMonthly: number;
+    dailyAverageCost: number;
+  };
+  providerTotals: CloudBillingProviderTotal[];
+  services: CloudBillingServiceCost[];
+  warnings: string[];
+}
+
 interface MfeRegistryConfig {
   baseUrl: string;
   query: string;
@@ -588,6 +659,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "Overview", summary: "System status", icon: "🏠" },
   { id: "system-status", label: "Systems", summary: "Monitored VM status", icon: "🖥️" },
   { id: "runtime-status", label: "Runtime", summary: "Canary status", icon: "📡" },
+  { id: "billing", label: "Billing", summary: "Cloud spend", icon: "$" },
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
@@ -610,10 +682,15 @@ const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
 const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
 const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v4";
 const RUNTIME_STATUS_CONFIG_STATE_KEY = "internal-application-mfe-runtime-status-config-v1";
+const CLOUD_BILLING_CONFIG_STATE_KEY = "internal-application-mfe-cloud-billing-config-v1";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
 const DEFAULT_AUTH_UPSERT_PATH = "/v1/auth/apps/upsert";
+const DEFAULT_CLOUD_BILLING_BASE_URL = "/cloud-billing";
+const DEFAULT_CLOUD_BILLING_SUMMARY_PATH = "/billing/summary";
+const DEFAULT_CLOUD_BILLING_REQUEST_TIMEOUT_MS = 45_000;
+const DEFAULT_CLOUD_BILLING_LOOKBACK_DAYS = 31;
 const DEFAULT_VM_STATS_BASE_URL = "/vm-stats";
 const DEFAULT_VM_STATS_SYSTEMS_PATH = "/stats/systems";
 const DEFAULT_VM_STATS_SNAPSHOT_PATH = "/stats/snapshot";
@@ -693,6 +770,16 @@ const DEFAULT_RUNTIME_STATUS_CONFIG: RuntimeStatusServiceConfig = {
   hasuraActionName: "",
   hasuraActionCandidates: [...DEFAULT_RUNTIME_STATUS_ACTION_CANDIDATES],
   requestTimeoutMs: 45_000,
+};
+
+const DEFAULT_CLOUD_BILLING_CONFIG: CloudBillingServiceConfig = {
+  baseUrl: DEFAULT_CLOUD_BILLING_BASE_URL,
+  summaryPath: DEFAULT_CLOUD_BILLING_SUMMARY_PATH,
+  services: [],
+  currency: "USD",
+  lookbackDays: DEFAULT_CLOUD_BILLING_LOOKBACK_DAYS,
+  requestTimeoutMs: DEFAULT_CLOUD_BILLING_REQUEST_TIMEOUT_MS,
+  allowLocalFallback: true,
 };
 
 let discoveredVmStatsHasuraActionName: string | null = null;
@@ -1357,6 +1444,275 @@ function parseRuntimeStatusManagerState(raw: string | null): RuntimeStatusServic
   }
 }
 
+function normalizeCloudBillingProvider(value: unknown): CloudBillingProvider {
+  const normalized = asString(value).toLowerCase();
+  if (normalized === "aws" || normalized === "azure" || normalized === "gcp" || normalized === "oci") {
+    return normalized;
+  }
+  if (normalized === "generic" || normalized === "manual" || normalized === "static" || normalized === "fixed") {
+    return "generic";
+  }
+  return "other";
+}
+
+function normalizeCloudBillingStatus(value: unknown, forecastCost: number, budgetMonthly: number): CloudBillingStatus {
+  const normalized = asString(value).toLowerCase();
+  if (
+    normalized === "healthy" ||
+    normalized === "watch" ||
+    normalized === "over-budget" ||
+    normalized === "unknown"
+  ) {
+    return normalized;
+  }
+  if (budgetMonthly <= 0) {
+    return "unknown";
+  }
+  if (forecastCost > budgetMonthly) {
+    return "over-budget";
+  }
+  if (forecastCost >= budgetMonthly * 0.85) {
+    return "watch";
+  }
+  return "healthy";
+}
+
+function normalizeCloudBillingCurrency(value: unknown, fallback: string): string {
+  const normalized = asString(value, fallback).trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(normalized) ? normalized : fallback;
+}
+
+function normalizeCloudBillingServices(value: unknown): string[] {
+  return dedupePreserveOrder(
+    asStringList(value)
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+  );
+}
+
+function parseCloudBillingConfigFromSource(
+  source: unknown,
+  defaults: CloudBillingServiceConfig,
+): CloudBillingServiceConfig {
+  const parsed = asRecord(source) ?? {};
+  const baseUrl = sanitizeConfiguredBaseUrl(asString(parsed.baseUrl, asString(parsed.base_url, defaults.baseUrl)));
+  const summaryPath = normalizeBasePath(
+    asString(parsed.summaryPath, asString(parsed.summary_path, defaults.summaryPath)),
+    defaults.summaryPath,
+  );
+  const rawServices =
+    parsed.services ??
+    parsed.serviceIds ??
+    parsed.service_ids ??
+    parsed.trackedServices ??
+    parsed.tracked_services ??
+    defaults.services;
+  const allowLocalFallback = asBooleanValue(parsed.allowLocalFallback ?? parsed.allow_local_fallback);
+
+  return {
+    baseUrl: baseUrl || defaults.baseUrl,
+    summaryPath,
+    services: normalizeCloudBillingServices(rawServices),
+    currency: normalizeCloudBillingCurrency(parsed.currency, defaults.currency),
+    lookbackDays: Math.max(
+      1,
+      Math.min(366, asPositiveIntegerValue(parsed.lookbackDays ?? parsed.lookback_days, defaults.lookbackDays)),
+    ),
+    requestTimeoutMs: Math.max(
+      1_000,
+      Math.min(120_000, asPositiveIntegerValue(parsed.requestTimeoutMs ?? parsed.request_timeout_ms, defaults.requestTimeoutMs)),
+    ),
+    allowLocalFallback: allowLocalFallback === null ? defaults.allowLocalFallback : allowLocalFallback,
+  };
+}
+
+function parseCloudBillingManagerState(raw: string | null): CloudBillingServiceConfig | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return parseCloudBillingConfigFromSource(JSON.parse(raw), DEFAULT_CLOUD_BILLING_CONFIG);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeBillingNumber(value: unknown): number {
+  const amount = asNumberValue(value, 0);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function normalizeBillingPercent(value: unknown): number {
+  const percent = asNumberValue(value, 0);
+  if (!Number.isFinite(percent)) {
+    return 0;
+  }
+  return Math.max(-999, Math.min(999, percent));
+}
+
+function normalizeCloudBillingBreakdown(value: unknown, currency: string): CloudBillingCostBreakdown[] {
+  return asArray(value)
+    .map((entry) => {
+      const record = asRecord(entry);
+      if (!record) {
+        return null;
+      }
+      return {
+        label: asString(record.label, asString(record.name, "Uncategorized")),
+        amount: normalizeBillingNumber(record.amount ?? record.cost),
+        currency: normalizeCloudBillingCurrency(record.currency, currency),
+        percent: normalizeBillingPercent(record.percent ?? record.percentage),
+      };
+    })
+    .filter((entry): entry is CloudBillingCostBreakdown => entry !== null);
+}
+
+function normalizeCloudBillingServiceCost(value: unknown, fallbackCurrency: string): CloudBillingServiceCost | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const serviceId = firstNonEmptyValue([
+    record.serviceId,
+    record.service_id,
+    record.id,
+    record.key,
+  ]);
+  const name = firstNonEmptyValue([
+    record.name,
+    record.displayName,
+    record.display_name,
+    serviceId,
+  ]);
+  if (!serviceId || !name) {
+    return null;
+  }
+  const currency = normalizeCloudBillingCurrency(record.currency, fallbackCurrency);
+  const monthToDateCost = normalizeBillingNumber(record.monthToDateCost ?? record.month_to_date_cost ?? record.currentCost ?? record.cost);
+  const forecastCost = normalizeBillingNumber(record.forecastCost ?? record.forecast_cost ?? record.projectedCost ?? monthToDateCost);
+  const previousMonthCost = normalizeBillingNumber(record.previousMonthCost ?? record.previous_month_cost ?? record.previousCost);
+  const budgetMonthly = normalizeBillingNumber(record.budgetMonthly ?? record.budget_monthly ?? record.monthlyBudget ?? record.budget);
+  const dailyAverageCost = normalizeBillingNumber(record.dailyAverageCost ?? record.daily_average_cost);
+  const provider = normalizeCloudBillingProvider(record.provider);
+  const providerLabel = firstNonEmptyValue([
+    record.providerLabel,
+    record.provider_label,
+    record.providerName,
+    record.provider_name,
+  ]) || getCloudBillingProviderLabel(provider);
+  return {
+    serviceId,
+    name,
+    provider,
+    providerLabel,
+    accountRef: asString(record.accountRef, asString(record.account_ref, asString(record.accountId, ""))),
+    region: asString(record.region, "global"),
+    environment: asString(record.environment, "Platform"),
+    owner: asString(record.owner, "Platform"),
+    currency,
+    periodStart: asString(record.periodStart, asString(record.period_start, "")),
+    periodEnd: asString(record.periodEnd, asString(record.period_end, "")),
+    monthToDateCost,
+    forecastCost,
+    previousMonthCost,
+    budgetMonthly,
+    dailyAverageCost,
+    costChangePercent: normalizeBillingPercent(record.costChangePercent ?? record.cost_change_percent),
+    status: normalizeCloudBillingStatus(record.status, forecastCost, budgetMonthly),
+    lastUpdated: asString(record.lastUpdated, asString(record.last_updated, nowStamp())),
+    breakdown: normalizeCloudBillingBreakdown(record.breakdown ?? record.components, currency),
+  };
+}
+
+function buildCloudBillingProviderTotals(
+  services: CloudBillingServiceCost[],
+  currency: string,
+): CloudBillingProviderTotal[] {
+  const totals = new Map<string, CloudBillingProviderTotal>();
+  for (const service of services) {
+    const providerLabel = service.providerLabel || getCloudBillingProviderLabel(service.provider);
+    const key = `${service.provider}|${providerLabel}`;
+    const existing = totals.get(key) ?? {
+      provider: service.provider,
+      providerLabel,
+      currency,
+      monthToDateCost: 0,
+      forecastCost: 0,
+      budgetMonthly: 0,
+      serviceCount: 0,
+    };
+    existing.monthToDateCost += service.monthToDateCost;
+    existing.forecastCost += service.forecastCost;
+    existing.budgetMonthly += service.budgetMonthly;
+    existing.serviceCount += 1;
+    totals.set(key, existing);
+  }
+  return [...totals.values()].sort((left, right) => right.monthToDateCost - left.monthToDateCost);
+}
+
+function normalizeCloudBillingProviderTotal(value: unknown, fallbackCurrency: string): CloudBillingProviderTotal | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const provider = normalizeCloudBillingProvider(record.provider);
+  const providerLabel = firstNonEmptyValue([
+    record.providerLabel,
+    record.provider_label,
+    record.providerName,
+    record.provider_name,
+  ]) || getCloudBillingProviderLabel(provider);
+  return {
+    provider,
+    providerLabel,
+    currency: normalizeCloudBillingCurrency(record.currency, fallbackCurrency),
+    monthToDateCost: normalizeBillingNumber(record.monthToDateCost ?? record.month_to_date_cost ?? record.cost),
+    forecastCost: normalizeBillingNumber(record.forecastCost ?? record.forecast_cost),
+    budgetMonthly: normalizeBillingNumber(record.budgetMonthly ?? record.budget_monthly ?? record.budget),
+    serviceCount: asPositiveIntegerValue(record.serviceCount ?? record.service_count, 1),
+  };
+}
+
+function normalizeCloudBillingSummaryPayload(payload: unknown): CloudBillingSummary {
+  const record = asRecord(payload) ?? {};
+  const currency = normalizeCloudBillingCurrency(record.currency, cloudBillingConfig.currency);
+  const services = asArray(record.services ?? record.items)
+    .map((entry) => normalizeCloudBillingServiceCost(entry, currency))
+    .filter((entry): entry is CloudBillingServiceCost => entry !== null);
+  const totalsRecord = asRecord(record.totals);
+  const generatedAt = asString(record.generatedAt, asString(record.generated_at, nowStamp()));
+  const periodStart = asString(record.periodStart, asString(record.period_start, services[0]?.periodStart ?? ""));
+  const periodEnd = asString(record.periodEnd, asString(record.period_end, services[0]?.periodEnd ?? ""));
+  const fallbackTotals = {
+    monthToDateCost: services.reduce((total, service) => total + service.monthToDateCost, 0),
+    forecastCost: services.reduce((total, service) => total + service.forecastCost, 0),
+    previousMonthCost: services.reduce((total, service) => total + service.previousMonthCost, 0),
+    budgetMonthly: services.reduce((total, service) => total + service.budgetMonthly, 0),
+    dailyAverageCost: services.reduce((total, service) => total + service.dailyAverageCost, 0),
+  };
+  const providerTotals = asArray(record.providerTotals ?? record.provider_totals)
+    .map((entry) => normalizeCloudBillingProviderTotal(entry, currency))
+    .filter((entry): entry is CloudBillingProviderTotal => entry !== null);
+
+  return {
+    ok: asBooleanValue(record.ok) ?? true,
+    generatedAt,
+    currency,
+    periodStart,
+    periodEnd,
+    totals: {
+      monthToDateCost: normalizeBillingNumber(totalsRecord?.monthToDateCost ?? totalsRecord?.month_to_date_cost ?? fallbackTotals.monthToDateCost),
+      forecastCost: normalizeBillingNumber(totalsRecord?.forecastCost ?? totalsRecord?.forecast_cost ?? fallbackTotals.forecastCost),
+      previousMonthCost: normalizeBillingNumber(totalsRecord?.previousMonthCost ?? totalsRecord?.previous_month_cost ?? fallbackTotals.previousMonthCost),
+      budgetMonthly: normalizeBillingNumber(totalsRecord?.budgetMonthly ?? totalsRecord?.budget_monthly ?? fallbackTotals.budgetMonthly),
+      dailyAverageCost: normalizeBillingNumber(totalsRecord?.dailyAverageCost ?? totalsRecord?.daily_average_cost ?? fallbackTotals.dailyAverageCost),
+    },
+    providerTotals: providerTotals.length > 0 ? providerTotals : buildCloudBillingProviderTotals(services, currency),
+    services,
+    warnings: asStringList(record.warnings),
+  };
+}
+
 function normalizeGraphQLEndpoint(rawEndpoint: string): string {
   const trimmed = asString(rawEndpoint, SHELL_GRAPHQL_ENDPOINT_FALLBACK).trim();
   if (!trimmed) {
@@ -1805,12 +2161,18 @@ const defaultRuntimeStatusConfig: RuntimeStatusServiceConfig = parseRuntimeStatu
   {},
   DEFAULT_RUNTIME_STATUS_CONFIG,
 );
+const defaultCloudBillingConfig: CloudBillingServiceConfig = parseCloudBillingConfigFromSource(
+  {},
+  DEFAULT_CLOUD_BILLING_CONFIG,
+);
 
 let mfeRegistryConfig = parseMfeManagerState(readStorageState(MFE_REGISTRY_STATE_KEY)) ?? defaultMfeRegistryConfig;
 let authGatewayConfig = parseAuthGatewayManagerState(readStorageState(AUTH_GATEWAY_STATE_KEY)) ?? defaultAuthGatewayConfig;
 let vmStatsConfig = parseVmStatsManagerState(readStorageState(VM_STATS_CONFIG_STATE_KEY)) ?? defaultVmStatsConfig;
 let runtimeStatusConfig =
   parseRuntimeStatusManagerState(readStorageState(RUNTIME_STATUS_CONFIG_STATE_KEY)) ?? defaultRuntimeStatusConfig;
+let cloudBillingConfig =
+  parseCloudBillingManagerState(readStorageState(CLOUD_BILLING_CONFIG_STATE_KEY)) ?? defaultCloudBillingConfig;
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -1856,6 +2218,10 @@ let runtimeStatusError: string | null = null;
 let runtimeStatusSelectedRunDetail: RuntimeCanaryRunDetail | null = null;
 let runtimeStatusRunDetailLoadingId: string | null = null;
 let runtimeStatusActionInFlightKey: string | null = null;
+let cloudBillingSummary: CloudBillingSummary | null = null;
+let cloudBillingLoading = false;
+let cloudBillingLoaded = false;
+let cloudBillingError: string | null = null;
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -6497,6 +6863,38 @@ type MfeManagerProps = {
     requestTimeoutMs?: number;
     request_timeout_ms?: number;
   };
+  cloudBilling?: {
+    baseUrl?: string;
+    base_url?: string;
+    summaryPath?: string;
+    summary_path?: string;
+    services?: string | string[];
+    serviceIds?: string | string[];
+    service_ids?: string | string[];
+    currency?: string;
+    lookbackDays?: number;
+    lookback_days?: number;
+    requestTimeoutMs?: number;
+    request_timeout_ms?: number;
+    allowLocalFallback?: boolean;
+    allow_local_fallback?: boolean;
+  };
+  cloud_billing?: {
+    baseUrl?: string;
+    base_url?: string;
+    summaryPath?: string;
+    summary_path?: string;
+    services?: string | string[];
+    serviceIds?: string | string[];
+    service_ids?: string | string[];
+    currency?: string;
+    lookbackDays?: number;
+    lookback_days?: number;
+    requestTimeoutMs?: number;
+    request_timeout_ms?: number;
+    allowLocalFallback?: boolean;
+    allow_local_fallback?: boolean;
+  };
 };
 
 function setModuleRegistryConfigFromProps(rawProps: unknown): void {
@@ -6626,6 +7024,21 @@ function persistRuntimeStatusConfig(): void {
       hasuraActionName: runtimeStatusConfig.hasuraActionName,
       hasuraActionCandidates: runtimeStatusConfig.hasuraActionCandidates,
       requestTimeoutMs: runtimeStatusConfig.requestTimeoutMs,
+    }),
+  );
+}
+
+function persistCloudBillingConfig(): void {
+  writeStorageState(
+    CLOUD_BILLING_CONFIG_STATE_KEY,
+    JSON.stringify({
+      baseUrl: cloudBillingConfig.baseUrl,
+      summaryPath: cloudBillingConfig.summaryPath,
+      services: cloudBillingConfig.services,
+      currency: cloudBillingConfig.currency,
+      lookbackDays: cloudBillingConfig.lookbackDays,
+      requestTimeoutMs: cloudBillingConfig.requestTimeoutMs,
+      allowLocalFallback: cloudBillingConfig.allowLocalFallback,
     }),
   );
 }
@@ -6766,6 +7179,48 @@ function setRuntimeStatusConfigFromProps(rawProps: unknown): void {
   persistRuntimeStatusConfig();
 }
 
+function setCloudBillingConfigFromProps(rawProps: unknown): void {
+  const moduleProps = asRecord(rawProps);
+  const properties = asRecord(moduleProps?.properties);
+  const cloudBilling =
+    firstRecordValue(moduleProps, [
+      "cloudBilling",
+      "cloud_billing",
+      "billing",
+      "billingConfig",
+      "billingService",
+      "cloudBillingService",
+    ]) ??
+    firstRecordValue(properties, [
+      "cloudBilling",
+      "cloud_billing",
+      "billing",
+      "billingConfig",
+      "billingService",
+      "cloudBillingService",
+    ]) ??
+    null;
+
+  if (!cloudBilling) {
+    persistCloudBillingConfig();
+    return;
+  }
+
+  const nextConfig = parseCloudBillingConfigFromSource(cloudBilling, cloudBillingConfig);
+  const hasQueryShapeChanged =
+    nextConfig.baseUrl !== cloudBillingConfig.baseUrl ||
+    nextConfig.summaryPath !== cloudBillingConfig.summaryPath ||
+    !hasSameStringList(nextConfig.services, cloudBillingConfig.services) ||
+    nextConfig.currency !== cloudBillingConfig.currency ||
+    nextConfig.lookbackDays !== cloudBillingConfig.lookbackDays;
+  cloudBillingConfig = nextConfig;
+  if (hasQueryShapeChanged) {
+    cloudBillingLoaded = false;
+    cloudBillingSummary = null;
+  }
+  persistCloudBillingConfig();
+}
+
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   init?: (element: HTMLElementTagNameMap[K]) => void,
@@ -6775,6 +7230,14 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
     init(element);
   }
   return element;
+}
+
+function escapeHtml(value: unknown): string {
+  return asString(value)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function saveState(): void {
@@ -6848,6 +7311,11 @@ function maybeLoadDataForActiveView(view: ViewId): void {
 
   if (view === "runtime-status") {
     void loadRuntimeStatusSummary();
+    return;
+  }
+
+  if (view === "billing") {
+    void loadCloudBillingSummary();
     return;
   }
 
@@ -7005,6 +7473,27 @@ function buildAuthGatewayUrl(path: string, params?: URLSearchParams): string {
   return new URL(appendQueryToPath(normalizedPath, params), base).toString();
 }
 
+function normalizeCloudBillingBaseUrl(): string {
+  const configured = sanitizeConfiguredBaseUrl(cloudBillingConfig.baseUrl);
+  return configured || DEFAULT_CLOUD_BILLING_BASE_URL;
+}
+
+function buildCloudBillingUrl(path: string, params?: URLSearchParams): string {
+  const base = normalizeCloudBillingBaseUrl();
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const query = params && params.toString().length > 0 ? `?${params.toString()}` : "";
+
+  if (/^https?:\/\//i.test(base)) {
+    return new URL(`${normalizedPath}${query}`, base).toString();
+  }
+
+  if (base.startsWith("/")) {
+    return `${base}${normalizedPath}${query}`;
+  }
+
+  return `${window.location.origin}/${base.replace(/^\/+|\/+$/g, "")}${normalizedPath}${query}`;
+}
+
 function buildAuthHeaders(token?: string): HeadersInit {
   const headers: Record<string, string> = { accept: "application/json" };
   const authToken = typeof token === "string" ? token : readShellAuthToken();
@@ -7094,6 +7583,277 @@ async function requestAuthGatewayJson<T>(path: string, init: RequestInit = {}): 
   return payload as T;
 }
 
+async function requestCloudBillingJson<T>(path: string, params?: URLSearchParams, init: RequestInit = {}): Promise<T> {
+  const token = await readShellAuthTokenWithRetry();
+  const headers = new Headers(buildAuthHeaders(token));
+  if (init.headers) {
+    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => {
+    controller.abort();
+  }, cloudBillingConfig.requestTimeoutMs);
+
+  try {
+    const response = await fetch(buildCloudBillingUrl(path, params), {
+      ...init,
+      credentials: "omit",
+      headers,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    const payload = parseJsonPayload(text);
+    if (payload === null) {
+      throw createHttpError(response.status, `Billing request failed with non-JSON response (${response.status}).`);
+    }
+    if (!response.ok) {
+      throw createHttpError(response.status, extractErrorMessage(payload, `Billing request failed (${response.status}).`));
+    }
+    return payload as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw createHttpError(408, `Billing request timed out after ${cloudBillingConfig.requestTimeoutMs}ms.`);
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function formatDateOnly(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function buildCloudBillingQueryParams(): URLSearchParams {
+  const params = new URLSearchParams();
+  const end = new Date();
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+  params.set("from", formatDateOnly(start));
+  params.set("to", formatDateOnly(end));
+  params.set("currency", cloudBillingConfig.currency);
+  params.set("lookbackDays", String(cloudBillingConfig.lookbackDays));
+  if (cloudBillingConfig.services.length > 0) {
+    params.set("serviceIds", cloudBillingConfig.services.join(","));
+  }
+  return params;
+}
+
+function isLocalCloudBillingDevHost(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return (
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1" ||
+    window.location.hostname === "::1"
+  );
+}
+
+function shouldUseLocalCloudBillingFallback(error: unknown): boolean {
+  if (!cloudBillingConfig.allowLocalFallback || !isLocalCloudBillingDevHost()) {
+    return false;
+  }
+  const status = getHttpStatusFromError(error);
+  return status === null || status >= 400;
+}
+
+function createLocalCloudBillingService(
+  serviceId: string,
+  name: string,
+  provider: CloudBillingProvider,
+  accountRef: string,
+  environment: string,
+  owner: string,
+  monthToDateCost: number,
+  previousMonthCost: number,
+  budgetMonthly: number,
+  breakdown: Array<{ label: string; amount: number }>,
+  providerLabel = "",
+): CloudBillingServiceCost {
+  const now = new Date();
+  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const daysElapsed = Math.max(1, now.getUTCDate());
+  const daysInMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+  const forecastCost = (monthToDateCost / daysElapsed) * daysInMonth;
+  const dailyAverageCost = monthToDateCost / daysElapsed;
+  const costChangePercent = previousMonthCost > 0
+    ? ((monthToDateCost - previousMonthCost) / previousMonthCost) * 100
+    : 0;
+  const currency = cloudBillingConfig.currency;
+  const normalizedBreakdown = breakdown.map((entry) => ({
+    label: entry.label,
+    amount: entry.amount,
+    currency,
+    percent: monthToDateCost > 0 ? (entry.amount / monthToDateCost) * 100 : 0,
+  }));
+  return {
+    serviceId,
+    name,
+    provider,
+    providerLabel: getCloudBillingProviderLabel(provider, providerLabel),
+    accountRef,
+    region: "multi-region",
+    environment,
+    owner,
+    currency,
+    periodStart: formatDateOnly(periodStart),
+    periodEnd: formatDateOnly(now),
+    monthToDateCost,
+    forecastCost,
+    previousMonthCost,
+    budgetMonthly,
+    dailyAverageCost,
+    costChangePercent,
+    status: normalizeCloudBillingStatus("", forecastCost, budgetMonthly),
+    lastUpdated: nowStamp(),
+    breakdown: normalizedBreakdown,
+  };
+}
+
+function getLocalCloudBillingFallbackSummary(): CloudBillingSummary {
+  const localServices = [
+    createLocalCloudBillingService(
+      "oci-directus-db",
+      "Directus Database VM",
+      "oci",
+      "oci-prod-tenancy",
+      "Production",
+      "Platform Ops",
+      842.35,
+      791.2,
+      1_250,
+      [
+        { label: "Compute", amount: 408.18 },
+        { label: "Block storage", amount: 314.09 },
+        { label: "Network", amount: 120.08 },
+      ],
+    ),
+    createLocalCloudBillingService(
+      "aws-edge-services",
+      "Edge and Registry Services",
+      "aws",
+      "aws-shared-prod",
+      "Production",
+      "Platform Ops",
+      628.47,
+      571.14,
+      900,
+      [
+        { label: "CloudFront", amount: 214.66 },
+        { label: "S3", amount: 183.92 },
+        { label: "Lambda", amount: 142.61 },
+        { label: "Route 53", amount: 87.28 },
+      ],
+    ),
+    createLocalCloudBillingService(
+      "gcp-observability",
+      "Observability and Analytics",
+      "gcp",
+      "gcp-platform-observability",
+      "Shared",
+      "Data Platform",
+      487.92,
+      522.4,
+      700,
+      [
+        { label: "BigQuery", amount: 214.22 },
+        { label: "Cloud Logging", amount: 151.38 },
+        { label: "Cloud Storage", amount: 122.32 },
+      ],
+    ),
+    createLocalCloudBillingService(
+      "azure-identity",
+      "Identity Integration",
+      "azure",
+      "azure-platform-subscription",
+      "Shared",
+      "Security",
+      238.56,
+      207.89,
+      320,
+      [
+        { label: "App Service", amount: 112.48 },
+        { label: "Key Vault", amount: 59.12 },
+        { label: "Monitor", amount: 66.96 },
+      ],
+    ),
+    createLocalCloudBillingService(
+      "serverpronto-miami-colocation",
+      "ServerPronto Miami Colocation",
+      "generic",
+      "serverpronto-miami",
+      "Production",
+      "Platform Ops",
+      0,
+      0,
+      0,
+      [
+        { label: "Colocation recurring charge", amount: 0 },
+      ],
+      "ServerPronto",
+    ),
+  ];
+  const filtered = cloudBillingConfig.services.length > 0
+    ? localServices.filter((service) => cloudBillingConfig.services.includes(service.serviceId))
+    : localServices;
+  const services = filtered.length > 0 ? filtered : localServices;
+  const currency = cloudBillingConfig.currency;
+  const totals = {
+    monthToDateCost: services.reduce((total, service) => total + service.monthToDateCost, 0),
+    forecastCost: services.reduce((total, service) => total + service.forecastCost, 0),
+    previousMonthCost: services.reduce((total, service) => total + service.previousMonthCost, 0),
+    budgetMonthly: services.reduce((total, service) => total + service.budgetMonthly, 0),
+    dailyAverageCost: services.reduce((total, service) => total + service.dailyAverageCost, 0),
+  };
+  return {
+    ok: true,
+    generatedAt: nowStamp(),
+    currency,
+    periodStart: services[0]?.periodStart ?? "",
+    periodEnd: services[0]?.periodEnd ?? "",
+    totals,
+    providerTotals: buildCloudBillingProviderTotals(services, currency),
+    services,
+    warnings: ["Showing local sample billing data because the billing backend is not reachable from preview."],
+  };
+}
+
+async function loadCloudBillingSummary(force = false): Promise<void> {
+  if (cloudBillingLoading) {
+    return;
+  }
+  if (cloudBillingLoaded && !force) {
+    return;
+  }
+
+  cloudBillingLoading = true;
+  cloudBillingError = null;
+  render();
+
+  try {
+    const payload = await requestCloudBillingJson<unknown>(
+      cloudBillingConfig.summaryPath,
+      buildCloudBillingQueryParams(),
+    );
+    cloudBillingSummary = normalizeCloudBillingSummaryPayload(payload);
+    cloudBillingLoaded = true;
+  } catch (error) {
+    if (shouldUseLocalCloudBillingFallback(error)) {
+      cloudBillingSummary = getLocalCloudBillingFallbackSummary();
+      cloudBillingLoaded = true;
+      cloudBillingError = null;
+    } else {
+      cloudBillingError = error instanceof Error ? error.message : "Unable to load cloud billing data.";
+      cloudBillingSummary = null;
+      cloudBillingLoaded = false;
+    }
+  } finally {
+    cloudBillingLoading = false;
+    render();
+  }
+}
+
 function parseJsonField(raw: string, field: string): Record<string, unknown> | undefined {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -7136,6 +7896,8 @@ function isBusy(): boolean {
     || authGatewayAppsLoading
     || systemStatusLoading
     || systemStatusSystemsLoading
+    || runtimeStatusLoading
+    || cloudBillingLoading
   );
 }
 
@@ -7890,6 +8652,454 @@ function createCountBadge(value: number): HTMLElement {
   return createElement("span", (badge) => {
     badge.className = "count-badge";
     badge.textContent = String(value);
+  });
+}
+
+function formatBillingCurrency(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: Math.abs(amount) >= 100 ? 0 : 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
+}
+
+function formatBillingPercent(value: number): string {
+  if (!Number.isFinite(value)) {
+    return "0%";
+  }
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(1)}%`;
+}
+
+function getCloudBillingStatusLabel(status: CloudBillingStatus): string {
+  if (status === "over-budget") {
+    return "Over budget";
+  }
+  if (status === "watch") {
+    return "Watch";
+  }
+  if (status === "healthy") {
+    return "Healthy";
+  }
+  return "Unknown";
+}
+
+function getCloudBillingStatusChipClass(status: CloudBillingStatus): string {
+  if (status === "over-budget") {
+    return "chip chip--error";
+  }
+  if (status === "watch") {
+    return "chip chip--warning";
+  }
+  if (status === "healthy") {
+    return "chip chip--success";
+  }
+  return "chip chip--disabled";
+}
+
+function getCloudBillingProviderLabel(provider: CloudBillingProvider, providerLabel = ""): string {
+  if (providerLabel) {
+    return providerLabel;
+  }
+  if (provider === "aws") {
+    return "AWS";
+  }
+  if (provider === "azure") {
+    return "Azure";
+  }
+  if (provider === "gcp") {
+    return "GCP";
+  }
+  if (provider === "oci") {
+    return "OCI";
+  }
+  if (provider === "generic") {
+    return "Generic";
+  }
+  return "Other";
+}
+
+function createBillingNotice(message: string, tone: "info" | "error" = "info"): HTMLElement {
+  return createElement("p", (notice) => {
+    notice.className = `billing-page__notice billing-page__notice--${tone}`;
+    notice.textContent = message;
+  });
+}
+
+function createBillingMetricCard(label: string, value: string, detail: string, tone: "neutral" | "success" | "warning" | "error" = "neutral"): HTMLElement {
+  return createElement("article", (card) => {
+    card.className = `metric-card billing-page__metric billing-page__metric--${tone}`;
+    card.append(
+      createElement("h3", (heading) => {
+        heading.textContent = label;
+      }),
+      createElement("p", (amount) => {
+        amount.textContent = value;
+      }),
+      createElement("p", (description) => {
+        description.className = "section-muted";
+        description.textContent = detail;
+      }),
+    );
+  });
+}
+
+function handleCloudBillingConfigSubmit(form: HTMLFormElement): void {
+  const baseUrl = asString(getControl(form, "billingBaseUrl").value, DEFAULT_CLOUD_BILLING_BASE_URL);
+  const summaryPath = asString(getControl(form, "billingSummaryPath").value, DEFAULT_CLOUD_BILLING_SUMMARY_PATH);
+  const services = normalizeCloudBillingServices(getControl(form, "billingServices").value);
+  const currency = normalizeCloudBillingCurrency(getControl(form, "billingCurrency").value, cloudBillingConfig.currency);
+  const lookbackDays = asPositiveIntegerValue(getControl(form, "billingLookbackDays").value, cloudBillingConfig.lookbackDays);
+  const requestTimeoutMs = asPositiveIntegerValue(getControl(form, "billingRequestTimeoutMs").value, cloudBillingConfig.requestTimeoutMs);
+
+  cloudBillingConfig = parseCloudBillingConfigFromSource(
+    {
+      baseUrl,
+      summaryPath,
+      services,
+      currency,
+      lookbackDays,
+      requestTimeoutMs,
+      allowLocalFallback: cloudBillingConfig.allowLocalFallback,
+    },
+    cloudBillingConfig,
+  );
+  cloudBillingLoaded = false;
+  cloudBillingSummary = null;
+  persistCloudBillingConfig();
+  setToast("Billing configuration saved.", "success");
+  void loadCloudBillingSummary(true);
+}
+
+function createCloudBillingConfigForm(): HTMLElement {
+  return createElement("form", (form) => {
+    form.className = "form-card billing-page__config";
+    form.innerHTML = `
+      <div class="section-title-wrap">
+        <h3>Billing Source</h3>
+        <p class="section-muted">Backend endpoint and service IDs used by this view.</p>
+      </div>
+      <div class="grid-two">
+        <label>
+          <span>Base URL</span>
+          <input name="billingBaseUrl" type="text" value="${escapeHtml(cloudBillingConfig.baseUrl)}" placeholder="/cloud-billing" />
+        </label>
+        <label>
+          <span>Summary path</span>
+          <input name="billingSummaryPath" type="text" value="${escapeHtml(cloudBillingConfig.summaryPath)}" placeholder="/billing/summary" />
+        </label>
+        <label>
+          <span>Currency</span>
+          <input name="billingCurrency" type="text" value="${escapeHtml(cloudBillingConfig.currency)}" maxlength="3" />
+        </label>
+        <label>
+          <span>Lookback days</span>
+          <input name="billingLookbackDays" type="number" min="1" max="366" value="${cloudBillingConfig.lookbackDays}" />
+        </label>
+        <label>
+          <span>Timeout ms</span>
+          <input name="billingRequestTimeoutMs" type="number" min="1000" max="120000" value="${cloudBillingConfig.requestTimeoutMs}" />
+        </label>
+        <label>
+          <span>Tracked service IDs</span>
+          <input name="billingServices" type="text" value="${escapeHtml(cloudBillingConfig.services.join(","))}" placeholder="all services" />
+        </label>
+      </div>
+      <div class="inline-actions form-actions">
+        <button type="submit">Save</button>
+        <button class="secondary" type="button" data-refresh-billing>Refresh</button>
+      </div>
+    `;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      handleCloudBillingConfigSubmit(form);
+    });
+    form.querySelector("[data-refresh-billing]")?.addEventListener("click", () => {
+      void loadCloudBillingSummary(true);
+    });
+  });
+}
+
+function createCloudBillingProviderRollup(summary: CloudBillingSummary): HTMLElement {
+  return createElement("section", (section) => {
+    section.className = "billing-page__panel";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap section-title-wrap--inline";
+        titleWrap.append(
+          createElement("h3", (heading) => {
+            heading.textContent = "Provider Rollup";
+          }),
+          createElement("span", (meta) => {
+            meta.className = "section-muted";
+            meta.textContent = `${summary.providerTotals.length} provider(s)`;
+          }),
+        );
+      }),
+      createElement("div", (grid) => {
+        grid.className = "records-grid billing-page__providers";
+        for (const providerTotal of summary.providerTotals) {
+          grid.append(
+            createElement("article", (card) => {
+              const budgetUsed = providerTotal.budgetMonthly > 0
+                ? Math.min(100, (providerTotal.forecastCost / providerTotal.budgetMonthly) * 100)
+                : 0;
+              card.className = "record-card billing-page__provider";
+              card.style.setProperty("--billing-budget-used", `${budgetUsed}%`);
+              card.append(
+                createElement("header", (header) => {
+                  header.className = "record-card__top";
+                  header.append(
+                    createElement("h4", (heading) => {
+                      heading.textContent = getCloudBillingProviderLabel(providerTotal.provider, providerTotal.providerLabel);
+                    }),
+                    createElement("span", (chip) => {
+                      chip.className = "chip";
+                      chip.textContent = `${providerTotal.serviceCount} service(s)`;
+                    }),
+                  );
+                }),
+                createElement("div", (meta) => {
+                  meta.className = "record-meta";
+                  meta.append(
+                    createElement("p", (p) => {
+                      p.textContent = `MTD ${formatBillingCurrency(providerTotal.monthToDateCost, providerTotal.currency)}`;
+                    }),
+                    createElement("p", (p) => {
+                      p.className = "section-muted";
+                      p.textContent = `Forecast ${formatBillingCurrency(providerTotal.forecastCost, providerTotal.currency)}`;
+                    }),
+                    createElement("p", (p) => {
+                      p.className = "section-muted";
+                      p.textContent = providerTotal.budgetMonthly > 0
+                        ? `Budget ${formatBillingCurrency(providerTotal.budgetMonthly, providerTotal.currency)}`
+                        : "No budget configured";
+                    }),
+                  );
+                }),
+              );
+            }),
+          );
+        }
+      }),
+    );
+  });
+}
+
+function createCloudBillingBreakdown(service: CloudBillingServiceCost): HTMLElement {
+  return createElement("div", (breakdown) => {
+    breakdown.className = "billing-page__breakdown";
+    const items = service.breakdown.length > 0
+      ? service.breakdown.slice(0, 4)
+      : [{ label: "Total", amount: service.monthToDateCost, currency: service.currency, percent: 100 }];
+    for (const item of items) {
+      breakdown.append(
+        createElement("div", (row) => {
+          row.className = "billing-page__breakdown-row";
+          row.append(
+            createElement("span", (label) => {
+              label.textContent = item.label;
+            }),
+            createElement("span", (amount) => {
+              amount.textContent = formatBillingCurrency(item.amount, item.currency);
+            }),
+          );
+        }),
+      );
+    }
+  });
+}
+
+function createCloudBillingServicesTable(summary: CloudBillingSummary): HTMLElement {
+  return createElement("section", (section) => {
+    section.className = "billing-page__panel";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap section-title-wrap--inline";
+        titleWrap.append(
+          createElement("h3", (heading) => {
+            heading.textContent = "Tracked Services";
+            heading.append(createCountBadge(summary.services.length));
+          }),
+          createElement("span", (meta) => {
+            meta.className = "section-muted";
+            meta.textContent = summary.periodStart && summary.periodEnd
+              ? `${summary.periodStart} to ${summary.periodEnd}`
+              : "Current billing period";
+          }),
+        );
+      }),
+      createElement("div", (tableWrap) => {
+        tableWrap.className = "billing-page__table-wrap";
+        const table = createElement("table", (tableElement) => {
+          tableElement.className = "billing-page__table";
+          tableElement.append(
+            createElement("thead", (thead) => {
+              thead.innerHTML = `
+                <tr>
+                  <th>Service</th>
+                  <th>Provider</th>
+                  <th>MTD</th>
+                  <th>Forecast</th>
+                  <th>Budget</th>
+                  <th>Trend</th>
+                  <th>Status</th>
+                </tr>
+              `;
+            }),
+            createElement("tbody", (tbody) => {
+              for (const service of summary.services) {
+                tbody.append(
+                  createElement("tr", (row) => {
+                    row.append(
+                      createElement("td", (cell) => {
+                        cell.append(
+                          createElement("strong", (name) => {
+                            name.textContent = service.name;
+                          }),
+                          createElement("span", (meta) => {
+                            meta.className = "section-muted billing-page__service-meta";
+                            meta.textContent = [service.environment, service.owner, service.accountRef].filter(Boolean).join(" / ");
+                          }),
+                          createCloudBillingBreakdown(service),
+                        );
+                      }),
+                      createElement("td", (cell) => {
+                        cell.textContent = getCloudBillingProviderLabel(service.provider, service.providerLabel);
+                      }),
+                      createElement("td", (cell) => {
+                        cell.textContent = formatBillingCurrency(service.monthToDateCost, service.currency);
+                      }),
+                      createElement("td", (cell) => {
+                        cell.textContent = formatBillingCurrency(service.forecastCost, service.currency);
+                      }),
+                      createElement("td", (cell) => {
+                        cell.textContent = service.budgetMonthly > 0
+                          ? formatBillingCurrency(service.budgetMonthly, service.currency)
+                          : "Unset";
+                      }),
+                      createElement("td", (cell) => {
+                        cell.textContent = formatBillingPercent(service.costChangePercent);
+                      }),
+                      createElement("td", (cell) => {
+                        cell.append(
+                          createElement("span", (chip) => {
+                            chip.className = getCloudBillingStatusChipClass(service.status);
+                            chip.textContent = getCloudBillingStatusLabel(service.status);
+                          }),
+                        );
+                      }),
+                    );
+                  }),
+                );
+              }
+            }),
+          );
+        });
+        tableWrap.append(table);
+      }),
+    );
+  });
+}
+
+function createCloudBillingPage(): HTMLElement {
+  const summary = cloudBillingSummary;
+  const overBudgetCount = summary?.services.filter((service) => service.status === "over-budget").length ?? 0;
+  const watchCount = summary?.services.filter((service) => service.status === "watch").length ?? 0;
+  const budgetRemaining = summary ? summary.totals.budgetMonthly - summary.totals.forecastCost : 0;
+  const budgetTone = overBudgetCount > 0 ? "error" : watchCount > 0 ? "warning" : "success";
+
+  return createElement("section", (section) => {
+    section.className = "section-card section-card--compact billing-page";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap section-title-wrap--inline";
+        titleWrap.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h2", (heading) => {
+                heading.textContent = "Cloud Billing";
+              }),
+              createElement("p", (description) => {
+                description.className = "section-muted";
+                description.textContent = "Normalized billing information for configured platform cloud services.";
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = cloudBillingLoading;
+                button.textContent = cloudBillingLoading ? "Refreshing..." : "Refresh";
+                button.addEventListener("click", () => {
+                  void loadCloudBillingSummary(true);
+                });
+              }),
+            );
+          }),
+        );
+      }),
+    );
+
+    if (cloudBillingLoading && !summary) {
+      section.append(createLoadingIndicator("Loading cloud billing summary..."));
+    }
+
+    if (cloudBillingError) {
+      section.append(createBillingNotice(cloudBillingError, "error"));
+    }
+
+    if (summary) {
+      section.append(
+        createElement("div", (grid) => {
+          grid.className = "metrics-grid billing-page__summary";
+          grid.append(
+            createBillingMetricCard(
+              "Month to date",
+              formatBillingCurrency(summary.totals.monthToDateCost, summary.currency),
+              `${summary.services.length} tracked service(s)`,
+            ),
+            createBillingMetricCard(
+              "Forecast",
+              formatBillingCurrency(summary.totals.forecastCost, summary.currency),
+              `Daily avg ${formatBillingCurrency(summary.totals.dailyAverageCost, summary.currency)}`,
+              budgetTone,
+            ),
+            createBillingMetricCard(
+              "Budget remaining",
+              formatBillingCurrency(budgetRemaining, summary.currency),
+              summary.totals.budgetMonthly > 0
+                ? `Budget ${formatBillingCurrency(summary.totals.budgetMonthly, summary.currency)}`
+                : "No monthly budget configured",
+              budgetRemaining < 0 ? "error" : "success",
+            ),
+            createBillingMetricCard(
+              "Previous month",
+              formatBillingCurrency(summary.totals.previousMonthCost, summary.currency),
+              `${overBudgetCount} over budget, ${watchCount} on watch`,
+              overBudgetCount > 0 ? "error" : watchCount > 0 ? "warning" : "neutral",
+            ),
+          );
+        }),
+      );
+
+      for (const warning of summary.warnings) {
+        section.append(createBillingNotice(warning, "info"));
+      }
+
+      section.append(createCloudBillingProviderRollup(summary), createCloudBillingServicesTable(summary));
+    } else if (!cloudBillingLoading) {
+      section.append(createBillingNotice("No billing summary has been loaded yet.", "info"));
+    }
+
+    section.append(createCloudBillingConfigForm());
   });
 }
 
@@ -11178,6 +12388,8 @@ function createContent(): HTMLElement {
       return createSystemStatusPage();
     case "runtime-status":
       return createRuntimeStatusPage();
+    case "billing":
+      return createCloudBillingPage();
     case "auth-gateways":
       return createAuthGatewayPage();
     case "mfe-management":
@@ -11426,6 +12638,7 @@ export function mountInternalOperationsMfe(
   setAuthGatewayConfigFromProps(rawProps);
   setVmStatsConfigFromProps(rawProps);
   setRuntimeStatusConfigFromProps(rawProps);
+  setCloudBillingConfigFromProps(rawProps);
   render();
   maybeLoadDataForActiveView(state.activeView);
   return {
@@ -11442,6 +12655,7 @@ export function mountInternalOperationsMfe(
       runtimeStatusLoading = false;
       runtimeStatusRunDetailLoadingId = null;
       runtimeStatusActionInFlightKey = null;
+      cloudBillingLoading = false;
       removeTouchNavigationPortal();
       if (appRoot) {
         appRoot.innerHTML = "";
@@ -11450,6 +12664,7 @@ export function mountInternalOperationsMfe(
       persistAuthGatewayConfig();
       persistVmStatsConfig();
       persistRuntimeStatusConfig();
+      persistCloudBillingConfig();
       if (runtimeProfileListener && typeof window !== "undefined") {
         runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
         if (runtimeProfileListenerCount === 0) {

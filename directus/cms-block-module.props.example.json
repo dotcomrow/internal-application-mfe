@@ -47,5 +47,14 @@
       "runtime_status"
     ],
     "requestTimeoutMs": 45000
+  },
+  "cloudBilling": {
+    "baseUrl": "/cloud-billing",
+    "summaryPath": "/billing/summary",
+    "services": [],
+    "currency": "USD",
+    "lookbackDays": 31,
+    "requestTimeoutMs": 45000,
+    "allowLocalFallback": true
   }
 }

@@ -51,6 +51,15 @@
         "runtime_status"
       ],
       "requestTimeoutMs": 45000
+    },
+    "cloudBilling": {
+      "baseUrl": "/cloud-billing",
+      "summaryPath": "/billing/summary",
+      "services": [],
+      "currency": "USD",
+      "lookbackDays": 31,
+      "requestTimeoutMs": 45000,
+      "allowLocalFallback": true
     }
   },
   "kind": "mfe",
@@ -345,12 +354,86 @@
             "hasuraActionCandidates",
             "requestTimeoutMs"
           ]
+        },
+        "cloudBilling": {
+          "type": "object",
+          "title": "Cloud Billing Service",
+          "description": "Configuration for the normalized cloud billing backend used by the billing page.",
+          "additionalProperties": false,
+          "default": {
+            "baseUrl": "/cloud-billing",
+            "summaryPath": "/billing/summary",
+            "services": [],
+            "currency": "USD",
+            "lookbackDays": 31,
+            "requestTimeoutMs": 45000,
+            "allowLocalFallback": true
+          },
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "title": "Billing Base URL",
+              "default": "/cloud-billing",
+              "description": "Base URL for the cloud billing backend service."
+            },
+            "summaryPath": {
+              "type": "string",
+              "title": "Summary Path",
+              "default": "/billing/summary",
+              "description": "Path used to fetch the normalized billing summary."
+            },
+            "services": {
+              "type": "array",
+              "title": "Tracked Service IDs",
+              "description": "Optional service ID allowlist. Empty means all services configured in the backend.",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "currency": {
+              "type": "string",
+              "title": "Display Currency",
+              "default": "USD",
+              "minLength": 3,
+              "maxLength": 3
+            },
+            "lookbackDays": {
+              "type": "integer",
+              "title": "Lookback Days",
+              "minimum": 1,
+              "maximum": 366,
+              "default": 31
+            },
+            "requestTimeoutMs": {
+              "type": "integer",
+              "title": "Request Timeout (ms)",
+              "minimum": 1000,
+              "maximum": 120000,
+              "default": 45000
+            },
+            "allowLocalFallback": {
+              "type": "boolean",
+              "title": "Allow Local Fallback",
+              "description": "Show local sample billing data when running preview locally and the backend is unavailable.",
+              "default": true
+            }
+          },
+          "required": [
+            "baseUrl",
+            "summaryPath",
+            "services",
+            "currency",
+            "lookbackDays",
+            "requestTimeoutMs"
+          ]
         }
       },
       "required": [
         "moduleRegistry",
         "vmStats",
-        "runtimeStatus"
+        "runtimeStatus",
+        "cloudBilling"
       ]
     },
     "events_out": [],

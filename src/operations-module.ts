@@ -198,6 +198,23 @@ function extractRuntimeStatusConfig(rawProps: ModuleRecord): ModuleRecord | null
   return runtimeStatus;
 }
 
+function extractCloudBillingConfig(rawProps: ModuleRecord): ModuleRecord | null {
+  const cloudBilling =
+    firstRecord(rawProps, [
+      "cloudBilling",
+      "cloud_billing",
+      "billing",
+      "billingConfig",
+      "billingService",
+      "cloudBillingService",
+    ]) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).cloudBilling) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).cloud_billing) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).billing) ||
+    null;
+  return cloudBilling;
+}
+
 function asAsyncMode(value: unknown): MfeOperationsAsyncConfig["mode"] {
   const normalized = asString(value).trim().toLowerCase();
   if (normalized === "request-response" || normalized === "subscribe" || normalized === "mixed") {
@@ -345,6 +362,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
       moduleRegistry: extractRegistryConfig(props),
       vmStats: extractVmStatsConfig(props),
       runtimeStatus: extractRuntimeStatusConfig(props),
+      cloudBilling: extractCloudBillingConfig(props),
     };
   };
 

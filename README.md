@@ -79,6 +79,9 @@ Supported env vars:
 - `MFE_PREVIEW_VM_STATS_BASE_URL` (optional, e.g. `http://localhost:8787/vm-stats` or `https://vm-stats.internal/vm-stats`)
 - `MFE_PREVIEW_VM_STATS_SYSTEMS_PATH` (optional override for systems endpoint path, default `/stats/systems`)
 - `MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH` (optional override for snapshot endpoint path, default `/stats/snapshot`)
+- `MFE_PREVIEW_CLOUD_BILLING_BASE_URL` (optional, e.g. `http://localhost:8080` or a Gravitee `/cloud-billing` route)
+- `MFE_PREVIEW_CLOUD_BILLING_SUMMARY_PATH` (optional override for billing summary endpoint path, default `/billing/summary`)
+- `MFE_PREVIEW_CLOUD_BILLING_SERVICES` (optional comma-separated billing service IDs to show)
 
 ## Local Preview Login
 
@@ -96,10 +99,27 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
 ## What This MFE Does
 
 - Module key: `mfe-internal-operations`
-- Renders a simple textbox + submit button chat UI
-- Submits prompts using GraphQL mutation `publish_async_request`
-- Listens for response row updates from `graphql.client_async_messages` over GraphQL subscription
+- Renders internal operations views for system status, runtime canaries, auth gateway apps, MFE management, and cloud billing.
+- Shows normalized billing data for configured platform cloud services.
+- Includes the legacy async GraphQL chat runtime in `src/module.ts` for contract/reference compatibility.
 - Emits module events
+
+## Cloud Billing Backend
+
+The backend service lives in the sibling Kubernetes workspace:
+
+- `../k8s-cms/cloud-billing-service`
+- `../k8s-cms/manifests/74-cloud-billing-service.yaml`
+- `../k8s-cms/docs/cloud-billing-service-openapi.yaml`
+
+The MFE consumes:
+
+- `GET /billing/summary`
+- `GET /healthz`
+
+Configuration is provided to the Kubernetes service through `BILLING_SERVICES_JSON` in the `cloud-billing-service-config` ConfigMap and supports AWS Cost Explorer, Azure Cost Management Query, GCP Cloud Billing export in BigQuery, OCI Usage API, and mock local data.
+
+The service returns a normalized response with `totals`, `providerTotals`, `services`, `breakdown`, `budgetMonthly`, `forecastCost`, and `status` fields. Keep provider credentials in the backend environment; the browser only receives normalized billing output.
 
 ## Directus Setup
 
@@ -143,6 +163,14 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
     - `vmStats.tokenExchangeUrl` (absolute override URL for token exchange)
     - `vmStats.tokenExchangeAppSlug` (optional auth-gateway app slug sent to the token-exchange service for Hasura claims; leave empty to use the shell auth app slug)
     - `vmStats.tokenExchangeRequestedAudience` (optional; leave empty for Hasura claims so auth-gateway resolves the concrete audience)
+  - optional `cloudBilling` config for the billing view:
+    - `cloudBilling.baseUrl` (defaults to `/cloud-billing`)
+    - `cloudBilling.summaryPath` (defaults to `/billing/summary`)
+    - `cloudBilling.services` (optional service ID allowlist; empty means all backend-configured services)
+    - `cloudBilling.currency`
+    - `cloudBilling.lookbackDays`
+    - `cloudBilling.requestTimeoutMs`
+    - `cloudBilling.allowLocalFallback`
 
 `async.requestChannel`, `async.responseChannel`, and `async.correlationIdPath` are consumed by this example MFE and injected into submit/stream template variables and emitted events.
 

@@ -744,6 +744,138 @@ button:disabled {
   }
 }`,
 
+  cloudBilling: `.billing-page {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: 0;
+}
+.billing-page__summary {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.billing-page__panel {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-2);
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.8rem;
+}
+.billing-page__metric {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.billing-page__metric--success {
+  border-color: color-mix(in srgb, var(--app-success), var(--app-border) 42%);
+}
+.billing-page__metric--warning {
+  border-color: color-mix(in srgb, var(--app-warning), var(--app-border) 35%);
+}
+.billing-page__metric--error {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 30%);
+}
+.billing-page__providers {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+.billing-page__provider {
+  border-radius: 8px;
+  overflow: hidden;
+  position: relative;
+}
+.billing-page__provider::before {
+  content: "";
+  display: block;
+  height: 0.22rem;
+  margin: -0.8rem -0.8rem 0.62rem;
+  background:
+    linear-gradient(90deg, var(--app-brand) var(--billing-budget-used, 0%), color-mix(in srgb, var(--app-border), transparent 16%) 0);
+}
+.billing-page__table-wrap {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.billing-page__table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.billing-page__table th,
+.billing-page__table td {
+  border-bottom: 1px solid var(--app-border);
+  padding: 0.58rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+.billing-page__table th {
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.billing-page__table tr:last-child td {
+  border-bottom: 0;
+}
+.billing-page__service-meta {
+  display: block;
+  max-width: 21rem;
+}
+.billing-page__breakdown {
+  display: grid;
+  gap: 0.16rem;
+  margin-top: 0.42rem;
+  max-width: 22rem;
+}
+.billing-page__breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.7rem;
+  color: var(--app-muted);
+  font-size: 0.76rem;
+  line-height: 1.2;
+}
+.billing-page__breakdown-row span:last-child {
+  color: var(--app-text);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.billing-page__notice {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  margin: 0;
+  padding: 0.58rem 0.7rem;
+  background: var(--app-surface-2);
+  color: var(--app-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+.billing-page__notice--error {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 30%);
+  color: var(--app-error);
+}
+.billing-page__config {
+  border-radius: 8px;
+}
+.billing-page__config label {
+  display: grid;
+  gap: 0.25rem;
+}
+.billing-page__config label span {
+  color: var(--app-muted);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+@media (max-width: 620px) {
+  .billing-page__summary {
+    grid-template-columns: 1fr;
+  }
+}`,
+
   systemStatus: `.system-status-page {
   --system-status-panel: color-mix(in srgb, var(--app-surface), var(--app-surface-2) 18%);
   --system-status-panel-strong: color-mix(in srgb, var(--app-surface), var(--app-text) 3%);
@@ -2236,6 +2368,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_ORDER: Array<keyof typeof INTERNAL_OPE
   "records",
   "chips",
   "runtimeStatus",
+  "cloudBilling",
   "systemStatus",
   "moduleManagement",
   "dialogs",
