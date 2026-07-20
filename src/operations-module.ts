@@ -215,6 +215,26 @@ function extractCloudBillingConfig(rawProps: ModuleRecord): ModuleRecord | null 
   return cloudBilling;
 }
 
+function extractPlatformDeployConfig(rawProps: ModuleRecord): ModuleRecord | null {
+  const platformDeploy =
+    firstRecord(rawProps, [
+      "platformDeploy",
+      "platform_deploy",
+      "platformManagement",
+      "platform_management",
+      "organizationManagement",
+      "organization_management",
+    ]) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).platformDeploy) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).platform_deploy) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).platformManagement) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).platform_management) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).organizationManagement) ||
+    asRecord((asRecord(rawProps.properties) ?? {}).organization_management) ||
+    null;
+  return platformDeploy;
+}
+
 function asAsyncMode(value: unknown): MfeOperationsAsyncConfig["mode"] {
   const normalized = asString(value).trim().toLowerCase();
   if (normalized === "request-response" || normalized === "subscribe" || normalized === "mixed") {
@@ -363,6 +383,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
       vmStats: extractVmStatsConfig(props),
       runtimeStatus: extractRuntimeStatusConfig(props),
       cloudBilling: extractCloudBillingConfig(props),
+      platformDeploy: extractPlatformDeployConfig(props),
     };
   };
 

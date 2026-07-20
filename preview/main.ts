@@ -29,6 +29,19 @@ type VmStatsLogRange = "today" | "all";
 type SystemStatusDetailTab = "storage" | "hardware" | "services" | "ports" | "logs" | "sections";
 type CloudBillingProvider = "aws" | "azure" | "gcp" | "oci" | "generic" | "other";
 type CloudBillingStatus = "healthy" | "watch" | "over-budget" | "unknown";
+type PlatformRealm = "internal" | "external";
+type PlatformAppStatus = "draft" | "active" | "suspended" | "archived";
+type PlatformDeploymentStatus =
+  | "not_deployed"
+  | "queued"
+  | "deploying"
+  | "deployed"
+  | "failed"
+  | "destroying"
+  | "destroyed";
+type PlatformDeploymentStrategy = "terraform_cloud" | "local_terraform";
+type PlatformOperationType = "create" | "update" | "redeploy" | "delete" | "destroy";
+type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -622,6 +635,88 @@ interface AuthGatewayBackendConfig {
   upsertPath: string;
 }
 
+interface PlatformManagementConfig {
+  graphqlEndpoint: string;
+  defaultDomain: string;
+  defaultCloudProvider: string;
+  defaultDeploymentStrategy: PlatformDeploymentStrategy;
+  defaultTemplateSourceRepo: string;
+  defaultTemplateRef: string;
+  productionHostnamePattern: string;
+  previewHostnamePattern: string;
+  requestTimeoutMs: number;
+}
+
+interface PlatformOrganization {
+  id: string;
+  organization_key: string;
+  name: string;
+  status: string;
+  description: string;
+  default_domain: string;
+  default_keycloak_realm: PlatformRealm;
+  default_cloud_provider: string;
+  settings_json: Record<string, unknown>;
+  date_created: string;
+  date_updated: string | null;
+}
+
+interface PlatformApp {
+  id: string;
+  organization_id: string | null;
+  organization_label: string;
+  app_key: string;
+  display_name: string;
+  status: PlatformAppStatus;
+  site_key: string;
+  keycloak_realm: PlatformRealm;
+  cloud_provider: string;
+  deployment_strategy: PlatformDeploymentStrategy;
+  deployment_status: PlatformDeploymentStatus;
+  domain: string;
+  production_hostname: string;
+  preview_hostname: string;
+  production_url: string;
+  preview_url: string;
+  cache_refresh_enabled: boolean;
+  production_cache_refresh_url: string;
+  preview_cache_refresh_url: string;
+  app_auth_slug_production: string;
+  app_auth_slug_preview: string;
+  terraform_workspace_production: string;
+  terraform_workspace_preview: string;
+  terraform_project: string;
+  template_source_repo: string;
+  template_ref: string;
+  template_commit_sha: string;
+  last_deployed_at: string | null;
+  last_error: string;
+  config_json: Record<string, unknown>;
+  date_created: string;
+  date_updated: string | null;
+}
+
+interface PlatformAppOperation {
+  id: string;
+  app_id: string;
+  app_label: string;
+  operation_type: PlatformOperationType;
+  status: PlatformOperationStatus;
+  execution_provider: PlatformDeploymentStrategy;
+  requested_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  terraform_workspace: string;
+  terraform_run_id: string;
+  terraform_run_url: string;
+  input_json: Record<string, unknown>;
+  result_json: Record<string, unknown>;
+  error_message: string;
+  log_excerpt: string;
+  date_created: string;
+  date_updated: string | null;
+}
+
 interface OperationsState {
   activeView: ViewId;
   activeGateway: GatewayKind;
@@ -663,7 +758,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
-  { id: "deployments", label: "Deploys", summary: "Deployment activity", icon: "🚀" },
+  { id: "deployments", label: "Organization", summary: "Apps & deployment", icon: "▦" },
   { id: "templates", label: "Templates", summary: "Template registry", icon: "🗂️" },
   { id: "roles", label: "Roles", summary: "Roles & permissions", icon: "🛡️" },
   { id: "tokens", label: "Tokens", summary: "Token admin", icon: "🎟️" },
@@ -683,6 +778,7 @@ const AUTH_GATEWAY_STATE_KEY = "internal-application-mfe-auth-gateway-state-v1";
 const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v4";
 const RUNTIME_STATUS_CONFIG_STATE_KEY = "internal-application-mfe-runtime-status-config-v1";
 const CLOUD_BILLING_CONFIG_STATE_KEY = "internal-application-mfe-cloud-billing-config-v1";
+const PLATFORM_MANAGEMENT_CONFIG_STATE_KEY = "internal-application-mfe-platform-management-config-v1";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
@@ -742,6 +838,27 @@ const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
 const VM_STATS_TOKEN_EXCHANGE_LEGACY_AUDIENCE_ALIAS = "graphql-api";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
+const PLATFORM_APP_LIST_LIMIT = 500;
+const PLATFORM_OPERATION_LIST_LIMIT = 80;
+const PLATFORM_REALMS: PlatformRealm[] = ["internal", "external"];
+const PLATFORM_APP_STATUSES: PlatformAppStatus[] = ["draft", "active", "suspended", "archived"];
+const PLATFORM_DEPLOYMENT_STATUSES: PlatformDeploymentStatus[] = [
+  "not_deployed",
+  "queued",
+  "deploying",
+  "deployed",
+  "failed",
+  "destroying",
+  "destroyed",
+];
+const PLATFORM_DEPLOYMENT_STRATEGIES: PlatformDeploymentStrategy[] = ["terraform_cloud", "local_terraform"];
+const PLATFORM_OPERATION_TYPES: PlatformOperationType[] = ["create", "update", "redeploy", "delete", "destroy"];
+const PLATFORM_OPERATION_STATUSES: PlatformOperationStatus[] = ["queued", "running", "succeeded", "failed", "canceled"];
+const DEFAULT_PLATFORM_DOMAIN = "suncoast.systems";
+const DEFAULT_PLATFORM_TEMPLATE_REPO = "https://github.com/dotcomrow/cloudflare-shell-template-app.git";
+const DEFAULT_PLATFORM_TEMPLATE_REF = "main";
+const DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN = "{app}.{domain}";
+const DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN = "{app}-preview.{domain}";
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
@@ -780,6 +897,18 @@ const DEFAULT_CLOUD_BILLING_CONFIG: CloudBillingServiceConfig = {
   lookbackDays: DEFAULT_CLOUD_BILLING_LOOKBACK_DAYS,
   requestTimeoutMs: DEFAULT_CLOUD_BILLING_REQUEST_TIMEOUT_MS,
   allowLocalFallback: true,
+};
+
+const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
+  graphqlEndpoint: SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+  defaultDomain: DEFAULT_PLATFORM_DOMAIN,
+  defaultCloudProvider: "cloudflare",
+  defaultDeploymentStrategy: "terraform_cloud",
+  defaultTemplateSourceRepo: DEFAULT_PLATFORM_TEMPLATE_REPO,
+  defaultTemplateRef: DEFAULT_PLATFORM_TEMPLATE_REF,
+  productionHostnamePattern: DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN,
+  previewHostnamePattern: DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN,
+  requestTimeoutMs: 45_000,
 };
 
 let discoveredVmStatsHasuraActionName: string | null = null;
@@ -1537,6 +1666,135 @@ function parseCloudBillingManagerState(raw: string | null): CloudBillingServiceC
   }
 }
 
+function isPlatformRealm(value: unknown): value is PlatformRealm {
+  return value === "internal" || value === "external";
+}
+
+function isPlatformAppStatus(value: unknown): value is PlatformAppStatus {
+  return value === "draft" || value === "active" || value === "suspended" || value === "archived";
+}
+
+function isPlatformDeploymentStatus(value: unknown): value is PlatformDeploymentStatus {
+  return (
+    value === "not_deployed" ||
+    value === "queued" ||
+    value === "deploying" ||
+    value === "deployed" ||
+    value === "failed" ||
+    value === "destroying" ||
+    value === "destroyed"
+  );
+}
+
+function isPlatformDeploymentStrategy(value: unknown): value is PlatformDeploymentStrategy {
+  return value === "terraform_cloud" || value === "local_terraform";
+}
+
+function isPlatformOperationType(value: unknown): value is PlatformOperationType {
+  return value === "create" || value === "update" || value === "redeploy" || value === "delete" || value === "destroy";
+}
+
+function isPlatformOperationStatus(value: unknown): value is PlatformOperationStatus {
+  return value === "queued" || value === "running" || value === "succeeded" || value === "failed" || value === "canceled";
+}
+
+function normalizePlatformRealm(value: unknown, fallback: PlatformRealm = "external"): PlatformRealm {
+  const normalized = asString(value).toLowerCase();
+  return isPlatformRealm(normalized) ? normalized : fallback;
+}
+
+function normalizePlatformAppStatus(value: unknown, fallback: PlatformAppStatus = "draft"): PlatformAppStatus {
+  const normalized = asString(value).toLowerCase();
+  return isPlatformAppStatus(normalized) ? normalized : fallback;
+}
+
+function normalizePlatformDeploymentStatus(
+  value: unknown,
+  fallback: PlatformDeploymentStatus = "not_deployed",
+): PlatformDeploymentStatus {
+  const normalized = asString(value).toLowerCase();
+  return isPlatformDeploymentStatus(normalized) ? normalized : fallback;
+}
+
+function normalizePlatformDeploymentStrategy(
+  value: unknown,
+  fallback: PlatformDeploymentStrategy = "terraform_cloud",
+): PlatformDeploymentStrategy {
+  const normalized = asString(value).toLowerCase();
+  return isPlatformDeploymentStrategy(normalized) ? normalized : fallback;
+}
+
+function normalizePlatformOperationType(value: unknown, fallback: PlatformOperationType = "update"): PlatformOperationType {
+  const normalized = asString(value).toLowerCase();
+  return isPlatformOperationType(normalized) ? normalized : fallback;
+}
+
+function normalizePlatformOperationStatus(
+  value: unknown,
+  fallback: PlatformOperationStatus = "queued",
+): PlatformOperationStatus {
+  const normalized = asString(value).toLowerCase();
+  return isPlatformOperationStatus(normalized) ? normalized : fallback;
+}
+
+function normalizeJsonObject(value: unknown): Record<string, unknown> {
+  return asRecord(value) ?? {};
+}
+
+function parsePlatformManagementConfigFromSource(
+  source: unknown,
+  defaults: PlatformManagementConfig,
+): PlatformManagementConfig {
+  const parsed = asRecord(source) ?? {};
+  const defaultDomain = asString(parsed.defaultDomain, asString(parsed.default_domain, defaults.defaultDomain))
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "")
+    .trim() || defaults.defaultDomain;
+  return {
+    graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
+    defaultDomain,
+    defaultCloudProvider: asString(
+      parsed.defaultCloudProvider,
+      asString(parsed.default_cloud_provider, defaults.defaultCloudProvider),
+    ) || defaults.defaultCloudProvider,
+    defaultDeploymentStrategy: normalizePlatformDeploymentStrategy(
+      parsed.defaultDeploymentStrategy ?? parsed.default_deployment_strategy,
+      defaults.defaultDeploymentStrategy,
+    ),
+    defaultTemplateSourceRepo: asString(
+      parsed.defaultTemplateSourceRepo,
+      asString(parsed.default_template_source_repo, defaults.defaultTemplateSourceRepo),
+    ) || defaults.defaultTemplateSourceRepo,
+    defaultTemplateRef: asString(
+      parsed.defaultTemplateRef,
+      asString(parsed.default_template_ref, defaults.defaultTemplateRef),
+    ) || defaults.defaultTemplateRef,
+    productionHostnamePattern: asString(
+      parsed.productionHostnamePattern,
+      asString(parsed.production_hostname_pattern, defaults.productionHostnamePattern),
+    ) || defaults.productionHostnamePattern,
+    previewHostnamePattern: asString(
+      parsed.previewHostnamePattern,
+      asString(parsed.preview_hostname_pattern, defaults.previewHostnamePattern),
+    ) || defaults.previewHostnamePattern,
+    requestTimeoutMs: Math.max(
+      1_000,
+      Math.min(120_000, asPositiveIntegerValue(parsed.requestTimeoutMs ?? parsed.request_timeout_ms, defaults.requestTimeoutMs)),
+    ),
+  };
+}
+
+function parsePlatformManagementManagerState(raw: string | null): PlatformManagementConfig | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return parsePlatformManagementConfigFromSource(JSON.parse(raw), DEFAULT_PLATFORM_MANAGEMENT_CONFIG);
+  } catch {
+    return null;
+  }
+}
+
 function normalizeBillingNumber(value: unknown): number {
   const amount = asNumberValue(value, 0);
   return Number.isFinite(amount) ? amount : 0;
@@ -2173,6 +2431,9 @@ let runtimeStatusConfig =
   parseRuntimeStatusManagerState(readStorageState(RUNTIME_STATUS_CONFIG_STATE_KEY)) ?? defaultRuntimeStatusConfig;
 let cloudBillingConfig =
   parseCloudBillingManagerState(readStorageState(CLOUD_BILLING_CONFIG_STATE_KEY)) ?? defaultCloudBillingConfig;
+let platformManagementConfig =
+  parsePlatformManagementManagerState(readStorageState(PLATFORM_MANAGEMENT_CONFIG_STATE_KEY)) ??
+  DEFAULT_PLATFORM_MANAGEMENT_CONFIG;
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -2222,6 +2483,15 @@ let cloudBillingSummary: CloudBillingSummary | null = null;
 let cloudBillingLoading = false;
 let cloudBillingLoaded = false;
 let cloudBillingError: string | null = null;
+let platformOrganizations: PlatformOrganization[] = [];
+let platformApps: PlatformApp[] = [];
+let platformAppOperations: PlatformAppOperation[] = [];
+let platformManagementLoading = false;
+let platformManagementLoaded = false;
+let platformManagementError: string | null = null;
+let editingPlatformAppId: string | null = null;
+let editingPlatformOrganizationId: string | null = null;
+let platformOperationInFlightKey: string | null = null;
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -6739,6 +7009,27 @@ export type InternalOperationsAppHandle = {
   unmount: () => void;
 };
 
+type PlatformDeployProps = {
+  graphqlEndpoint?: string;
+  graphql_endpoint?: string;
+  defaultDomain?: string;
+  default_domain?: string;
+  defaultCloudProvider?: string;
+  default_cloud_provider?: string;
+  defaultDeploymentStrategy?: string;
+  default_deployment_strategy?: string;
+  defaultTemplateSourceRepo?: string;
+  default_template_source_repo?: string;
+  defaultTemplateRef?: string;
+  default_template_ref?: string;
+  productionHostnamePattern?: string;
+  production_hostname_pattern?: string;
+  previewHostnamePattern?: string;
+  preview_hostname_pattern?: string;
+  requestTimeoutMs?: number;
+  request_timeout_ms?: number;
+};
+
 type MfeManagerProps = {
   moduleRegistry?: {
     baseUrl?: string;
@@ -6895,6 +7186,8 @@ type MfeManagerProps = {
     allowLocalFallback?: boolean;
     allow_local_fallback?: boolean;
   };
+  platformDeploy?: PlatformDeployProps;
+  platform_deploy?: PlatformDeployProps;
 };
 
 function setModuleRegistryConfigFromProps(rawProps: unknown): void {
@@ -7039,6 +7332,23 @@ function persistCloudBillingConfig(): void {
       lookbackDays: cloudBillingConfig.lookbackDays,
       requestTimeoutMs: cloudBillingConfig.requestTimeoutMs,
       allowLocalFallback: cloudBillingConfig.allowLocalFallback,
+    }),
+  );
+}
+
+function persistPlatformManagementConfig(): void {
+  writeStorageState(
+    PLATFORM_MANAGEMENT_CONFIG_STATE_KEY,
+    JSON.stringify({
+      graphqlEndpoint: platformManagementConfig.graphqlEndpoint,
+      defaultDomain: platformManagementConfig.defaultDomain,
+      defaultCloudProvider: platformManagementConfig.defaultCloudProvider,
+      defaultDeploymentStrategy: platformManagementConfig.defaultDeploymentStrategy,
+      defaultTemplateSourceRepo: platformManagementConfig.defaultTemplateSourceRepo,
+      defaultTemplateRef: platformManagementConfig.defaultTemplateRef,
+      productionHostnamePattern: platformManagementConfig.productionHostnamePattern,
+      previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
+      requestTimeoutMs: platformManagementConfig.requestTimeoutMs,
     }),
   );
 }
@@ -7221,6 +7531,43 @@ function setCloudBillingConfigFromProps(rawProps: unknown): void {
   persistCloudBillingConfig();
 }
 
+function setPlatformManagementConfigFromProps(rawProps: unknown): void {
+  const moduleProps = asRecord(rawProps);
+  const properties = asRecord(moduleProps?.properties);
+  const platformDeploy =
+    firstRecordValue(moduleProps, [
+      "platformDeploy",
+      "platform_deploy",
+      "platformManagement",
+      "platform_management",
+      "organizationManagement",
+      "organization_management",
+    ]) ??
+    firstRecordValue(properties, [
+      "platformDeploy",
+      "platform_deploy",
+      "platformManagement",
+      "platform_management",
+      "organizationManagement",
+      "organization_management",
+    ]) ??
+    null;
+
+  if (!platformDeploy) {
+    persistPlatformManagementConfig();
+    return;
+  }
+
+  const nextConfig = parsePlatformManagementConfigFromSource(platformDeploy, platformManagementConfig);
+  const hasGraphqlEndpointChanged = nextConfig.graphqlEndpoint !== platformManagementConfig.graphqlEndpoint;
+  platformManagementConfig = nextConfig;
+  if (hasGraphqlEndpointChanged) {
+    platformManagementLoaded = false;
+    platformManagementError = null;
+  }
+  persistPlatformManagementConfig();
+}
+
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   init?: (element: HTMLElementTagNameMap[K]) => void,
@@ -7316,6 +7663,13 @@ function maybeLoadDataForActiveView(view: ViewId): void {
 
   if (view === "billing") {
     void loadCloudBillingSummary();
+    return;
+  }
+
+  if (view === "deployments") {
+    if (!platformManagementLoaded && !platformManagementLoading) {
+      void loadPlatformManagement();
+    }
     return;
   }
 
@@ -7621,6 +7975,721 @@ async function requestCloudBillingJson<T>(path: string, params?: URLSearchParams
   }
 }
 
+const PLATFORM_ORGANIZATION_GRAPHQL_FIELDS = `
+  id
+  organization_key
+  name
+  status
+  description
+  default_domain
+  default_keycloak_realm
+  default_cloud_provider
+  settings_json
+  date_created
+  date_updated
+`;
+
+const PLATFORM_APP_GRAPHQL_FIELDS = `
+  id
+  organization_id {
+    id
+    organization_key
+    name
+  }
+  app_key
+  display_name
+  status
+  site_key
+  keycloak_realm
+  cloud_provider
+  deployment_strategy
+  deployment_status
+  domain
+  production_hostname
+  preview_hostname
+  production_url
+  preview_url
+  cache_refresh_enabled
+  production_cache_refresh_url
+  preview_cache_refresh_url
+  app_auth_slug_production
+  app_auth_slug_preview
+  terraform_workspace_production
+  terraform_workspace_preview
+  terraform_project
+  template_source_repo
+  template_ref
+  template_commit_sha
+  last_deployed_at
+  last_error
+  config_json
+  date_created
+  date_updated
+`;
+
+const PLATFORM_OPERATION_GRAPHQL_FIELDS = `
+  id
+  app_id {
+    id
+    app_key
+    display_name
+    keycloak_realm
+  }
+  operation_type
+  status
+  execution_provider
+  requested_at
+  started_at
+  finished_at
+  terraform_workspace
+  terraform_run_id
+  terraform_run_url
+  input_json
+  result_json
+  error_message
+  log_excerpt
+  date_created
+  date_updated
+`;
+
+type PlatformManagementQueryData = {
+  platform_organizations?: unknown[];
+  platform_apps?: unknown[];
+  platform_app_operations?: unknown[];
+};
+
+function resolvePlatformGraphQLEndpoint(): string {
+  const configuredGraphqlEndpoint = platformManagementConfig.graphqlEndpoint;
+  return normalizeGraphQLEndpoint(
+    configuredGraphqlEndpoint && configuredGraphqlEndpoint !== SHELL_GRAPHQL_ENDPOINT_FALLBACK
+      ? configuredGraphqlEndpoint
+      : readShellGraphqlEndpoint() || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+  );
+}
+
+async function requestPlatformGraphql<TData>(
+  query: string,
+  variables: Record<string, unknown> = {},
+): Promise<TData> {
+  const token = await readShellAuthTokenWithRetry();
+  const headers = new Headers(buildAuthHeaders(token));
+  headers.set("content-type", "application/json");
+  headers.set("accept", "application/json");
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => {
+    controller.abort();
+  }, platformManagementConfig.requestTimeoutMs);
+
+  try {
+    const response = await fetch(resolvePlatformGraphQLEndpoint(), {
+      method: "POST",
+      credentials: "omit",
+      headers,
+      body: JSON.stringify({ query, variables }),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    const payload = parseJsonPayload(text);
+    if (payload === null) {
+      throw createHttpError(response.status, `Directus GraphQL returned a non-JSON response (${response.status}).`);
+    }
+    if (!response.ok) {
+      throw createHttpError(response.status, extractErrorMessage(payload, `Directus GraphQL failed (${response.status}).`));
+    }
+
+    const envelope = payload as GraphQLEnvelope<TData>;
+    if (Array.isArray(envelope.errors) && envelope.errors.length > 0) {
+      const messages = envelope.errors
+        .map((entry) => asString(entry?.message))
+        .filter(Boolean);
+      throw new Error(messages.join("; ") || "Directus GraphQL returned an error.");
+    }
+    if (!envelope.data) {
+      throw new Error("Directus GraphQL response did not include data.");
+    }
+    return envelope.data;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw createHttpError(408, `Directus GraphQL timed out after ${platformManagementConfig.requestTimeoutMs}ms.`);
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function normalizePlatformOrganization(raw: unknown): PlatformOrganization {
+  const source = asRecord(raw) ?? {};
+  return {
+    id: asString(source.id),
+    organization_key: asString(source.organization_key),
+    name: asString(source.name, asString(source.organization_key, "Organization")),
+    status: asString(source.status, "active"),
+    description: asString(source.description),
+    default_domain: asString(source.default_domain, platformManagementConfig.defaultDomain),
+    default_keycloak_realm: normalizePlatformRealm(source.default_keycloak_realm),
+    default_cloud_provider: asString(source.default_cloud_provider, platformManagementConfig.defaultCloudProvider),
+    settings_json: normalizeJsonObject(source.settings_json),
+    date_created: asString(source.date_created, nowStamp()),
+    date_updated: asString(source.date_updated) || null,
+  };
+}
+
+function normalizePlatformApp(raw: unknown): PlatformApp {
+  const source = asRecord(raw) ?? {};
+  const organization = asRecord(source.organization_id);
+  const organizationId = organization ? asString(organization.id) : asString(source.organization_id);
+  const appKey = asString(source.app_key);
+  const realm = normalizePlatformRealm(source.keycloak_realm);
+  const domain = asString(source.domain, platformManagementConfig.defaultDomain);
+  const productionHostname = asString(source.production_hostname, formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern));
+  const previewHostname = asString(source.preview_hostname, formatPlatformHostname(appKey, domain, platformManagementConfig.previewHostnamePattern));
+  const productionUrl = asString(source.production_url, productionHostname ? `https://${productionHostname}` : "");
+  const previewUrl = asString(source.preview_url, previewHostname ? `https://${previewHostname}` : "");
+  return {
+    id: asString(source.id),
+    organization_id: organizationId || null,
+    organization_label: organization
+      ? asString(organization.name, asString(organization.organization_key))
+      : "",
+    app_key: appKey,
+    display_name: asString(source.display_name, appKey),
+    status: normalizePlatformAppStatus(source.status),
+    site_key: asString(source.site_key, appKey),
+    keycloak_realm: realm,
+    cloud_provider: asString(source.cloud_provider, platformManagementConfig.defaultCloudProvider),
+    deployment_strategy: normalizePlatformDeploymentStrategy(
+      source.deployment_strategy,
+      platformManagementConfig.defaultDeploymentStrategy,
+    ),
+    deployment_status: normalizePlatformDeploymentStatus(source.deployment_status),
+    domain,
+    production_hostname: productionHostname,
+    preview_hostname: previewHostname,
+    production_url: productionUrl,
+    preview_url: previewUrl,
+    cache_refresh_enabled: asBooleanValue(source.cache_refresh_enabled) ?? true,
+    production_cache_refresh_url: asString(source.production_cache_refresh_url, buildPlatformCacheRefreshUrl(productionUrl)),
+    preview_cache_refresh_url: asString(source.preview_cache_refresh_url, buildPlatformCacheRefreshUrl(previewUrl)),
+    app_auth_slug_production: asString(source.app_auth_slug_production, appKey),
+    app_auth_slug_preview: asString(source.app_auth_slug_preview, `${appKey}-preview`),
+    terraform_workspace_production: asString(source.terraform_workspace_production, appKey),
+    terraform_workspace_preview: asString(source.terraform_workspace_preview, `${appKey}-preview`),
+    terraform_project: asString(source.terraform_project),
+    template_source_repo: asString(source.template_source_repo, platformManagementConfig.defaultTemplateSourceRepo),
+    template_ref: asString(source.template_ref, platformManagementConfig.defaultTemplateRef),
+    template_commit_sha: asString(source.template_commit_sha),
+    last_deployed_at: asString(source.last_deployed_at) || null,
+    last_error: asString(source.last_error),
+    config_json: normalizeJsonObject(source.config_json),
+    date_created: asString(source.date_created, nowStamp()),
+    date_updated: asString(source.date_updated) || null,
+  };
+}
+
+function normalizePlatformOperation(raw: unknown): PlatformAppOperation {
+  const source = asRecord(raw) ?? {};
+  const app = asRecord(source.app_id);
+  const appId = app ? asString(app.id) : asString(source.app_id);
+  const appKey = app ? asString(app.app_key) : "";
+  const realm = app ? asString(app.keycloak_realm) : "";
+  return {
+    id: asString(source.id),
+    app_id: appId,
+    app_label: app ? `${realm}/${appKey}` : appId,
+    operation_type: normalizePlatformOperationType(source.operation_type),
+    status: normalizePlatformOperationStatus(source.status),
+    execution_provider: normalizePlatformDeploymentStrategy(
+      source.execution_provider,
+      platformManagementConfig.defaultDeploymentStrategy,
+    ),
+    requested_at: asString(source.requested_at, asString(source.date_created, nowStamp())),
+    started_at: asString(source.started_at) || null,
+    finished_at: asString(source.finished_at) || null,
+    terraform_workspace: asString(source.terraform_workspace),
+    terraform_run_id: asString(source.terraform_run_id),
+    terraform_run_url: asString(source.terraform_run_url),
+    input_json: normalizeJsonObject(source.input_json),
+    result_json: normalizeJsonObject(source.result_json),
+    error_message: asString(source.error_message),
+    log_excerpt: asString(source.log_excerpt),
+    date_created: asString(source.date_created, nowStamp()),
+    date_updated: asString(source.date_updated) || null,
+  };
+}
+
+async function loadPlatformManagement(force = false): Promise<void> {
+  if (platformManagementLoading) {
+    return;
+  }
+  if (platformManagementLoaded && !force) {
+    return;
+  }
+
+  platformManagementLoading = true;
+  platformManagementError = null;
+  setToast("Loading organization apps from Directus...", "info");
+  render();
+
+  try {
+    const data = await requestPlatformGraphql<PlatformManagementQueryData>(
+      `
+      query PlatformManagement($appLimit: Int!, $operationLimit: Int!) {
+        platform_organizations(sort: ["organization_key"], limit: 100) {
+          ${PLATFORM_ORGANIZATION_GRAPHQL_FIELDS}
+        }
+        platform_apps(sort: ["keycloak_realm", "app_key"], limit: $appLimit) {
+          ${PLATFORM_APP_GRAPHQL_FIELDS}
+        }
+        platform_app_operations(sort: ["-date_created"], limit: $operationLimit) {
+          ${PLATFORM_OPERATION_GRAPHQL_FIELDS}
+        }
+      }
+      `,
+      {
+        appLimit: PLATFORM_APP_LIST_LIMIT,
+        operationLimit: PLATFORM_OPERATION_LIST_LIMIT,
+      },
+    );
+    platformOrganizations = asArray(data.platform_organizations).map(normalizePlatformOrganization);
+    platformApps = asArray(data.platform_apps).map(normalizePlatformApp);
+    platformAppOperations = asArray(data.platform_app_operations).map(normalizePlatformOperation);
+    platformManagementLoaded = true;
+
+    if (editingPlatformOrganizationId && !platformOrganizations.some((org) => org.id === editingPlatformOrganizationId)) {
+      editingPlatformOrganizationId = null;
+    }
+    if (!editingPlatformOrganizationId) {
+      editingPlatformOrganizationId = platformOrganizations[0]?.id ?? null;
+    }
+    if (editingPlatformAppId && !platformApps.some((app) => app.id === editingPlatformAppId)) {
+      editingPlatformAppId = null;
+    }
+
+    setToast(`Loaded ${platformApps.length} app(s).`, "success");
+  } catch (error) {
+    platformManagementError = error instanceof Error ? error.message : "Failed to load platform apps.";
+    platformManagementLoaded = false;
+    setToast(platformManagementError, "error");
+  } finally {
+    platformManagementLoading = false;
+    render();
+  }
+}
+
+function getSelectedPlatformOrganization(): PlatformOrganization | null {
+  if (editingPlatformOrganizationId) {
+    const selected = platformOrganizations.find((entry) => entry.id === editingPlatformOrganizationId);
+    if (selected) {
+      return selected;
+    }
+  }
+  return platformOrganizations[0] ?? null;
+}
+
+function getEditingPlatformApp(): PlatformApp | null {
+  if (!editingPlatformAppId) {
+    return null;
+  }
+  return platformApps.find((app) => app.id === editingPlatformAppId) ?? null;
+}
+
+function normalizePlatformAppKey(value: string): string {
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 46)
+    .replace(/-+$/g, "");
+  return normalized || "app";
+}
+
+function formatPlatformHostname(appKey: string, domain: string, pattern: string): string {
+  const normalizedApp = normalizePlatformAppKey(appKey);
+  const normalizedDomain = domain.replace(/^https?:\/\//i, "").replace(/\/+$/, "").trim() || DEFAULT_PLATFORM_DOMAIN;
+  return pattern
+    .replace(/\{app\}/g, normalizedApp)
+    .replace(/\{name\}/g, normalizedApp)
+    .replace(/\{domain\}/g, normalizedDomain)
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "")
+    .trim();
+}
+
+function buildPlatformCacheRefreshUrl(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, "");
+  return normalized ? `${normalized}/api/cache/refresh?mode=refresh` : "";
+}
+
+function getNestedString(source: Record<string, unknown>, paths: string[][]): string {
+  for (const path of paths) {
+    let current: unknown = source;
+    for (const segment of path) {
+      current = asRecord(current)?.[segment];
+    }
+    const value = asString(current);
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+function getSelectedPlatformSettingsValue(paths: string[][], fallback: string): string {
+  const organization = getSelectedPlatformOrganization();
+  if (!organization) {
+    return fallback;
+  }
+  return getNestedString(organization.settings_json, paths) || fallback;
+}
+
+function getDefaultPlatformOrganizationSettings(): Record<string, unknown> {
+  return {
+    shellTemplate: {
+      repository: platformManagementConfig.defaultTemplateSourceRepo,
+      ref: platformManagementConfig.defaultTemplateRef,
+    },
+    terraform: {
+      deploymentStrategy: platformManagementConfig.defaultDeploymentStrategy,
+      project: "",
+    },
+    deployment: {
+      productionHostnamePattern: platformManagementConfig.productionHostnamePattern,
+      previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
+    },
+  };
+}
+
+function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
+  const organization = getSelectedPlatformOrganization();
+  const appKey = normalizePlatformAppKey(seedName || "app");
+  const realm = organization?.default_keycloak_realm ?? "external";
+  const domain = organization?.default_domain || platformManagementConfig.defaultDomain;
+  const productionHostname = formatPlatformHostname(appKey, domain, getSelectedPlatformSettingsValue([
+    ["deployment", "productionHostnamePattern"],
+    ["deployment", "production_hostname_pattern"],
+  ], platformManagementConfig.productionHostnamePattern));
+  const previewHostname = formatPlatformHostname(appKey, domain, getSelectedPlatformSettingsValue([
+    ["deployment", "previewHostnamePattern"],
+    ["deployment", "preview_hostname_pattern"],
+  ], platformManagementConfig.previewHostnamePattern));
+  const productionUrl = productionHostname ? `https://${productionHostname}` : "";
+  const previewUrl = previewHostname ? `https://${previewHostname}` : "";
+  return {
+    id: "",
+    organization_id: organization?.id ?? null,
+    organization_label: organization?.name ?? "",
+    app_key: appKey,
+    display_name: appKey,
+    status: "draft",
+    site_key: appKey,
+    keycloak_realm: realm,
+    cloud_provider: organization?.default_cloud_provider || platformManagementConfig.defaultCloudProvider,
+    deployment_strategy: normalizePlatformDeploymentStrategy(
+      getSelectedPlatformSettingsValue([
+        ["terraform", "deploymentStrategy"],
+        ["terraform", "deployment_strategy"],
+      ], platformManagementConfig.defaultDeploymentStrategy),
+      platformManagementConfig.defaultDeploymentStrategy,
+    ),
+    deployment_status: "not_deployed",
+    domain,
+    production_hostname: productionHostname,
+    preview_hostname: previewHostname,
+    production_url: productionUrl,
+    preview_url: previewUrl,
+    cache_refresh_enabled: true,
+    production_cache_refresh_url: buildPlatformCacheRefreshUrl(productionUrl),
+    preview_cache_refresh_url: buildPlatformCacheRefreshUrl(previewUrl),
+    app_auth_slug_production: appKey,
+    app_auth_slug_preview: `${appKey}-preview`,
+    terraform_workspace_production: appKey,
+    terraform_workspace_preview: `${appKey}-preview`,
+    terraform_project: getSelectedPlatformSettingsValue([["terraform", "project"], ["terraformProject"]], ""),
+    template_source_repo: getSelectedPlatformSettingsValue([
+      ["shellTemplate", "repository"],
+      ["shell_template", "repository"],
+      ["template", "repository"],
+    ], platformManagementConfig.defaultTemplateSourceRepo),
+    template_ref: getSelectedPlatformSettingsValue([
+      ["shellTemplate", "ref"],
+      ["shell_template", "ref"],
+      ["template", "ref"],
+    ], platformManagementConfig.defaultTemplateRef),
+    template_commit_sha: "",
+    last_deployed_at: null,
+    last_error: "",
+    config_json: {},
+    date_created: nowStamp(),
+    date_updated: null,
+  };
+}
+
+function createUuid(): string {
+  if (typeof crypto?.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const value = Math.floor(Math.random() * 16);
+    const next = char === "x" ? value : (value & 0x3) | 0x8;
+    return next.toString(16);
+  });
+}
+
+function stripEmptyPlatformValues(data: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) {
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
+async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promise<void> {
+  const activeOrganization = getSelectedPlatformOrganization();
+  try {
+    const settings = parseJsonField(getValue(form, "settings_json"), "settings_json") ?? {};
+    const payload = {
+      organization_key: normalizePlatformAppKey(getValue(form, "organization_key")),
+      name: getValue(form, "name") || "Organization",
+      status: getValue(form, "status") || "active",
+      description: getValue(form, "description"),
+      default_domain: getValue(form, "default_domain") || platformManagementConfig.defaultDomain,
+      default_keycloak_realm: normalizePlatformRealm(getValue(form, "default_keycloak_realm")),
+      default_cloud_provider: getValue(form, "default_cloud_provider") || platformManagementConfig.defaultCloudProvider,
+      settings_json: settings,
+    };
+
+    if (activeOrganization?.id) {
+      await requestPlatformGraphql(
+        `
+        mutation UpdatePlatformOrganization($id: ID!, $data: update_platform_organizations_input!) {
+          update_platform_organizations_item(id: $id, data: $data) {
+            ${PLATFORM_ORGANIZATION_GRAPHQL_FIELDS}
+          }
+        }
+        `,
+        { id: activeOrganization.id, data: payload },
+      );
+      setToast(`Updated organization ${payload.organization_key}.`, "success");
+    } else {
+      await requestPlatformGraphql(
+        `
+        mutation CreatePlatformOrganization($data: create_platform_organizations_input!) {
+          create_platform_organizations_item(data: $data) {
+            ${PLATFORM_ORGANIZATION_GRAPHQL_FIELDS}
+          }
+        }
+        `,
+        { data: { id: createUuid(), ...payload } },
+      );
+      setToast(`Created organization ${payload.organization_key}.`, "success");
+    }
+
+    await loadPlatformManagement(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to save organization config.", "error");
+  }
+}
+
+async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
+  const existing = getEditingPlatformApp();
+  try {
+    const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
+    const domain = getValue(form, "domain") || platformManagementConfig.defaultDomain;
+    const productionHostname =
+      getValue(form, "production_hostname") ||
+      formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
+    const previewHostname =
+      getValue(form, "preview_hostname") ||
+      formatPlatformHostname(appKey, domain, platformManagementConfig.previewHostnamePattern);
+    const productionUrl = getValue(form, "production_url") || (productionHostname ? `https://${productionHostname}` : "");
+    const previewUrl = getValue(form, "preview_url") || (previewHostname ? `https://${previewHostname}` : "");
+    const payload = stripEmptyPlatformValues({
+      app_key: appKey,
+      display_name: getValue(form, "display_name") || appKey,
+      status: normalizePlatformAppStatus(getValue(form, "status")),
+      site_key: getValue(form, "site_key") || appKey,
+      keycloak_realm: normalizePlatformRealm(getValue(form, "keycloak_realm")),
+      cloud_provider: getValue(form, "cloud_provider") || platformManagementConfig.defaultCloudProvider,
+      deployment_strategy: normalizePlatformDeploymentStrategy(
+        getValue(form, "deployment_strategy"),
+        platformManagementConfig.defaultDeploymentStrategy,
+      ),
+      deployment_status: existing?.deployment_status ?? "not_deployed",
+      domain,
+      production_hostname: productionHostname,
+      preview_hostname: previewHostname,
+      production_url: productionUrl,
+      preview_url: previewUrl,
+      cache_refresh_enabled: parseBooleanInput(getValue(form, "cache_refresh_enabled")),
+      production_cache_refresh_url: getValue(form, "production_cache_refresh_url") || buildPlatformCacheRefreshUrl(productionUrl),
+      preview_cache_refresh_url: getValue(form, "preview_cache_refresh_url") || buildPlatformCacheRefreshUrl(previewUrl),
+      app_auth_slug_production: getValue(form, "app_auth_slug_production") || appKey,
+      app_auth_slug_preview: getValue(form, "app_auth_slug_preview") || `${appKey}-preview`,
+      terraform_workspace_production: getValue(form, "terraform_workspace_production") || appKey,
+      terraform_workspace_preview: getValue(form, "terraform_workspace_preview") || `${appKey}-preview`,
+      terraform_project: getValue(form, "terraform_project"),
+      template_source_repo: getValue(form, "template_source_repo") || platformManagementConfig.defaultTemplateSourceRepo,
+      template_ref: getValue(form, "template_ref") || platformManagementConfig.defaultTemplateRef,
+      template_commit_sha: getValue(form, "template_commit_sha"),
+      config_json: parseJsonField(getValue(form, "config_json"), "config_json") ?? {},
+      last_error: "",
+    });
+
+    if (existing?.id) {
+      await requestPlatformGraphql(
+        `
+        mutation UpdatePlatformApp($id: ID!, $data: update_platform_apps_input!) {
+          update_platform_apps_item(id: $id, data: $data) {
+            ${PLATFORM_APP_GRAPHQL_FIELDS}
+          }
+        }
+        `,
+        { id: existing.id, data: payload },
+      );
+      setToast(`Updated app ${appKey}.`, "success");
+    } else {
+      await requestPlatformGraphql(
+        `
+        mutation CreatePlatformApp($data: create_platform_apps_input!) {
+          create_platform_apps_item(data: $data) {
+            ${PLATFORM_APP_GRAPHQL_FIELDS}
+          }
+        }
+        `,
+        { data: { id: createUuid(), ...payload } },
+      );
+      setToast(`Created app ${appKey}.`, "success");
+    }
+
+    await loadPlatformManagement(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to save platform app.", "error");
+  }
+}
+
+async function patchPlatformApp(appId: string, data: Record<string, unknown>): Promise<void> {
+  await requestPlatformGraphql(
+    `
+    mutation PatchPlatformApp($id: ID!, $data: update_platform_apps_input!) {
+      update_platform_apps_item(id: $id, data: $data) {
+        ${PLATFORM_APP_GRAPHQL_FIELDS}
+      }
+    }
+    `,
+    { id: appId, data },
+  );
+}
+
+async function queuePlatformAppOperation(app: PlatformApp, operationType: PlatformOperationType): Promise<void> {
+  const inFlightKey = `${operationType}:${app.id}`;
+  if (platformOperationInFlightKey) {
+    return;
+  }
+  platformOperationInFlightKey = inFlightKey;
+  render();
+
+  try {
+    const deploymentStatus: PlatformDeploymentStatus = operationType === "destroy" ? "destroying" : "queued";
+    const workspace =
+      operationType === "destroy"
+        ? app.terraform_workspace_production
+        : app.terraform_workspace_production || app.app_key;
+    await requestPlatformGraphql(
+      `
+      mutation QueuePlatformAppOperation($data: create_platform_app_operations_input!) {
+        create_platform_app_operations_item(data: $data) {
+          ${PLATFORM_OPERATION_GRAPHQL_FIELDS}
+        }
+      }
+      `,
+      {
+        data: {
+          id: createUuid(),
+          app_id: { id: app.id },
+          operation_type: operationType,
+          status: "queued",
+          execution_provider: app.deployment_strategy,
+          requested_at: nowStamp(),
+          terraform_workspace: workspace,
+          input_json: {
+            app_id: app.id,
+            app_key: app.app_key,
+            site_key: app.site_key,
+            keycloak_realm: app.keycloak_realm,
+            domain: app.domain,
+            production: {
+              hostname: app.production_hostname,
+              url: app.production_url,
+              terraform_workspace: app.terraform_workspace_production,
+              cache_refresh_url: app.production_cache_refresh_url,
+            },
+            preview: {
+              hostname: app.preview_hostname,
+              url: app.preview_url,
+              terraform_workspace: app.terraform_workspace_preview,
+              cache_refresh_url: app.preview_cache_refresh_url,
+            },
+            template: {
+              source_repo: app.template_source_repo,
+              ref: app.template_ref,
+              commit_sha: app.template_commit_sha,
+            },
+            sequence: operationType === "destroy" ? ["preview_destroy", "production_destroy"] : ["production_deploy", "preview_deploy"],
+          },
+          result_json: {},
+        },
+      },
+    );
+    await patchPlatformApp(app.id, { deployment_status: deploymentStatus, last_error: "" });
+    setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}.`, "success");
+    await loadPlatformManagement(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to queue platform operation.", "error");
+  } finally {
+    platformOperationInFlightKey = null;
+    render();
+  }
+}
+
+async function deletePlatformApp(app: PlatformApp): Promise<void> {
+  if (!window.confirm(`Delete Directus app record ${app.keycloak_realm}/${app.app_key}? This only removes the registry row.`)) {
+    return;
+  }
+
+  const inFlightKey = `delete:${app.id}`;
+  platformOperationInFlightKey = inFlightKey;
+  render();
+  try {
+    await requestPlatformGraphql(
+      `
+      mutation DeletePlatformApp($id: ID!) {
+        delete_platform_apps_item(id: $id) {
+          id
+        }
+      }
+      `,
+      { id: app.id },
+    );
+    if (editingPlatformAppId === app.id) {
+      editingPlatformAppId = null;
+    }
+    setToast(`Deleted app record ${app.keycloak_realm}/${app.app_key}.`, "success");
+    await loadPlatformManagement(true);
+  } catch (error) {
+    setToast(error instanceof Error ? error.message : "Failed to delete app record.", "error");
+  } finally {
+    platformOperationInFlightKey = null;
+    render();
+  }
+}
+
 function formatDateOnly(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
@@ -7898,6 +8967,8 @@ function isBusy(): boolean {
     || systemStatusSystemsLoading
     || runtimeStatusLoading
     || cloudBillingLoading
+    || platformManagementLoading
+    || Boolean(platformOperationInFlightKey)
   );
 }
 
@@ -9101,6 +10172,544 @@ function createCloudBillingPage(): HTMLElement {
 
     section.append(createCloudBillingConfigForm());
   });
+}
+
+function getPlatformDeploymentTone(status: PlatformDeploymentStatus): "success" | "error" | "warning" | "pending" {
+  if (status === "deployed") {
+    return "success";
+  }
+  if (status === "failed") {
+    return "error";
+  }
+  if (status === "queued" || status === "deploying" || status === "destroying") {
+    return "warning";
+  }
+  return "pending";
+}
+
+function createPlatformChip(label: string, tone: string = ""): HTMLElement {
+  return createElement("span", (chip) => {
+    chip.className = tone ? `chip chip--${tone}` : "chip";
+    chip.textContent = label;
+  });
+}
+
+function formatJsonForForm(value: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return "{}";
+  }
+}
+
+function createPlatformManagementPage(): HTMLElement {
+  const organization = getSelectedPlatformOrganization();
+  const editingApp = getEditingPlatformApp();
+  const appDraft = editingApp ?? getDefaultPlatformAppDraft("");
+  const activeApps = platformApps.filter((app) => app.status === "active");
+  const deployedApps = platformApps.filter((app) => app.deployment_status === "deployed");
+  const queuedOperations = platformAppOperations.filter(
+    (operation) => operation.status === "queued" || operation.status === "running",
+  );
+  const sortedApps = [...platformApps].sort((left, right) => {
+    const realmCompare = left.keycloak_realm.localeCompare(right.keycloak_realm);
+    return realmCompare !== 0 ? realmCompare : left.app_key.localeCompare(right.app_key);
+  });
+
+  return createElement("section", (section) => {
+    section.className = "section-card organization-management-page";
+    section.append(
+      createElement("div", (titleBar) => {
+        titleBar.className = "section-title-wrap section-title-wrap--inline";
+        titleBar.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h2", (h2) => {
+                h2.textContent = "Organization Management";
+                h2.append(createCountBadge(platformApps.length));
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = platformManagementLoading
+                  ? "Loading Directus platform app records..."
+                  : "Manage shell-app desired state and queue platform deployment operations.";
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = platformManagementLoading;
+                button.textContent = platformManagementLoading ? "Loading..." : "Reload";
+                button.addEventListener("click", () => {
+                  void loadPlatformManagement(true);
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.textContent = "New app";
+                button.addEventListener("click", () => {
+                  editingPlatformAppId = null;
+                  render();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+      createElement("div", (summary) => {
+        summary.className = "metrics-grid organization-summary";
+        summary.append(
+          createMetric("Total apps", String(platformApps.length), `${activeApps.length} active`),
+          createMetric("Deployed", String(deployedApps.length), `${queuedOperations.length} queued or running`),
+          createMetric("Realm split", `${countAppsByRealm("internal")}/${countAppsByRealm("external")}`, "internal / external"),
+        );
+      }),
+    );
+
+    if (platformManagementError) {
+      section.append(
+        createElement("p", (notice) => {
+          notice.className = "section-muted organization-error";
+          notice.textContent = platformManagementError;
+        }),
+      );
+    }
+
+    if (platformManagementLoading && !platformManagementLoaded) {
+      section.append(createLoadingIndicator("Loading organization apps..."));
+    }
+
+    section.append(
+      createElement("div", (layout) => {
+        layout.className = "module-management-grid organization-management-grid";
+        layout.append(createPlatformAppList(sortedApps), createPlatformForms(organization, appDraft, Boolean(editingApp)));
+      }),
+      createPlatformOperationsPanel(),
+    );
+
+    if (!platformManagementLoaded && !platformManagementLoading && !platformManagementError) {
+      section.append(
+        createElement("p", (p) => {
+          p.className = "section-muted";
+          p.textContent = "Open this page or reload to load platform app records from Directus.";
+        }),
+      );
+    }
+  });
+
+  function countAppsByRealm(realm: PlatformRealm): number {
+    return platformApps.filter((app) => app.keycloak_realm === realm).length;
+  }
+
+  function createMetric(title: string, value: string, detail: string): HTMLElement {
+    return createElement("article", (card) => {
+      card.className = "metric-card";
+      card.append(
+        createElement("h3", (h3) => {
+          h3.textContent = title;
+        }),
+        createElement("p", (p) => {
+          p.textContent = value;
+        }),
+        createElement("p", (p) => {
+          p.className = "section-muted";
+          p.textContent = detail;
+        }),
+      );
+    });
+  }
+
+  function createPlatformAppList(apps: PlatformApp[]): HTMLElement {
+    return createElement("article", (panel) => {
+      panel.className = "record-card organization-app-list";
+      panel.append(
+        createElement("div", (header) => {
+          header.className = "section-title-wrap section-title-wrap--inline";
+          header.append(
+            createElement("div", (copy) => {
+              copy.append(
+                createElement("h3", (h3) => {
+                  h3.textContent = "Applications";
+                }),
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = `${apps.length} Directus platform app record(s)`;
+                }),
+              );
+            }),
+          );
+        }),
+      );
+
+      if (apps.length === 0) {
+        panel.append(
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = platformManagementLoading
+              ? "Loading apps..."
+              : "No platform apps found. Create the first app from the form.";
+          }),
+        );
+        return panel;
+      }
+
+      panel.append(
+        createElement("div", (list) => {
+          list.className = "organization-app-list__items";
+          for (const app of apps) {
+            list.append(createPlatformAppCard(app));
+          }
+        }),
+      );
+    });
+  }
+
+  function createPlatformAppCard(app: PlatformApp): HTMLElement {
+    const isEditing = app.id === editingPlatformAppId;
+    const deployOperation: PlatformOperationType =
+      app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
+    const isBusyForApp = Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+
+    return createElement("article", (card) => {
+      card.className = `record-card${isEditing ? " record-card--active" : ""}`;
+      card.append(
+        createElement("header", (header) => {
+          header.className = "record-card__top";
+          header.append(
+            createElement("h4", (h4) => {
+              h4.textContent = app.display_name || app.app_key;
+            }),
+            createElement("div", (chips) => {
+              chips.className = "inline-actions";
+              chips.append(
+                createPlatformChip(app.keycloak_realm),
+                createPlatformChip(app.status, app.status === "active" ? "success" : app.status === "draft" ? "pending" : "warning"),
+                createPlatformChip(app.deployment_status.replace(/_/g, " "), getPlatformDeploymentTone(app.deployment_status)),
+              );
+            }),
+          );
+        }),
+        createElement("div", (meta) => {
+          meta.className = "record-meta";
+          meta.append(
+            createElement("p", (p) => {
+              p.textContent = `App key: ${app.app_key} | Site key: ${app.site_key}`;
+            }),
+            createElement("p", (p) => {
+              p.textContent = `Prod: ${app.production_url || "-"} | Preview: ${app.preview_url || "-"}`;
+            }),
+            createElement("p", (p) => {
+              p.textContent = `Terraform: ${app.terraform_workspace_production || "-"} / ${app.terraform_workspace_preview || "-"}`;
+            }),
+            createElement("p", (p) => {
+              p.textContent = app.last_error
+                ? `Last error: ${app.last_error}`
+                : `Updated ${formatStamp(app.date_updated || app.date_created)}`;
+            }),
+          );
+        }),
+        createElement("div", (actions) => {
+          actions.className = "inline-actions organization-app-actions";
+          actions.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.textContent = isEditing ? "Editing" : "Edit";
+              button.disabled = isEditing;
+              button.addEventListener("click", () => {
+                editingPlatformAppId = app.id;
+                render();
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = isBusyForApp;
+              button.textContent = deployOperation === "create" ? "Queue deploy" : "Queue update";
+              button.addEventListener("click", () => {
+                void queuePlatformAppOperation(app, deployOperation);
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = isBusyForApp || app.deployment_status === "destroying";
+              button.textContent = "Queue destroy";
+              button.addEventListener("click", () => {
+                void queuePlatformAppOperation(app, "destroy");
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "danger";
+              button.disabled = isBusyForApp;
+              button.textContent = "Delete record";
+              button.addEventListener("click", () => {
+                void deletePlatformApp(app);
+              });
+            }),
+          );
+        }),
+      );
+    });
+  }
+
+  function createPlatformForms(activeOrganization: PlatformOrganization | null, activeApp: PlatformApp, isEditingApp: boolean): HTMLElement {
+    return createElement("div", (forms) => {
+      forms.className = "organization-forms";
+      forms.append(createPlatformAppForm(activeApp, isEditingApp), createPlatformOrganizationForm(activeOrganization));
+    });
+  }
+
+  function createPlatformAppForm(activeApp: PlatformApp, isEditingApp: boolean): HTMLElement {
+    return createElement("form", (form) => {
+      form.className = "form-card organization-app-form";
+      form.innerHTML = `
+        <div class="section-title-wrap">
+          <h3>${isEditingApp ? "Edit application" : "Create application"}</h3>
+          <p class="section-muted">Name and realm are the required shell-app inputs. Derived defaults can be edited before deploy.</p>
+        </div>
+        <div class="grid-two">
+          <label>App name<input name="app_key" required placeholder="customer-portal" /></label>
+          <label>Realm<select name="keycloak_realm"></select></label>
+          <label>Display name<input name="display_name" placeholder="Customer Portal" /></label>
+          <label>Site key<input name="site_key" placeholder="customer-portal" /></label>
+          <label>App status<select name="status"></select></label>
+          <label>Deployment strategy<select name="deployment_strategy"></select></label>
+          <label>Domain<input name="domain" placeholder="suncoast.systems" /></label>
+          <label>Terraform project<input name="terraform_project" placeholder="Platform Apps" /></label>
+          <label>Production hostname<input name="production_hostname" placeholder="customer-portal.suncoast.systems" /></label>
+          <label>Preview hostname<input name="preview_hostname" placeholder="customer-portal-preview.suncoast.systems" /></label>
+          <label>Production URL<input name="production_url" placeholder="https://customer-portal.suncoast.systems" /></label>
+          <label>Preview URL<input name="preview_url" placeholder="https://customer-portal-preview.suncoast.systems" /></label>
+          <label>Prod auth app slug<input name="app_auth_slug_production" placeholder="customer-portal" /></label>
+          <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
+          <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
+          <label>Preview Terraform workspace<input name="terraform_workspace_preview" placeholder="customer-portal-preview" /></label>
+          <label>Template repo<input name="template_source_repo" placeholder="https://github.com/dotcomrow/cloudflare-shell-template-app.git" /></label>
+          <label>Template ref<input name="template_ref" placeholder="main" /></label>
+          <label>Template commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
+          <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
+        </div>
+        <label>Production cache refresh URL<input name="production_cache_refresh_url" placeholder="https://app.example/api/cache/refresh?mode=refresh" /></label>
+        <label>Preview cache refresh URL<input name="preview_cache_refresh_url" placeholder="https://app-preview.example/api/cache/refresh?mode=refresh" /></label>
+        <label>App config JSON<textarea name="config_json" rows="5" spellcheck="false"></textarea></label>
+        <div class="inline-actions form-actions">
+          <button type="submit">${isEditingApp ? "Save app" : "Create app"}</button>
+          <button class="secondary" type="button" data-derive>Derive URLs</button>
+          <button class="secondary" type="button" data-clear>${isEditingApp ? "Cancel edit" : "Clear"}</button>
+        </div>
+      `;
+
+      fillPlatformSelect(form, "keycloak_realm", PLATFORM_REALMS, activeApp.keycloak_realm);
+      fillPlatformSelect(form, "status", PLATFORM_APP_STATUSES, activeApp.status);
+      fillPlatformSelect(form, "deployment_strategy", PLATFORM_DEPLOYMENT_STRATEGIES, activeApp.deployment_strategy);
+      fillPlatformSelect(form, "cache_refresh_enabled", ["true", "false"], activeApp.cache_refresh_enabled ? "true" : "false");
+
+      setValue(form, "app_key", activeApp.app_key === "app" && !isEditingApp ? "" : activeApp.app_key);
+      setValue(form, "display_name", activeApp.display_name === "app" && !isEditingApp ? "" : activeApp.display_name);
+      setValue(form, "site_key", activeApp.site_key === "app" && !isEditingApp ? "" : activeApp.site_key);
+      setValue(form, "domain", activeApp.domain);
+      setValue(form, "terraform_project", activeApp.terraform_project);
+      setValue(form, "production_hostname", activeApp.production_hostname);
+      setValue(form, "preview_hostname", activeApp.preview_hostname);
+      setValue(form, "production_url", activeApp.production_url);
+      setValue(form, "preview_url", activeApp.preview_url);
+      setValue(form, "app_auth_slug_production", activeApp.app_auth_slug_production);
+      setValue(form, "app_auth_slug_preview", activeApp.app_auth_slug_preview);
+      setValue(form, "terraform_workspace_production", activeApp.terraform_workspace_production);
+      setValue(form, "terraform_workspace_preview", activeApp.terraform_workspace_preview);
+      setValue(form, "template_source_repo", activeApp.template_source_repo);
+      setValue(form, "template_ref", activeApp.template_ref);
+      setValue(form, "template_commit_sha", activeApp.template_commit_sha);
+      setValue(form, "production_cache_refresh_url", activeApp.production_cache_refresh_url);
+      setValue(form, "preview_cache_refresh_url", activeApp.preview_cache_refresh_url);
+      setValue(form, "config_json", formatJsonForForm(activeApp.config_json));
+
+      const deriveValues = () => {
+        const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
+        const domain = getValue(form, "domain") || platformManagementConfig.defaultDomain;
+        const prodHost = formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
+        const previewHost = formatPlatformHostname(appKey, domain, platformManagementConfig.previewHostnamePattern);
+        const prodUrl = prodHost ? `https://${prodHost}` : "";
+        const previewUrl = previewHost ? `https://${previewHost}` : "";
+        setValue(form, "app_key", appKey);
+        if (!getValue(form, "display_name")) setValue(form, "display_name", appKey);
+        if (!getValue(form, "site_key")) setValue(form, "site_key", appKey);
+        setValue(form, "production_hostname", prodHost);
+        setValue(form, "preview_hostname", previewHost);
+        setValue(form, "production_url", prodUrl);
+        setValue(form, "preview_url", previewUrl);
+        setValue(form, "app_auth_slug_production", appKey);
+        setValue(form, "app_auth_slug_preview", `${appKey}-preview`);
+        setValue(form, "terraform_workspace_production", appKey);
+        setValue(form, "terraform_workspace_preview", `${appKey}-preview`);
+        setValue(form, "production_cache_refresh_url", buildPlatformCacheRefreshUrl(prodUrl));
+        setValue(form, "preview_cache_refresh_url", buildPlatformCacheRefreshUrl(previewUrl));
+      };
+
+      form.querySelector<HTMLButtonElement>("[data-derive]")?.addEventListener("click", () => {
+        deriveValues();
+      });
+      form.querySelector<HTMLInputElement>("input[name='app_key']")?.addEventListener("blur", () => {
+        if (!isEditingApp) {
+          deriveValues();
+        }
+      });
+      form.querySelector<HTMLButtonElement>("[data-clear]")?.addEventListener("click", () => {
+        editingPlatformAppId = null;
+        render();
+      });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void upsertPlatformAppFromForm(form);
+      });
+    });
+  }
+
+  function createPlatformOrganizationForm(activeOrganization: PlatformOrganization | null): HTMLElement {
+    const draftSettings = activeOrganization?.settings_json ?? getDefaultPlatformOrganizationSettings();
+    return createElement("form", (form) => {
+      form.className = "form-card organization-config-form";
+      form.innerHTML = `
+        <div class="section-title-wrap">
+          <h3>Organization config</h3>
+          <p class="section-muted">Store non-secret shell template and Terraform defaults for app creation.</p>
+        </div>
+        <div class="grid-two">
+          <label>Organization key<input name="organization_key" required placeholder="suncoast" /></label>
+          <label>Name<input name="name" required placeholder="Suncoast Systems" /></label>
+          <label>Status<input name="status" placeholder="active" /></label>
+          <label>Default domain<input name="default_domain" required placeholder="suncoast.systems" /></label>
+          <label>Default realm<select name="default_keycloak_realm"></select></label>
+          <label>Default cloud<input name="default_cloud_provider" required placeholder="cloudflare" /></label>
+        </div>
+        <label>Description<textarea name="description" rows="2"></textarea></label>
+        <label>Settings JSON<textarea name="settings_json" rows="8" spellcheck="false"></textarea></label>
+        <div class="inline-actions form-actions">
+          <button type="submit">${activeOrganization ? "Save config" : "Create config"}</button>
+          <button class="secondary" type="button" data-new-org>New config</button>
+        </div>
+      `;
+
+      fillPlatformSelect(
+        form,
+        "default_keycloak_realm",
+        PLATFORM_REALMS,
+        activeOrganization?.default_keycloak_realm ?? "external",
+      );
+      setValue(form, "organization_key", activeOrganization?.organization_key ?? "suncoast");
+      setValue(form, "name", activeOrganization?.name ?? "Suncoast Systems");
+      setValue(form, "status", activeOrganization?.status ?? "active");
+      setValue(form, "default_domain", activeOrganization?.default_domain ?? platformManagementConfig.defaultDomain);
+      setValue(form, "default_cloud_provider", activeOrganization?.default_cloud_provider ?? platformManagementConfig.defaultCloudProvider);
+      setValue(form, "description", activeOrganization?.description ?? "");
+      setValue(form, "settings_json", formatJsonForForm(draftSettings));
+
+      form.querySelector<HTMLButtonElement>("[data-new-org]")?.addEventListener("click", () => {
+        editingPlatformOrganizationId = null;
+        render();
+      });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void upsertPlatformOrganizationFromForm(form);
+      });
+    });
+  }
+
+  function createPlatformOperationsPanel(): HTMLElement {
+    return createElement("article", (panel) => {
+      panel.className = "record-card organization-operations";
+      panel.append(
+        createElement("div", (header) => {
+          header.className = "section-title-wrap section-title-wrap--inline";
+          header.append(
+            createElement("div", (copy) => {
+              copy.append(
+                createElement("h3", (h3) => {
+                  h3.textContent = "Recent operations";
+                }),
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = "Queued records are consumed by the Kubernetes platform deploy worker.";
+                }),
+              );
+            }),
+          );
+        }),
+      );
+
+      if (platformAppOperations.length === 0) {
+        panel.append(
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = "No platform operations have been recorded yet.";
+          }),
+        );
+        return panel;
+      }
+
+      panel.append(
+        createElement("div", (list) => {
+          list.className = "organization-operation-list";
+          for (const operation of platformAppOperations.slice(0, 12)) {
+            list.append(
+              createElement("article", (card) => {
+                card.className = "record-card organization-operation-card";
+                card.append(
+                  createElement("div", (top) => {
+                    top.className = "record-card__top";
+                    top.append(
+                      createElement("h4", (h4) => {
+                        h4.textContent = `${operation.operation_type} | ${operation.app_label || operation.app_id}`;
+                      }),
+                      createPlatformChip(
+                        operation.status,
+                        operation.status === "succeeded" ? "success" : operation.status === "failed" ? "error" : "warning",
+                      ),
+                    );
+                  }),
+                  createElement("div", (meta) => {
+                    meta.className = "record-meta";
+                    meta.append(
+                      createElement("p", (p) => {
+                        p.textContent = `Provider: ${operation.execution_provider} | Workspace: ${operation.terraform_workspace || "-"}`;
+                      }),
+                      createElement("p", (p) => {
+                        p.textContent = `Requested ${formatStamp(operation.requested_at)}`;
+                      }),
+                      createElement("p", (p) => {
+                        p.textContent = operation.error_message || operation.log_excerpt || operation.terraform_run_url || "No result yet.";
+                      }),
+                    );
+                  }),
+                );
+              }),
+            );
+          }
+        }),
+      );
+    });
+  }
+
+  function fillPlatformSelect(form: HTMLFormElement, name: string, values: string[], selected: string): void {
+    const select = form.querySelector<HTMLSelectElement>(`select[name='${name}']`);
+    if (!select) {
+      return;
+    }
+    for (const value of values) {
+      select.append(
+        createElement("option", (option) => {
+          option.value = value;
+          option.textContent = value.replace(/_/g, " ");
+          option.selected = value === selected;
+        }),
+      );
+    }
+  }
 }
 
 function createFunctionPlaceholder(view: Exclude<ViewId, "overview" | "auth-gateways" | "mfe-management">): HTMLElement {
@@ -12394,11 +14003,12 @@ function createContent(): HTMLElement {
       return createAuthGatewayPage();
     case "mfe-management":
       return createMfeManagementPage();
+    case "deployments":
+      return createPlatformManagementPage();
     case "overview":
       return createOverviewPage();
     case "settings":
     case "analytics":
-    case "deployments":
     case "templates":
     case "roles":
     case "tokens":
@@ -12639,6 +14249,7 @@ export function mountInternalOperationsMfe(
   setVmStatsConfigFromProps(rawProps);
   setRuntimeStatusConfigFromProps(rawProps);
   setCloudBillingConfigFromProps(rawProps);
+  setPlatformManagementConfigFromProps(rawProps);
   render();
   maybeLoadDataForActiveView(state.activeView);
   return {
@@ -12665,6 +14276,7 @@ export function mountInternalOperationsMfe(
       persistVmStatsConfig();
       persistRuntimeStatusConfig();
       persistCloudBillingConfig();
+      persistPlatformManagementConfig();
       if (runtimeProfileListener && typeof window !== "undefined") {
         runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
         if (runtimeProfileListenerCount === 0) {

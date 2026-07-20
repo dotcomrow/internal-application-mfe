@@ -1956,6 +1956,56 @@ button:disabled {
   }
 }`,
 
+  organizationManagement: `.organization-management-page {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: 0;
+}
+.organization-summary {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.organization-management-grid {
+  align-items: start;
+}
+.organization-app-list,
+.organization-forms,
+.organization-operations {
+  min-width: 0;
+}
+.organization-app-list__items,
+.organization-forms,
+.organization-operation-list {
+  display: grid;
+  gap: 0.6rem;
+}
+.organization-app-list__items {
+  max-height: min(58rem, calc(100svh - 18rem));
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+.organization-app-actions {
+  margin-top: 0.55rem;
+}
+.organization-app-form textarea,
+.organization-config-form textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+}
+.organization-operation-list {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+.organization-operation-card {
+  padding: 0.65rem;
+}
+.organization-error {
+  border: 1px solid color-mix(in srgb, var(--app-error), var(--app-border) 55%);
+  border-radius: 8px;
+  color: var(--app-error);
+  padding: 0.65rem;
+  background: color-mix(in srgb, var(--app-error), transparent 92%);
+}`,
+
   dialogs: `.publish-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2371,6 +2421,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_ORDER: Array<keyof typeof INTERNAL_OPE
   "cloudBilling",
   "systemStatus",
   "moduleManagement",
+  "organizationManagement",
   "dialogs",
   "forms",
   "feedback",
