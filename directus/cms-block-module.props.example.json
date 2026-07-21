@@ -51,6 +51,13 @@
   "cloudBilling": {
     "baseUrl": "/cloud-billing",
     "summaryPath": "/billing/summary",
+    "graphqlEndpoint": "/graphql",
+    "hasuraActionName": "",
+    "hasuraActionCandidates": [
+      "gravitee_cloud_billing_api_hasurafetchcloudbilling",
+      "gravitee_cloud_billing_api_getbillingsummary",
+      "gravitee_cloud_billing_api_listbillingservices"
+    ],
     "services": [],
     "currency": "USD",
     "lookbackDays": 31,
@@ -58,7 +65,7 @@
     "allowLocalFallback": true
   },
   "platformManagement": {
-    "graphqlEndpoint": "/directus/graphql",
+    "graphqlEndpoint": "/graphql",
     "defaultDomain": "suncoast.systems",
     "defaultCloudProvider": "cloudflare",
     "defaultDeploymentStrategy": "terraform_cloud",

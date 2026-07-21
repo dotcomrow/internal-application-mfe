@@ -556,6 +556,9 @@ interface RuntimeStatusServiceConfig {
 interface CloudBillingServiceConfig {
   baseUrl: string;
   summaryPath: string;
+  graphqlEndpoint: string;
+  hasuraActionName: string;
+  hasuraActionCandidates: string[];
   services: string[];
   currency: string;
   lookbackDays: number;
@@ -817,7 +820,14 @@ const DEFAULT_RUNTIME_STATUS_ACTION_CANDIDATES = [
   "gravitee_runtime_status_api_hasura_actions_runtime_status_post",
   "runtime_status",
 ];
+const DEFAULT_CLOUD_BILLING_ACTION_CANDIDATES = [
+  "gravitee_cloud_billing_api_hasurafetchcloudbilling",
+  "gravitee_cloud_billing_api_getbillingsummary",
+  "gravitee_cloud_billing_api_listbillingservices",
+];
 const RUNTIME_STATUS_GRAPHQL_MUTATION_FIELD = "runtimeStatusAction";
+const CLOUD_BILLING_GRAPHQL_MUTATION_FIELD = "cloudBillingAction";
+const PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD = "platformManagementAction";
 const VM_STATS_GRAPHQL_FIELD_NOT_FOUND_PATTERN =
   /field '([^']+)' not found in type:\s*'mutation_root'/i;
 const VM_STATS_ACTION_DISCOVERY_COOLDOWN_MS = 60_000;
@@ -855,11 +865,22 @@ const PLATFORM_DEPLOYMENT_STRATEGIES: PlatformDeploymentStrategy[] = ["terraform
 const PLATFORM_OPERATION_TYPES: PlatformOperationType[] = ["create", "update", "redeploy", "delete", "destroy"];
 const PLATFORM_OPERATION_STATUSES: PlatformOperationStatus[] = ["queued", "running", "succeeded", "failed", "canceled"];
 const DEFAULT_PLATFORM_DOMAIN = "suncoast.systems";
-const DEFAULT_PLATFORM_GRAPHQL_ENDPOINT = "/directus/graphql";
+const DEFAULT_PLATFORM_GRAPHQL_ENDPOINT = SHELL_GRAPHQL_ENDPOINT_FALLBACK;
 const DEFAULT_PLATFORM_TEMPLATE_REPO = "https://github.com/dotcomrow/cloudflare-shell-template-app.git";
 const DEFAULT_PLATFORM_TEMPLATE_REF = "main";
 const DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN = "{app}.{domain}";
 const DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN = "{app}-preview.{domain}";
+const PLATFORM_DIRECTUS_ACTIONS = {
+  readOrganizations: "gravitee_directus_api_readitemsplatformorganizations",
+  createOrganization: "gravitee_directus_api_createitemsplatformorganizations",
+  updateOrganization: "gravitee_directus_api_updatesingleitemsplatformorganizations",
+  readApps: "gravitee_directus_api_readitemsplatformapps",
+  createApp: "gravitee_directus_api_createitemsplatformapps",
+  updateApp: "gravitee_directus_api_updatesingleitemsplatformapps",
+  deleteApp: "gravitee_directus_api_deletesingleitemsplatformapps",
+  readOperations: "gravitee_directus_api_readitemsplatformappoperations",
+  createOperation: "gravitee_directus_api_createitemsplatformappoperations",
+} as const;
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
@@ -893,6 +914,9 @@ const DEFAULT_RUNTIME_STATUS_CONFIG: RuntimeStatusServiceConfig = {
 const DEFAULT_CLOUD_BILLING_CONFIG: CloudBillingServiceConfig = {
   baseUrl: DEFAULT_CLOUD_BILLING_BASE_URL,
   summaryPath: DEFAULT_CLOUD_BILLING_SUMMARY_PATH,
+  graphqlEndpoint: SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+  hasuraActionName: "",
+  hasuraActionCandidates: [...DEFAULT_CLOUD_BILLING_ACTION_CANDIDATES],
   services: [],
   currency: "USD",
   lookbackDays: DEFAULT_CLOUD_BILLING_LOOKBACK_DAYS,
@@ -914,8 +938,10 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
 
 let discoveredVmStatsHasuraActionName: string | null = null;
 let discoveredRuntimeStatusHasuraActionName: string | null = null;
+let discoveredCloudBillingHasuraActionName: string | null = null;
 let runtimeStatusActionDiscoveryAttemptMs = 0;
 let vmStatsActionDiscoveryAttemptMs = 0;
+let cloudBillingActionDiscoveryAttemptMs = 0;
 let vmStatsGraphqlActionUnavailable = false;
 let vmStatsHasuraExchangeTokenCache: {
   sourceToken: string;
@@ -1630,6 +1656,13 @@ function parseCloudBillingConfigFromSource(
     asString(parsed.summaryPath, asString(parsed.summary_path, defaults.summaryPath)),
     defaults.summaryPath,
   );
+  const rawCandidates = asStringList(parsed.hasuraActionCandidates ?? parsed.hasura_action_candidates);
+  const hasuraActionCandidates = dedupePreserveOrder(rawCandidates.length > 0
+    ? [
+      ...rawCandidates.map((candidate) => normalizeGraphQLActionName(candidate, candidate)),
+      ...defaults.hasuraActionCandidates,
+    ]
+    : [...defaults.hasuraActionCandidates]);
   const rawServices =
     parsed.services ??
     parsed.serviceIds ??
@@ -1642,6 +1675,14 @@ function parseCloudBillingConfigFromSource(
   return {
     baseUrl: baseUrl || defaults.baseUrl,
     summaryPath,
+    graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
+    hasuraActionName: normalizeGraphQLActionName(
+      asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
+      defaults.hasuraActionName,
+    ),
+    hasuraActionCandidates: hasuraActionCandidates.length > 0
+      ? hasuraActionCandidates
+      : [...defaults.hasuraActionCandidates],
     services: normalizeCloudBillingServices(rawServices),
     currency: normalizeCloudBillingCurrency(parsed.currency, defaults.currency),
     lookbackDays: Math.max(
@@ -7348,6 +7389,9 @@ function persistCloudBillingConfig(): void {
     JSON.stringify({
       baseUrl: cloudBillingConfig.baseUrl,
       summaryPath: cloudBillingConfig.summaryPath,
+      graphqlEndpoint: cloudBillingConfig.graphqlEndpoint,
+      hasuraActionName: cloudBillingConfig.hasuraActionName,
+      hasuraActionCandidates: cloudBillingConfig.hasuraActionCandidates,
       services: cloudBillingConfig.services,
       currency: cloudBillingConfig.currency,
       lookbackDays: cloudBillingConfig.lookbackDays,
@@ -7541,6 +7585,9 @@ function setCloudBillingConfigFromProps(rawProps: unknown): void {
   const hasQueryShapeChanged =
     nextConfig.baseUrl !== cloudBillingConfig.baseUrl ||
     nextConfig.summaryPath !== cloudBillingConfig.summaryPath ||
+    nextConfig.graphqlEndpoint !== cloudBillingConfig.graphqlEndpoint ||
+    nextConfig.hasuraActionName !== cloudBillingConfig.hasuraActionName ||
+    !hasSameStringList(nextConfig.hasuraActionCandidates, cloudBillingConfig.hasuraActionCandidates) ||
     !hasSameStringList(nextConfig.services, cloudBillingConfig.services) ||
     nextConfig.currency !== cloudBillingConfig.currency ||
     nextConfig.lookbackDays !== cloudBillingConfig.lookbackDays;
@@ -7548,6 +7595,8 @@ function setCloudBillingConfigFromProps(rawProps: unknown): void {
   if (hasQueryShapeChanged) {
     cloudBillingLoaded = false;
     cloudBillingSummary = null;
+    discoveredCloudBillingHasuraActionName = null;
+    cloudBillingActionDiscoveryAttemptMs = 0;
   }
   persistCloudBillingConfig();
 }
@@ -7848,27 +7897,6 @@ function buildAuthGatewayUrl(path: string, params?: URLSearchParams): string {
   return new URL(appendQueryToPath(normalizedPath, params), base).toString();
 }
 
-function normalizeCloudBillingBaseUrl(): string {
-  const configured = sanitizeConfiguredBaseUrl(cloudBillingConfig.baseUrl);
-  return configured || DEFAULT_CLOUD_BILLING_BASE_URL;
-}
-
-function buildCloudBillingUrl(path: string, params?: URLSearchParams): string {
-  const base = normalizeCloudBillingBaseUrl();
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const query = params && params.toString().length > 0 ? `?${params.toString()}` : "";
-
-  if (/^https?:\/\//i.test(base)) {
-    return new URL(`${normalizedPath}${query}`, base).toString();
-  }
-
-  if (base.startsWith("/")) {
-    return `${base}${normalizedPath}${query}`;
-  }
-
-  return `${window.location.origin}/${base.replace(/^\/+|\/+$/g, "")}${normalizedPath}${query}`;
-}
-
 function buildAuthHeaders(token?: string): HeadersInit {
   const headers: Record<string, string> = { accept: "application/json" };
   const authToken = typeof token === "string" ? token : readShellAuthToken();
@@ -7958,12 +7986,62 @@ async function requestAuthGatewayJson<T>(path: string, init: RequestInit = {}): 
   return payload as T;
 }
 
-async function requestCloudBillingJson<T>(path: string, params?: URLSearchParams, init: RequestInit = {}): Promise<T> {
-  const token = await readShellAuthTokenWithRetry();
-  const headers = new Headers(buildAuthHeaders(token));
-  if (init.headers) {
-    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
+function resolveCloudBillingGraphQLEndpoint(): string {
+  const runtimeGraphqlEndpoint = readShellGraphqlEndpoint();
+  return normalizeGraphQLEndpoint(
+    runtimeGraphqlEndpoint || cloudBillingConfig.graphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+  );
+}
+
+function getCloudBillingActionNameCandidates(): string[] {
+  const configuredName = normalizeGraphQLActionName(cloudBillingConfig.hasuraActionName, "");
+  const configuredCandidates = dedupePreserveOrder(
+    asStringList(cloudBillingConfig.hasuraActionCandidates)
+      .map((candidate) => normalizeGraphQLActionName(candidate, candidate))
+      .filter((candidate) => candidate.length > 0),
+  );
+  return dedupePreserveOrder([
+    ...(discoveredCloudBillingHasuraActionName ? [discoveredCloudBillingHasuraActionName] : []),
+    ...(configuredName ? [configuredName] : []),
+    ...configuredCandidates,
+    ...DEFAULT_CLOUD_BILLING_ACTION_CANDIDATES,
+  ]);
+}
+
+function scoreCloudBillingActionCandidate(name: string): number {
+  const normalized = name.toLowerCase();
+  let score = 0;
+  if (normalized.includes("billing")) {
+    score += 100;
   }
+  if (normalized.includes("hasurafetch")) {
+    score += 80;
+  }
+  if (normalized.includes("summary")) {
+    score += 50;
+  }
+  if (normalized.includes("cloud")) {
+    score += 20;
+  }
+  return score;
+}
+
+function buildCloudBillingActionInput(actionName: string, input: Record<string, unknown>): Record<string, unknown> {
+  const normalized = actionName.toLowerCase();
+  if (normalized.includes("getbillingsummary")) {
+    return { query: input };
+  }
+  return { body: { input } };
+}
+
+async function requestCloudBillingGraphql<TData>(
+  query: string,
+  variables: Record<string, unknown> = {},
+): Promise<GraphQLEnvelope<TData>> {
+  const token = await resolvePlatformGraphqlAuthToken();
+  const headers = new Headers(buildAuthHeaders(token));
+  headers.set("content-type", "application/json");
+  headers.set("accept", "application/json");
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => {
@@ -7971,24 +8049,25 @@ async function requestCloudBillingJson<T>(path: string, params?: URLSearchParams
   }, cloudBillingConfig.requestTimeoutMs);
 
   try {
-    const response = await fetch(buildCloudBillingUrl(path, params), {
-      ...init,
+    const response = await fetch(resolveCloudBillingGraphQLEndpoint(), {
+      method: "POST",
       credentials: "omit",
       headers,
+      body: JSON.stringify({ query, variables }),
       signal: controller.signal,
     });
     const text = await response.text();
     const payload = parseJsonPayload(text);
     if (payload === null) {
-      throw createHttpError(response.status, `Billing request failed with non-JSON response (${response.status}).`);
+      throw createHttpError(response.status, `Hasura GraphQL returned a non-JSON response (${response.status}).`);
     }
     if (!response.ok) {
-      throw createHttpError(response.status, extractErrorMessage(payload, `Billing request failed (${response.status}).`));
+      throw createHttpError(response.status, extractErrorMessage(payload, `Hasura GraphQL failed (${response.status}).`));
     }
-    return payload as T;
+    return payload as GraphQLEnvelope<TData>;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw createHttpError(408, `Billing request timed out after ${cloudBillingConfig.requestTimeoutMs}ms.`);
+      throw createHttpError(408, `Hasura GraphQL timed out after ${cloudBillingConfig.requestTimeoutMs}ms.`);
     }
     throw error;
   } finally {
@@ -7996,88 +8075,94 @@ async function requestCloudBillingJson<T>(path: string, params?: URLSearchParams
   }
 }
 
-const PLATFORM_ORGANIZATION_GRAPHQL_FIELDS = `
-  id
-  organization_key
-  name
-  status
-  description
-  default_domain
-  default_keycloak_realm
-  default_cloud_provider
-  settings_json
-  date_created
-  date_updated
-`;
-
-const PLATFORM_APP_GRAPHQL_FIELDS = `
-  id
-  organization_id {
-    id
-    organization_key
-    name
+async function discoverCloudBillingActionName(): Promise<string | null> {
+  if (discoveredCloudBillingHasuraActionName) {
+    return discoveredCloudBillingHasuraActionName;
   }
-  app_key
-  display_name
-  status
-  site_key
-  keycloak_realm
-  cloud_provider
-  deployment_strategy
-  deployment_status
-  domain
-  production_hostname
-  preview_hostname
-  production_url
-  preview_url
-  cache_refresh_enabled
-  production_cache_refresh_url
-  preview_cache_refresh_url
-  app_auth_slug_production
-  app_auth_slug_preview
-  terraform_workspace_production
-  terraform_workspace_preview
-  terraform_project
-  template_source_repo
-  template_ref
-  template_commit_sha
-  last_deployed_at
-  last_error
-  config_json
-  date_created
-  date_updated
-`;
 
-const PLATFORM_OPERATION_GRAPHQL_FIELDS = `
-  id
-  app_id {
-    id
-    app_key
-    display_name
-    keycloak_realm
+  const now = Date.now();
+  if (now - cloudBillingActionDiscoveryAttemptMs < VM_STATS_ACTION_DISCOVERY_COOLDOWN_MS) {
+    return null;
   }
-  operation_type
-  status
-  execution_provider
-  requested_at
-  started_at
-  finished_at
-  terraform_workspace
-  terraform_run_id
-  terraform_run_url
-  input_json
-  result_json
-  error_message
-  log_excerpt
-  date_created
-  date_updated
-`;
+  cloudBillingActionDiscoveryAttemptMs = now;
 
-type PlatformManagementQueryData = {
-  platform_organizations?: unknown[];
-  platform_apps?: unknown[];
-  platform_app_operations?: unknown[];
-};
+  let introspectionPayload: GraphQLEnvelope<GraphQLIntrospectionPayload["data"]>;
+  try {
+    introspectionPayload = await requestCloudBillingGraphql<GraphQLIntrospectionPayload["data"]>(
+      "query DiscoverMutationFields { __schema { mutationType { fields { name } } } }",
+    );
+  } catch {
+    return null;
+  }
+
+  const fields = (
+    introspectionPayload.data?.__schema?.mutationType?.fields ?? []
+  ).map((field) => (field?.name ?? "").trim())
+    .filter((name) => name.length > 0)
+    .filter((name) => VM_STATS_GRAPHQL_IDENTIFIER_PATTERN.test(name));
+  const best = fields
+    .map((name) => ({ name, score: scoreCloudBillingActionCandidate(name) }))
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name))
+    .find((entry) => entry.score > 0);
+
+  discoveredCloudBillingHasuraActionName = best?.name ?? null;
+  return discoveredCloudBillingHasuraActionName;
+}
+
+async function requestCloudBillingAction<TData>(input: Record<string, unknown>): Promise<TData> {
+  const actionCandidates = getCloudBillingActionNameCandidates();
+  let lastErrorMessage = "Cloud billing Hasura action request failed.";
+  let missingFieldErrorSeen = false;
+
+  for (const actionName of actionCandidates) {
+    try {
+      const responsePayload = await requestCloudBillingGraphql<Record<string, unknown>>(
+        `mutation CloudBillingAction($input: json!) { ${CLOUD_BILLING_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input) }`,
+        { input: buildCloudBillingActionInput(actionName, input) },
+      );
+
+      if (Array.isArray(responsePayload.errors) && responsePayload.errors.length > 0) {
+        const message = responsePayload.errors
+          .map((entry) => asString(entry?.message))
+          .find(Boolean) || "GraphQL action returned an unknown error.";
+        lastErrorMessage = message;
+        if (isVmStatsActionMissingFieldError(message, actionName) || isVmStatsActionMissingFieldError(message, CLOUD_BILLING_GRAPHQL_MUTATION_FIELD)) {
+          missingFieldErrorSeen = true;
+          continue;
+        }
+        throw new Error(message);
+      }
+
+      const actionResult = responsePayload.data?.[CLOUD_BILLING_GRAPHQL_MUTATION_FIELD];
+      if (!actionResult) {
+        lastErrorMessage = `GraphQL response for ${actionName} did not return ${CLOUD_BILLING_GRAPHQL_MUTATION_FIELD}.`;
+        missingFieldErrorSeen = true;
+        continue;
+      }
+
+      discoveredCloudBillingHasuraActionName = actionName;
+      return actionResult as TData;
+    } catch (error) {
+      if (error instanceof Error) {
+        lastErrorMessage = error.message;
+      }
+      if (isVmStatsActionMissingFieldError(lastErrorMessage, actionName)) {
+        missingFieldErrorSeen = true;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (missingFieldErrorSeen) {
+    const discoveredName = await discoverCloudBillingActionName();
+    if (discoveredName && !actionCandidates.includes(discoveredName)) {
+      return requestCloudBillingAction<TData>(input);
+    }
+  }
+
+  throw new Error(lastErrorMessage);
+}
 
 const PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS = [
   "platform_organizations",
@@ -8085,13 +8170,89 @@ const PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS = [
   "platform_app_operations",
 ];
 
+type PlatformDirectusListResponse = {
+  data?: unknown[];
+};
+
+type PlatformDirectusItemResponse = {
+  data?: unknown;
+};
+
+const PLATFORM_ORGANIZATION_DIRECTUS_FIELDS = [
+  "id",
+  "organization_key",
+  "name",
+  "status",
+  "description",
+  "default_domain",
+  "default_keycloak_realm",
+  "default_cloud_provider",
+  "settings_json",
+  "date_created",
+  "date_updated",
+].join(",");
+
+const PLATFORM_APP_DIRECTUS_FIELDS = [
+  "id",
+  "organization_id.id",
+  "organization_id.organization_key",
+  "organization_id.name",
+  "app_key",
+  "display_name",
+  "status",
+  "site_key",
+  "keycloak_realm",
+  "cloud_provider",
+  "deployment_strategy",
+  "deployment_status",
+  "domain",
+  "production_hostname",
+  "preview_hostname",
+  "production_url",
+  "preview_url",
+  "cache_refresh_enabled",
+  "production_cache_refresh_url",
+  "preview_cache_refresh_url",
+  "app_auth_slug_production",
+  "app_auth_slug_preview",
+  "terraform_workspace_production",
+  "terraform_workspace_preview",
+  "terraform_project",
+  "template_source_repo",
+  "template_ref",
+  "template_commit_sha",
+  "last_deployed_at",
+  "last_error",
+  "config_json",
+  "date_created",
+  "date_updated",
+].join(",");
+
+const PLATFORM_OPERATION_DIRECTUS_FIELDS = [
+  "id",
+  "app_id.id",
+  "app_id.app_key",
+  "app_id.display_name",
+  "app_id.keycloak_realm",
+  "operation_type",
+  "status",
+  "execution_provider",
+  "requested_at",
+  "started_at",
+  "finished_at",
+  "terraform_workspace",
+  "terraform_run_id",
+  "terraform_run_url",
+  "input_json",
+  "result_json",
+  "error_message",
+  "log_excerpt",
+  "date_created",
+  "date_updated",
+].join(",");
+
 function resolvePlatformGraphQLEndpoint(): string {
-  const configuredGraphqlEndpoint = platformManagementConfig.graphqlEndpoint;
-  return normalizeGraphQLEndpoint(
-    configuredGraphqlEndpoint && configuredGraphqlEndpoint !== SHELL_GRAPHQL_ENDPOINT_FALLBACK
-      ? configuredGraphqlEndpoint
-      : DEFAULT_PLATFORM_GRAPHQL_ENDPOINT,
-  );
+  return normalizeGraphQLEndpoint(platformManagementConfig.graphqlEndpoint || DEFAULT_PLATFORM_GRAPHQL_ENDPOINT);
 }
 
 async function requestPlatformGraphql<TData>(
@@ -8119,10 +8280,10 @@ async function requestPlatformGraphql<TData>(
     const text = await response.text();
     const payload = parseJsonPayload(text);
     if (payload === null) {
-      throw createHttpError(response.status, `Directus GraphQL returned a non-JSON response (${response.status}).`);
+      throw createHttpError(response.status, `Hasura GraphQL returned a non-JSON response (${response.status}).`);
     }
     if (!response.ok) {
-      throw createHttpError(response.status, extractErrorMessage(payload, `Directus GraphQL failed (${response.status}).`));
+      throw createHttpError(response.status, extractErrorMessage(payload, `Hasura GraphQL failed (${response.status}).`));
     }
 
     const envelope = payload as GraphQLEnvelope<TData>;
@@ -8130,15 +8291,15 @@ async function requestPlatformGraphql<TData>(
       const messages = envelope.errors
         .map((entry) => asString(entry?.message))
         .filter(Boolean);
-      throw new Error(messages.join("; ") || "Directus GraphQL returned an error.");
+      throw new Error(messages.join("; ") || "Hasura GraphQL returned an error.");
     }
     if (!envelope.data) {
-      throw new Error("Directus GraphQL response did not include data.");
+      throw new Error("Hasura GraphQL response did not include data.");
     }
     return envelope.data;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw createHttpError(408, `Directus GraphQL timed out after ${platformManagementConfig.requestTimeoutMs}ms.`);
+      throw createHttpError(408, `Hasura GraphQL timed out after ${platformManagementConfig.requestTimeoutMs}ms.`);
     }
     throw error;
   } finally {
@@ -8146,11 +8307,39 @@ async function requestPlatformGraphql<TData>(
   }
 }
 
+async function requestPlatformAction<TData>(
+  actionName: string,
+  input: Record<string, unknown> = {},
+): Promise<TData> {
+  const data = await requestPlatformGraphql<Record<string, unknown>>(
+    `
+    mutation PlatformManagementAction($input: json!) {
+      ${PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input)
+    }
+    `,
+    { input },
+  );
+  const payload = data[PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD];
+  if (payload === undefined || payload === null) {
+    throw new Error(`Hasura action ${actionName} returned an empty response.`);
+  }
+  return payload as TData;
+}
+
+function platformDirectusArray(payload: unknown): unknown[] {
+  const record = asRecord(payload);
+  return asArray(record?.data ?? payload);
+}
+
+function platformDirectusItem(payload: unknown): unknown {
+  return asRecord(payload)?.data ?? payload;
+}
+
 function formatPlatformManagementError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : fallback;
   const missingRootField = message.match(/field '([^']+)' not found in type:\s*'[^']*root'/i)?.[1] ?? "";
   if (missingRootField && PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS.some((collection) => missingRootField.includes(collection))) {
-    return `The platform management GraphQL endpoint is not exposing '${missingRootField}'. Use platformManagement.graphqlEndpoint='${DEFAULT_PLATFORM_GRAPHQL_ENDPOINT}' and deploy the k8s-cms postschema reconcile so platform registry collections and cms-site-internal permissions are applied.`;
+    return `The platform management view must use Hasura actions for Directus platform registry access; '${missingRootField}' is not a Hasura root field.`;
   }
   return message || fallback;
 }
@@ -8265,32 +8454,36 @@ async function loadPlatformManagement(force = false): Promise<void> {
 
   platformManagementLoading = true;
   platformManagementError = null;
-  setToast("Loading organization apps from Directus...", "info");
+  setToast("Loading organization apps through Hasura...", "info");
   render();
 
   try {
-    const data = await requestPlatformGraphql<PlatformManagementQueryData>(
-      `
-      query PlatformManagement($appLimit: Int!, $operationLimit: Int!) {
-        platform_organizations(sort: ["organization_key"], limit: 100) {
-          ${PLATFORM_ORGANIZATION_GRAPHQL_FIELDS}
-        }
-        platform_apps(sort: ["keycloak_realm", "app_key"], limit: $appLimit) {
-          ${PLATFORM_APP_GRAPHQL_FIELDS}
-        }
-        platform_app_operations(sort: ["-date_created"], limit: $operationLimit) {
-          ${PLATFORM_OPERATION_GRAPHQL_FIELDS}
-        }
-      }
-      `,
-      {
-        appLimit: PLATFORM_APP_LIST_LIMIT,
-        operationLimit: PLATFORM_OPERATION_LIST_LIMIT,
-      },
-    );
-    platformOrganizations = asArray(data.platform_organizations).map(normalizePlatformOrganization);
-    platformApps = asArray(data.platform_apps).map(normalizePlatformApp);
-    platformAppOperations = asArray(data.platform_app_operations).map(normalizePlatformOperation);
+    const [organizationsPayload, appsPayload, operationsPayload] = await Promise.all([
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOrganizations, {
+        query: {
+          fields: PLATFORM_ORGANIZATION_DIRECTUS_FIELDS,
+          sort: "organization_key",
+          limit: 100,
+        },
+      }),
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readApps, {
+        query: {
+          fields: PLATFORM_APP_DIRECTUS_FIELDS,
+          sort: "keycloak_realm,app_key",
+          limit: PLATFORM_APP_LIST_LIMIT,
+        },
+      }),
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
+        query: {
+          fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
+          sort: "-date_created",
+          limit: PLATFORM_OPERATION_LIST_LIMIT,
+        },
+      }),
+    ]);
+    platformOrganizations = platformDirectusArray(organizationsPayload).map(normalizePlatformOrganization);
+    platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
+    platformAppOperations = platformDirectusArray(operationsPayload).map(normalizePlatformOperation);
     platformManagementLoaded = true;
 
     if (editingPlatformOrganizationId && !platformOrganizations.some((org) => org.id === editingPlatformOrganizationId)) {
@@ -8502,28 +8695,15 @@ async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promis
     };
 
     if (activeOrganization?.id) {
-      await requestPlatformGraphql(
-        `
-        mutation UpdatePlatformOrganization($id: ID!, $data: update_platform_organizations_input!) {
-          update_platform_organizations_item(id: $id, data: $data) {
-            ${PLATFORM_ORGANIZATION_GRAPHQL_FIELDS}
-          }
-        }
-        `,
-        { id: activeOrganization.id, data: payload },
-      );
+      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateOrganization, {
+        path: { id: activeOrganization.id },
+        body: payload,
+      });
       setToast(`Updated organization ${payload.organization_key}.`, "success");
     } else {
-      await requestPlatformGraphql(
-        `
-        mutation CreatePlatformOrganization($data: create_platform_organizations_input!) {
-          create_platform_organizations_item(data: $data) {
-            ${PLATFORM_ORGANIZATION_GRAPHQL_FIELDS}
-          }
-        }
-        `,
-        { data: { id: createUuid(), ...payload } },
-      );
+      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createOrganization, {
+        body: { id: createUuid(), ...payload },
+      });
       setToast(`Created organization ${payload.organization_key}.`, "success");
     }
 
@@ -8535,6 +8715,7 @@ async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promis
 
 async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
   const existing = getEditingPlatformApp();
+  const organization = getSelectedPlatformOrganization();
   try {
     const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
     const domain = getValue(form, "domain") || platformManagementConfig.defaultDomain;
@@ -8547,6 +8728,7 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
     const productionUrl = getValue(form, "production_url") || (productionHostname ? `https://${productionHostname}` : "");
     const previewUrl = getValue(form, "preview_url") || (previewHostname ? `https://${previewHostname}` : "");
     const payload = stripEmptyPlatformValues({
+      organization_id: organization?.id ?? existing?.organization_id ?? null,
       app_key: appKey,
       display_name: getValue(form, "display_name") || appKey,
       status: normalizePlatformAppStatus(getValue(form, "status")),
@@ -8579,28 +8761,15 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
     });
 
     if (existing?.id) {
-      await requestPlatformGraphql(
-        `
-        mutation UpdatePlatformApp($id: ID!, $data: update_platform_apps_input!) {
-          update_platform_apps_item(id: $id, data: $data) {
-            ${PLATFORM_APP_GRAPHQL_FIELDS}
-          }
-        }
-        `,
-        { id: existing.id, data: payload },
-      );
+      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateApp, {
+        path: { id: existing.id },
+        body: payload,
+      });
       setToast(`Updated app ${appKey}.`, "success");
     } else {
-      await requestPlatformGraphql(
-        `
-        mutation CreatePlatformApp($data: create_platform_apps_input!) {
-          create_platform_apps_item(data: $data) {
-            ${PLATFORM_APP_GRAPHQL_FIELDS}
-          }
-        }
-        `,
-        { data: { id: createUuid(), ...payload } },
-      );
+      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createApp, {
+        body: { id: createUuid(), ...payload },
+      });
       setToast(`Created app ${appKey}.`, "success");
     }
 
@@ -8611,16 +8780,10 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
 }
 
 async function patchPlatformApp(appId: string, data: Record<string, unknown>): Promise<void> {
-  await requestPlatformGraphql(
-    `
-    mutation PatchPlatformApp($id: ID!, $data: update_platform_apps_input!) {
-      update_platform_apps_item(id: $id, data: $data) {
-        ${PLATFORM_APP_GRAPHQL_FIELDS}
-      }
-    }
-    `,
-    { id: appId, data },
-  );
+  await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateApp, {
+    path: { id: appId },
+    body: data,
+  });
 }
 
 async function queuePlatformAppOperation(app: PlatformApp, operationType: PlatformOperationType): Promise<void> {
@@ -8637,52 +8800,43 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
       operationType === "destroy"
         ? app.terraform_workspace_production
         : app.terraform_workspace_production || app.app_key;
-    await requestPlatformGraphql(
-      `
-      mutation QueuePlatformAppOperation($data: create_platform_app_operations_input!) {
-        create_platform_app_operations_item(data: $data) {
-          ${PLATFORM_OPERATION_GRAPHQL_FIELDS}
-        }
-      }
-      `,
-      {
-        data: {
-          id: createUuid(),
-          app_id: { id: app.id },
-          operation_type: operationType,
-          status: "queued",
-          execution_provider: app.deployment_strategy,
-          requested_at: nowStamp(),
-          terraform_workspace: workspace,
-          input_json: {
-            app_id: app.id,
-            app_key: app.app_key,
-            site_key: app.site_key,
-            keycloak_realm: app.keycloak_realm,
-            domain: app.domain,
-            production: {
-              hostname: app.production_hostname,
-              url: app.production_url,
-              terraform_workspace: app.terraform_workspace_production,
-              cache_refresh_url: app.production_cache_refresh_url,
-            },
-            preview: {
-              hostname: app.preview_hostname,
-              url: app.preview_url,
-              terraform_workspace: app.terraform_workspace_preview,
-              cache_refresh_url: app.preview_cache_refresh_url,
-            },
-            template: {
-              source_repo: app.template_source_repo,
-              ref: app.template_ref,
-              commit_sha: app.template_commit_sha,
-            },
-            sequence: operationType === "destroy" ? ["preview_destroy", "production_destroy"] : ["production_deploy", "preview_deploy"],
+    await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createOperation, {
+      body: {
+        id: createUuid(),
+        app_id: app.id,
+        operation_type: operationType,
+        status: "queued",
+        execution_provider: app.deployment_strategy,
+        requested_at: nowStamp(),
+        terraform_workspace: workspace,
+        input_json: {
+          app_id: app.id,
+          app_key: app.app_key,
+          site_key: app.site_key,
+          keycloak_realm: app.keycloak_realm,
+          domain: app.domain,
+          production: {
+            hostname: app.production_hostname,
+            url: app.production_url,
+            terraform_workspace: app.terraform_workspace_production,
+            cache_refresh_url: app.production_cache_refresh_url,
           },
-          result_json: {},
+          preview: {
+            hostname: app.preview_hostname,
+            url: app.preview_url,
+            terraform_workspace: app.terraform_workspace_preview,
+            cache_refresh_url: app.preview_cache_refresh_url,
+          },
+          template: {
+            source_repo: app.template_source_repo,
+            ref: app.template_ref,
+            commit_sha: app.template_commit_sha,
+          },
+          sequence: operationType === "destroy" ? ["preview_destroy", "production_destroy"] : ["production_deploy", "preview_deploy"],
         },
+        result_json: {},
       },
-    );
+    });
     await patchPlatformApp(app.id, { deployment_status: deploymentStatus, last_error: "" });
     setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}.`, "success");
     await loadPlatformManagement(true);
@@ -8703,16 +8857,9 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
   platformOperationInFlightKey = inFlightKey;
   render();
   try {
-    await requestPlatformGraphql(
-      `
-      mutation DeletePlatformApp($id: ID!) {
-        delete_platform_apps_item(id: $id) {
-          id
-        }
-      }
-      `,
-      { id: app.id },
-    );
+    await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.deleteApp, {
+      path: { id: app.id },
+    });
     if (editingPlatformAppId === app.id) {
       editingPlatformAppId = null;
     }
@@ -8937,10 +9084,16 @@ async function loadCloudBillingSummary(force = false): Promise<void> {
   render();
 
   try {
-    const payload = await requestCloudBillingJson<unknown>(
-      cloudBillingConfig.summaryPath,
-      buildCloudBillingQueryParams(),
-    );
+    const queryParams = buildCloudBillingQueryParams();
+    const payload = await requestCloudBillingAction<unknown>({
+      action: "summary",
+      from: queryParams.get("from") ?? "",
+      to: queryParams.get("to") ?? "",
+      currency: cloudBillingConfig.currency,
+      lookbackDays: cloudBillingConfig.lookbackDays,
+      serviceIds: cloudBillingConfig.services.join(","),
+      service_ids: cloudBillingConfig.services,
+    });
     cloudBillingSummary = normalizeCloudBillingSummaryPayload(payload);
     cloudBillingLoaded = true;
   } catch (error) {
@@ -9856,8 +10009,9 @@ function createBillingMetricCard(label: string, value: string, detail: string, t
 }
 
 function handleCloudBillingConfigSubmit(form: HTMLFormElement): void {
-  const baseUrl = asString(getControl(form, "billingBaseUrl").value, DEFAULT_CLOUD_BILLING_BASE_URL);
-  const summaryPath = asString(getControl(form, "billingSummaryPath").value, DEFAULT_CLOUD_BILLING_SUMMARY_PATH);
+  const graphqlEndpoint = asString(getControl(form, "billingGraphqlEndpoint").value, SHELL_GRAPHQL_ENDPOINT_FALLBACK);
+  const hasuraActionName = normalizeGraphQLActionName(getControl(form, "billingHasuraActionName").value, "");
+  const hasuraActionCandidates = normalizeCloudBillingServices(getControl(form, "billingHasuraActionCandidates").value);
   const services = normalizeCloudBillingServices(getControl(form, "billingServices").value);
   const currency = normalizeCloudBillingCurrency(getControl(form, "billingCurrency").value, cloudBillingConfig.currency);
   const lookbackDays = asPositiveIntegerValue(getControl(form, "billingLookbackDays").value, cloudBillingConfig.lookbackDays);
@@ -9865,8 +10019,11 @@ function handleCloudBillingConfigSubmit(form: HTMLFormElement): void {
 
   cloudBillingConfig = parseCloudBillingConfigFromSource(
     {
-      baseUrl,
-      summaryPath,
+      baseUrl: cloudBillingConfig.baseUrl,
+      summaryPath: cloudBillingConfig.summaryPath,
+      graphqlEndpoint,
+      hasuraActionName,
+      hasuraActionCandidates,
       services,
       currency,
       lookbackDays,
@@ -9888,16 +10045,20 @@ function createCloudBillingConfigForm(): HTMLElement {
     form.innerHTML = `
       <div class="section-title-wrap">
         <h3>Billing Source</h3>
-        <p class="section-muted">Backend endpoint and service IDs used by this view.</p>
+        <p class="section-muted">Hasura action and service IDs used by this view.</p>
       </div>
       <div class="grid-two">
         <label>
-          <span>Base URL</span>
-          <input name="billingBaseUrl" type="text" value="${escapeHtml(cloudBillingConfig.baseUrl)}" placeholder="/cloud-billing" />
+          <span>GraphQL endpoint</span>
+          <input name="billingGraphqlEndpoint" type="text" value="${escapeHtml(cloudBillingConfig.graphqlEndpoint)}" placeholder="/graphql" />
         </label>
         <label>
-          <span>Summary path</span>
-          <input name="billingSummaryPath" type="text" value="${escapeHtml(cloudBillingConfig.summaryPath)}" placeholder="/billing/summary" />
+          <span>Hasura action</span>
+          <input name="billingHasuraActionName" type="text" value="${escapeHtml(cloudBillingConfig.hasuraActionName)}" placeholder="auto" />
+        </label>
+        <label>
+          <span>Action candidates</span>
+          <input name="billingHasuraActionCandidates" type="text" value="${escapeHtml(cloudBillingConfig.hasuraActionCandidates.join(","))}" />
         </label>
         <label>
           <span>Currency</span>

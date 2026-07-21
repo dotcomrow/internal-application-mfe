@@ -79,8 +79,9 @@ Supported env vars:
 - `MFE_PREVIEW_VM_STATS_BASE_URL` (optional, e.g. `http://localhost:8787/vm-stats` or `https://vm-stats.internal/vm-stats`)
 - `MFE_PREVIEW_VM_STATS_SYSTEMS_PATH` (optional override for systems endpoint path, default `/stats/systems`)
 - `MFE_PREVIEW_VM_STATS_SNAPSHOT_PATH` (optional override for snapshot endpoint path, default `/stats/snapshot`)
-- `MFE_PREVIEW_CLOUD_BILLING_BASE_URL` (optional, e.g. `http://localhost:8080` or a Gravitee `/cloud-billing` route)
-- `MFE_PREVIEW_CLOUD_BILLING_SUMMARY_PATH` (optional override for billing summary endpoint path, default `/billing/summary`)
+- `MFE_PREVIEW_CLOUD_BILLING_GRAPHQL_ENDPOINT` (optional override for billing Hasura GraphQL endpoint, default `/graphql`)
+- `MFE_PREVIEW_CLOUD_BILLING_HASURA_ACTION_NAME` (optional override for billing Hasura action field)
+- `MFE_PREVIEW_CLOUD_BILLING_HASURA_ACTION_CANDIDATES` (optional comma-separated action field candidates)
 - `MFE_PREVIEW_CLOUD_BILLING_SERVICES` (optional comma-separated billing service IDs to show)
 
 ## Local Preview Login
@@ -112,10 +113,7 @@ The backend service lives in the sibling Kubernetes workspace:
 - `../k8s-cms/manifests/74-cloud-billing-service.yaml`
 - `../k8s-cms/docs/cloud-billing-service-openapi.yaml`
 
-The MFE consumes:
-
-- `GET /billing/summary`
-- `GET /healthz`
+The backend exposes REST endpoints such as `GET /billing/summary` and `GET /healthz` for service health and internal checks. The MFE runtime consumes the generated Hasura action, normally `gravitee_cloud_billing_api_hasurafetchcloudbilling`, through `/graphql`.
 
 Configuration is provided to the Kubernetes service through `BILLING_SERVICES_JSON` in the `cloud-billing-service-config` ConfigMap and supports AWS Cost Explorer, Azure Cost Management Query, GCP Cloud Billing export in BigQuery, OCI Usage API, and mock local data.
 
@@ -164,15 +162,17 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
     - `vmStats.tokenExchangeAppSlug` (optional auth-gateway app slug sent to the token-exchange service for Hasura claims; leave empty to use the shell auth app slug)
     - `vmStats.tokenExchangeRequestedAudience` (optional; leave empty for Hasura claims so auth-gateway resolves the concrete audience)
   - optional `cloudBilling` config for the billing view:
-    - `cloudBilling.baseUrl` (defaults to `/cloud-billing`)
-    - `cloudBilling.summaryPath` (defaults to `/billing/summary`)
+    - `cloudBilling.graphqlEndpoint` (defaults to the shell Hasura `/graphql` endpoint)
+    - `cloudBilling.hasuraActionName` (optional override)
+    - `cloudBilling.hasuraActionCandidates` (defaults to the generated Gravitee cloud billing actions)
+    - `cloudBilling.baseUrl` and `cloudBilling.summaryPath` are legacy compatibility settings; runtime billing reads use Hasura
     - `cloudBilling.services` (optional service ID allowlist; empty means all backend-configured services)
     - `cloudBilling.currency`
     - `cloudBilling.lookbackDays`
     - `cloudBilling.requestTimeoutMs`
     - `cloudBilling.allowLocalFallback`
   - optional `platformManagement` config for the Organization Management view:
-    - `platformManagement.graphqlEndpoint` (defaults to `/directus/graphql`, not the shell Hasura `/graphql`)
+    - `platformManagement.graphqlEndpoint` (defaults to the shell Hasura `/graphql` endpoint)
     - `platformManagement.defaultDomain`
     - `platformManagement.defaultCloudProvider`
     - `platformManagement.defaultDeploymentStrategy`

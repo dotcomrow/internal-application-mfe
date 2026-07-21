@@ -55,6 +55,13 @@
     "cloudBilling": {
       "baseUrl": "/cloud-billing",
       "summaryPath": "/billing/summary",
+      "graphqlEndpoint": "/graphql",
+      "hasuraActionName": "",
+      "hasuraActionCandidates": [
+        "gravitee_cloud_billing_api_hasurafetchcloudbilling",
+        "gravitee_cloud_billing_api_getbillingsummary",
+        "gravitee_cloud_billing_api_listbillingservices"
+      ],
       "services": [],
       "currency": "USD",
       "lookbackDays": 31,
@@ -62,7 +69,7 @@
       "allowLocalFallback": true
     },
     "platformManagement": {
-      "graphqlEndpoint": "/directus/graphql",
+      "graphqlEndpoint": "/graphql",
       "defaultDomain": "suncoast.systems",
       "defaultCloudProvider": "cloudflare",
       "defaultDeploymentStrategy": "terraform_cloud",
@@ -369,11 +376,18 @@
         "cloudBilling": {
           "type": "object",
           "title": "Cloud Billing Service",
-          "description": "Configuration for the normalized cloud billing backend used by the billing page.",
+          "description": "Configuration for the normalized cloud billing Hasura action used by the billing page.",
           "additionalProperties": false,
           "default": {
             "baseUrl": "/cloud-billing",
             "summaryPath": "/billing/summary",
+            "graphqlEndpoint": "/graphql",
+            "hasuraActionName": "",
+            "hasuraActionCandidates": [
+              "gravitee_cloud_billing_api_hasurafetchcloudbilling",
+              "gravitee_cloud_billing_api_getbillingsummary",
+              "gravitee_cloud_billing_api_listbillingservices"
+            ],
             "services": [],
             "currency": "USD",
             "lookbackDays": 31,
@@ -385,13 +399,38 @@
               "type": "string",
               "title": "Billing Base URL",
               "default": "/cloud-billing",
-              "description": "Base URL for the cloud billing backend service."
+              "description": "Legacy REST base URL retained for compatibility; runtime billing reads use Hasura."
             },
             "summaryPath": {
               "type": "string",
               "title": "Summary Path",
               "default": "/billing/summary",
-              "description": "Path used to fetch the normalized billing summary."
+              "description": "Legacy REST summary path retained for compatibility; runtime billing reads use Hasura."
+            },
+            "graphqlEndpoint": {
+              "type": "string",
+              "title": "Hasura GraphQL Endpoint",
+              "default": "/graphql",
+              "description": "Hasura GraphQL endpoint used for cloud billing actions."
+            },
+            "hasuraActionName": {
+              "type": "string",
+              "title": "Hasura Action Name",
+              "default": "",
+              "description": "Optional override for the cloud billing Hasura action."
+            },
+            "hasuraActionCandidates": {
+              "type": "array",
+              "title": "Hasura Action Candidates",
+              "description": "Candidate Hasura action fields to try for cloud billing.",
+              "default": [
+                "gravitee_cloud_billing_api_hasurafetchcloudbilling",
+                "gravitee_cloud_billing_api_getbillingsummary",
+                "gravitee_cloud_billing_api_listbillingservices"
+              ],
+              "items": {
+                "type": "string"
+              }
             },
             "services": {
               "type": "array",
@@ -445,7 +484,7 @@
           "description": "Configuration for the Directus platform registry used by Organization Management.",
           "additionalProperties": false,
           "default": {
-            "graphqlEndpoint": "/directus/graphql",
+            "graphqlEndpoint": "/graphql",
             "defaultDomain": "suncoast.systems",
             "defaultCloudProvider": "cloudflare",
             "defaultDeploymentStrategy": "terraform_cloud",
@@ -458,9 +497,9 @@
           "properties": {
             "graphqlEndpoint": {
               "type": "string",
-              "title": "Directus GraphQL Endpoint",
-              "default": "/directus/graphql",
-              "description": "GraphQL endpoint for Directus platform registry collections."
+              "title": "Hasura GraphQL Endpoint",
+              "default": "/graphql",
+              "description": "Hasura GraphQL endpoint used for platform registry actions."
             },
             "defaultDomain": {
               "type": "string",
