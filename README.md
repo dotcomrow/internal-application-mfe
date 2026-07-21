@@ -171,6 +171,16 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
     - `cloudBilling.lookbackDays`
     - `cloudBilling.requestTimeoutMs`
     - `cloudBilling.allowLocalFallback`
+  - optional `platformManagement` config for the Organization Management view:
+    - `platformManagement.graphqlEndpoint` (defaults to `/directus/graphql`, not the shell Hasura `/graphql`)
+    - `platformManagement.defaultDomain`
+    - `platformManagement.defaultCloudProvider`
+    - `platformManagement.defaultDeploymentStrategy`
+    - `platformManagement.defaultTemplateSourceRepo`
+    - `platformManagement.defaultTemplateRef`
+    - `platformManagement.productionHostnamePattern`
+    - `platformManagement.previewHostnamePattern`
+    - `platformManagement.requestTimeoutMs`
 
 `async.requestChannel`, `async.responseChannel`, and `async.correlationIdPath` are consumed by this example MFE and injected into submit/stream template variables and emitted events.
 

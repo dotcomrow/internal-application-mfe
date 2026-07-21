@@ -855,6 +855,7 @@ const PLATFORM_DEPLOYMENT_STRATEGIES: PlatformDeploymentStrategy[] = ["terraform
 const PLATFORM_OPERATION_TYPES: PlatformOperationType[] = ["create", "update", "redeploy", "delete", "destroy"];
 const PLATFORM_OPERATION_STATUSES: PlatformOperationStatus[] = ["queued", "running", "succeeded", "failed", "canceled"];
 const DEFAULT_PLATFORM_DOMAIN = "suncoast.systems";
+const DEFAULT_PLATFORM_GRAPHQL_ENDPOINT = "/directus/graphql";
 const DEFAULT_PLATFORM_TEMPLATE_REPO = "https://github.com/dotcomrow/cloudflare-shell-template-app.git";
 const DEFAULT_PLATFORM_TEMPLATE_REF = "main";
 const DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN = "{app}.{domain}";
@@ -900,7 +901,7 @@ const DEFAULT_CLOUD_BILLING_CONFIG: CloudBillingServiceConfig = {
 };
 
 const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
-  graphqlEndpoint: SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+  graphqlEndpoint: DEFAULT_PLATFORM_GRAPHQL_ENDPOINT,
   defaultDomain: DEFAULT_PLATFORM_DOMAIN,
   defaultCloudProvider: "cloudflare",
   defaultDeploymentStrategy: "terraform_cloud",
@@ -8078,12 +8079,18 @@ type PlatformManagementQueryData = {
   platform_app_operations?: unknown[];
 };
 
+const PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS = [
+  "platform_organizations",
+  "platform_apps",
+  "platform_app_operations",
+];
+
 function resolvePlatformGraphQLEndpoint(): string {
   const configuredGraphqlEndpoint = platformManagementConfig.graphqlEndpoint;
   return normalizeGraphQLEndpoint(
     configuredGraphqlEndpoint && configuredGraphqlEndpoint !== SHELL_GRAPHQL_ENDPOINT_FALLBACK
       ? configuredGraphqlEndpoint
-      : readShellGraphqlEndpoint() || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+      : DEFAULT_PLATFORM_GRAPHQL_ENDPOINT,
   );
 }
 
@@ -8137,6 +8144,15 @@ async function requestPlatformGraphql<TData>(
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+function formatPlatformManagementError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : fallback;
+  const missingRootField = message.match(/field '([^']+)' not found in type:\s*'[^']*root'/i)?.[1] ?? "";
+  if (missingRootField && PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS.some((collection) => missingRootField.includes(collection))) {
+    return `The platform management GraphQL endpoint is not exposing '${missingRootField}'. Use platformManagement.graphqlEndpoint='${DEFAULT_PLATFORM_GRAPHQL_ENDPOINT}' and deploy the k8s-cms postschema reconcile so platform registry collections and cms-site-internal permissions are applied.`;
+  }
+  return message || fallback;
 }
 
 function normalizePlatformOrganization(raw: unknown): PlatformOrganization {
@@ -8289,7 +8305,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
 
     setToast(`Loaded ${platformApps.length} app(s).`, "success");
   } catch (error) {
-    platformManagementError = error instanceof Error ? error.message : "Failed to load platform apps.";
+    platformManagementError = formatPlatformManagementError(error, "Failed to load platform apps.");
     platformManagementLoaded = false;
     setToast(platformManagementError, "error");
   } finally {
@@ -8513,7 +8529,7 @@ async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promis
 
     await loadPlatformManagement(true);
   } catch (error) {
-    setToast(error instanceof Error ? error.message : "Failed to save organization config.", "error");
+    setToast(formatPlatformManagementError(error, "Failed to save organization config."), "error");
   }
 }
 
@@ -8590,7 +8606,7 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
 
     await loadPlatformManagement(true);
   } catch (error) {
-    setToast(error instanceof Error ? error.message : "Failed to save platform app.", "error");
+    setToast(formatPlatformManagementError(error, "Failed to save platform app."), "error");
   }
 }
 
@@ -8671,7 +8687,7 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
     setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}.`, "success");
     await loadPlatformManagement(true);
   } catch (error) {
-    setToast(error instanceof Error ? error.message : "Failed to queue platform operation.", "error");
+    setToast(formatPlatformManagementError(error, "Failed to queue platform operation."), "error");
   } finally {
     platformOperationInFlightKey = null;
     render();
@@ -8703,7 +8719,7 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
     setToast(`Deleted app record ${app.keycloak_realm}/${app.app_key}.`, "success");
     await loadPlatformManagement(true);
   } catch (error) {
-    setToast(error instanceof Error ? error.message : "Failed to delete app record.", "error");
+    setToast(formatPlatformManagementError(error, "Failed to delete app record."), "error");
   } finally {
     platformOperationInFlightKey = null;
     render();

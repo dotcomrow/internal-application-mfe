@@ -56,5 +56,16 @@
     "lookbackDays": 31,
     "requestTimeoutMs": 45000,
     "allowLocalFallback": true
+  },
+  "platformManagement": {
+    "graphqlEndpoint": "/directus/graphql",
+    "defaultDomain": "suncoast.systems",
+    "defaultCloudProvider": "cloudflare",
+    "defaultDeploymentStrategy": "terraform_cloud",
+    "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+    "defaultTemplateRef": "main",
+    "productionHostnamePattern": "{app}.{domain}",
+    "previewHostnamePattern": "{app}-preview.{domain}",
+    "requestTimeoutMs": 45000
   }
 }

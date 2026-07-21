@@ -373,13 +373,96 @@
           "lookbackDays",
           "requestTimeoutMs"
         ]
+      },
+      "platformManagement": {
+        "type": "object",
+        "title": "Platform Management",
+        "description": "Configuration for the Directus platform registry used by Organization Management.",
+        "additionalProperties": false,
+        "default": {
+          "graphqlEndpoint": "/directus/graphql",
+          "defaultDomain": "suncoast.systems",
+          "defaultCloudProvider": "cloudflare",
+          "defaultDeploymentStrategy": "terraform_cloud",
+          "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+          "defaultTemplateRef": "main",
+          "productionHostnamePattern": "{app}.{domain}",
+          "previewHostnamePattern": "{app}-preview.{domain}",
+          "requestTimeoutMs": 45000
+        },
+        "properties": {
+          "graphqlEndpoint": {
+            "type": "string",
+            "title": "Directus GraphQL Endpoint",
+            "default": "/directus/graphql",
+            "description": "GraphQL endpoint for Directus platform registry collections."
+          },
+          "defaultDomain": {
+            "type": "string",
+            "title": "Default Domain",
+            "default": "suncoast.systems"
+          },
+          "defaultCloudProvider": {
+            "type": "string",
+            "title": "Default Cloud Provider",
+            "default": "cloudflare"
+          },
+          "defaultDeploymentStrategy": {
+            "type": "string",
+            "title": "Default Deployment Strategy",
+            "enum": [
+              "terraform_cloud",
+              "local_terraform"
+            ],
+            "default": "terraform_cloud"
+          },
+          "defaultTemplateSourceRepo": {
+            "type": "string",
+            "title": "Default Template Repository",
+            "default": "https://github.com/dotcomrow/cloudflare-shell-template-app.git"
+          },
+          "defaultTemplateRef": {
+            "type": "string",
+            "title": "Default Template Ref",
+            "default": "main"
+          },
+          "productionHostnamePattern": {
+            "type": "string",
+            "title": "Production Hostname Pattern",
+            "default": "{app}.{domain}"
+          },
+          "previewHostnamePattern": {
+            "type": "string",
+            "title": "Preview Hostname Pattern",
+            "default": "{app}-preview.{domain}"
+          },
+          "requestTimeoutMs": {
+            "type": "integer",
+            "title": "Request Timeout (ms)",
+            "minimum": 1000,
+            "maximum": 120000,
+            "default": 45000
+          }
+        },
+        "required": [
+          "graphqlEndpoint",
+          "defaultDomain",
+          "defaultCloudProvider",
+          "defaultDeploymentStrategy",
+          "defaultTemplateSourceRepo",
+          "defaultTemplateRef",
+          "productionHostnamePattern",
+          "previewHostnamePattern",
+          "requestTimeoutMs"
+        ]
       }
     },
     "required": [
       "moduleRegistry",
       "vmStats",
       "runtimeStatus",
-      "cloudBilling"
+      "cloudBilling",
+      "platformManagement"
     ]
   },
   "events_out": [],
@@ -441,6 +524,17 @@
       "lookbackDays": 31,
       "requestTimeoutMs": 45000,
       "allowLocalFallback": true
+    },
+    "platformManagement": {
+      "graphqlEndpoint": "/directus/graphql",
+      "defaultDomain": "suncoast.systems",
+      "defaultCloudProvider": "cloudflare",
+      "defaultDeploymentStrategy": "terraform_cloud",
+      "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+      "defaultTemplateRef": "main",
+      "productionHostnamePattern": "{app}.{domain}",
+      "previewHostnamePattern": "{app}-preview.{domain}",
+      "requestTimeoutMs": 45000
     }
   }
 }
