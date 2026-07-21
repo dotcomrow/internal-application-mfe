@@ -2967,6 +2967,26 @@ async function resolveVmStatsAuthToken(useHasuraClaims = false): Promise<string>
     : resolveVmStatsSourceAuthToken();
 }
 
+async function resolvePlatformGraphqlAuthToken(): Promise<string> {
+  const shellToken = await readShellAuthTokenWithRetry();
+  const graphqlToken = readShellGraphqlAuthToken();
+
+  if (tokenContainsHasuraClaims(graphqlToken)) {
+    return graphqlToken;
+  }
+  if (tokenContainsHasuraClaims(shellToken)) {
+    return shellToken;
+  }
+
+  const sourceToken = shellToken || graphqlToken;
+  if (!sourceToken) {
+    return "";
+  }
+
+  const exchangedToken = await requestVmStatsHasuraToken(sourceToken, readVmStatsTokenExchangeConfig());
+  return exchangedToken || sourceToken;
+}
+
 async function buildVmStatsHeaders(useHasuraClaims = false): Promise<Headers> {
   const token = await resolveVmStatsAuthToken(useHasuraClaims);
   const headers = new Headers({
@@ -8071,7 +8091,7 @@ async function requestPlatformGraphql<TData>(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<TData> {
-  const token = await readShellAuthTokenWithRetry();
+  const token = await resolvePlatformGraphqlAuthToken();
   const headers = new Headers(buildAuthHeaders(token));
   headers.set("content-type", "application/json");
   headers.set("accept", "application/json");
