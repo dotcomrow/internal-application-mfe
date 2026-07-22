@@ -417,7 +417,7 @@
           "defaultCloudProvider": "cloudflare",
           "defaultDeploymentStrategy": "terraform_cloud",
           "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
-          "defaultTemplateRef": "main",
+          "defaultTemplateRef": "prod",
           "productionHostnamePattern": "{app}.{domain}",
           "previewHostnamePattern": "{app}-preview.{domain}",
           "requestTimeoutMs": 45000
@@ -455,8 +455,8 @@
           },
           "defaultTemplateRef": {
             "type": "string",
-            "title": "Default Template Ref",
-            "default": "main"
+              "title": "Default Production Git Ref",
+              "default": "prod"
           },
           "productionHostnamePattern": {
             "type": "string",
@@ -570,7 +570,7 @@
       "defaultCloudProvider": "cloudflare",
       "defaultDeploymentStrategy": "terraform_cloud",
       "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
-      "defaultTemplateRef": "main",
+      "defaultTemplateRef": "prod",
       "productionHostnamePattern": "{app}.{domain}",
       "previewHostnamePattern": "{app}-preview.{domain}",
       "requestTimeoutMs": 45000

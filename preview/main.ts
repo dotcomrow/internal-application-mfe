@@ -720,6 +720,13 @@ interface PlatformAppOperation {
   date_updated: string | null;
 }
 
+interface PlatformDeployQueueResponse {
+  ok: boolean;
+  app_id: string;
+  operation_id: string;
+  job_name: string;
+}
+
 interface OperationsState {
   activeView: ViewId;
   activeGateway: GatewayKind;
@@ -867,7 +874,7 @@ const PLATFORM_OPERATION_STATUSES: PlatformOperationStatus[] = ["queued", "runni
 const DEFAULT_PLATFORM_DOMAIN = "suncoast.systems";
 const DEFAULT_PLATFORM_GRAPHQL_ENDPOINT = SHELL_GRAPHQL_ENDPOINT_FALLBACK;
 const DEFAULT_PLATFORM_TEMPLATE_REPO = "https://github.com/dotcomrow/cloudflare-shell-template-app.git";
-const DEFAULT_PLATFORM_TEMPLATE_REF = "main";
+const DEFAULT_PLATFORM_TEMPLATE_REF = "prod";
 const DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN = "{app}.{domain}";
 const DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN = "{app}-preview.{domain}";
 const PLATFORM_DIRECTUS_ACTIONS = {
@@ -880,6 +887,10 @@ const PLATFORM_DIRECTUS_ACTIONS = {
   deleteApp: "gravitee_directus_api_deletesingleitemsplatformapps",
   readOperations: "gravitee_directus_api_readitemsplatformappoperations",
   createOperation: "gravitee_directus_api_createitemsplatformappoperations",
+} as const;
+const PLATFORM_DEPLOY_ACTIONS = {
+  queueDeploy: "gravitee_platform_deploy_api_queuedeploy",
+  queueDestroy: "gravitee_platform_deploy_api_queuedestroy",
 } as const;
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
@@ -8713,7 +8724,7 @@ async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promis
   }
 }
 
-async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
+async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave = true): Promise<void> {
   const existing = getEditingPlatformApp();
   const organization = getSelectedPlatformOrganization();
   try {
@@ -8760,30 +8771,38 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement): Promise<void> {
       last_error: "",
     });
 
+    let savedApp: PlatformApp;
+    let operationType: PlatformOperationType;
     if (existing?.id) {
-      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateApp, {
+      const response = await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateApp, {
         path: { id: existing.id },
         body: payload,
       });
-      setToast(`Updated app ${appKey}.`, "success");
+      const savedRaw = asRecord(platformDirectusItem(response)) ?? {};
+      savedApp = normalizePlatformApp({ ...existing, ...payload, ...savedRaw, id: existing.id });
+      operationType =
+        existing.deployment_status === "not_deployed" || existing.deployment_status === "destroyed" ? "create" : "update";
+      setToast(deployAfterSave ? `Updated app ${appKey}; queueing deployment update...` : `Updated app ${appKey}.`, "success");
     } else {
-      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createApp, {
-        body: { id: createUuid(), ...payload },
+      const id = createUuid();
+      const response = await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createApp, {
+        body: { id, ...payload },
       });
-      setToast(`Created app ${appKey}.`, "success");
+      const savedRaw = asRecord(platformDirectusItem(response)) ?? {};
+      savedApp = normalizePlatformApp({ ...payload, ...savedRaw, id: asString(savedRaw.id, id) });
+      operationType = "create";
+      editingPlatformAppId = savedApp.id;
+      setToast(deployAfterSave ? `Created app ${appKey}; queueing deployment...` : `Created app ${appKey}.`, "success");
     }
 
-    await loadPlatformManagement(true);
+    if (deployAfterSave) {
+      await queuePlatformAppOperation(savedApp, operationType);
+    } else {
+      await loadPlatformManagement(true);
+    }
   } catch (error) {
     setToast(formatPlatformManagementError(error, "Failed to save platform app."), "error");
   }
-}
-
-async function patchPlatformApp(appId: string, data: Record<string, unknown>): Promise<void> {
-  await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateApp, {
-    path: { id: appId },
-    body: data,
-  });
 }
 
 async function queuePlatformAppOperation(app: PlatformApp, operationType: PlatformOperationType): Promise<void> {
@@ -8795,50 +8814,15 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
   render();
 
   try {
-    const deploymentStatus: PlatformDeploymentStatus = operationType === "destroy" ? "destroying" : "queued";
-    const workspace =
-      operationType === "destroy"
-        ? app.terraform_workspace_production
-        : app.terraform_workspace_production || app.app_key;
-    await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createOperation, {
-      body: {
-        id: createUuid(),
-        app_id: app.id,
-        operation_type: operationType,
-        status: "queued",
-        execution_provider: app.deployment_strategy,
-        requested_at: nowStamp(),
-        terraform_workspace: workspace,
-        input_json: {
-          app_id: app.id,
-          app_key: app.app_key,
-          site_key: app.site_key,
-          keycloak_realm: app.keycloak_realm,
-          domain: app.domain,
-          production: {
-            hostname: app.production_hostname,
-            url: app.production_url,
-            terraform_workspace: app.terraform_workspace_production,
-            cache_refresh_url: app.production_cache_refresh_url,
-          },
-          preview: {
-            hostname: app.preview_hostname,
-            url: app.preview_url,
-            terraform_workspace: app.terraform_workspace_preview,
-            cache_refresh_url: app.preview_cache_refresh_url,
-          },
-          template: {
-            source_repo: app.template_source_repo,
-            ref: app.template_ref,
-            commit_sha: app.template_commit_sha,
-          },
-          sequence: operationType === "destroy" ? ["preview_destroy", "production_destroy"] : ["production_deploy", "preview_deploy"],
-        },
-        result_json: {},
-      },
+    const actionName = operationType === "destroy" || operationType === "delete"
+      ? PLATFORM_DEPLOY_ACTIONS.queueDestroy
+      : PLATFORM_DEPLOY_ACTIONS.queueDeploy;
+    const result = await requestPlatformAction<PlatformDeployQueueResponse>(actionName, {
+      path: { id: app.id },
+      body: { operation_type: operationType },
     });
-    await patchPlatformApp(app.id, { deployment_status: deploymentStatus, last_error: "" });
-    setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}.`, "success");
+    const jobSuffix = result.job_name ? ` (${result.job_name})` : "";
+    setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}${jobSuffix}.`, "success");
     await loadPlatformManagement(true);
   } catch (error) {
     setToast(formatPlatformManagementError(error, "Failed to queue platform operation."), "error");
@@ -10625,7 +10609,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.type = "button";
               button.className = "secondary";
               button.disabled = isBusyForApp;
-              button.textContent = deployOperation === "create" ? "Queue deploy" : "Queue update";
+              button.textContent = deployOperation === "create" ? "Deploy app" : "Update app";
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, deployOperation);
               });
@@ -10634,7 +10618,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.type = "button";
               button.className = "secondary";
               button.disabled = isBusyForApp || app.deployment_status === "destroying";
-              button.textContent = "Queue destroy";
+              button.textContent = "Destroy app";
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, "destroy");
               });
@@ -10677,7 +10661,7 @@ function createPlatformManagementPage(): HTMLElement {
           <label>App status<select name="status"></select></label>
           <label>Deployment strategy<select name="deployment_strategy"></select></label>
           <label>Domain<input name="domain" placeholder="suncoast.systems" /></label>
-          <label>Terraform project<input name="terraform_project" placeholder="Platform Apps" /></label>
+          <label>TFE project<input name="terraform_project" placeholder="Platform Apps" /></label>
           <label>Production hostname<input name="production_hostname" placeholder="customer-portal.suncoast.systems" /></label>
           <label>Preview hostname<input name="preview_hostname" placeholder="customer-portal-preview.suncoast.systems" /></label>
           <label>Production URL<input name="production_url" placeholder="https://customer-portal.suncoast.systems" /></label>
@@ -10686,8 +10670,8 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
           <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
           <label>Preview Terraform workspace<input name="terraform_workspace_preview" placeholder="customer-portal-preview" /></label>
-          <label>Template repo<input name="template_source_repo" placeholder="https://github.com/dotcomrow/cloudflare-shell-template-app.git" /></label>
-          <label>Template ref<input name="template_ref" placeholder="main" /></label>
+          <label>GitHub repo<input name="template_source_repo" placeholder="https://github.com/dotcomrow/cloudflare-shell-template-app.git" /></label>
+          <label>Prod Git ref<input name="template_ref" placeholder="prod" /></label>
           <label>Template commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
           <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
         </div>
@@ -10695,7 +10679,8 @@ function createPlatformManagementPage(): HTMLElement {
         <label>Preview cache refresh URL<input name="preview_cache_refresh_url" placeholder="https://app-preview.example/api/cache/refresh?mode=refresh" /></label>
         <label>App config JSON<textarea name="config_json" rows="5" spellcheck="false"></textarea></label>
         <div class="inline-actions form-actions">
-          <button type="submit">${isEditingApp ? "Save app" : "Create app"}</button>
+          <button type="submit">${isEditingApp ? "Save and update app" : "Create and deploy app"}</button>
+          <button class="secondary" type="button" data-save-only>Save only</button>
           <button class="secondary" type="button" data-derive>Derive URLs</button>
           <button class="secondary" type="button" data-clear>${isEditingApp ? "Cancel edit" : "Clear"}</button>
         </div>
@@ -10760,9 +10745,12 @@ function createPlatformManagementPage(): HTMLElement {
         editingPlatformAppId = null;
         render();
       });
+      form.querySelector<HTMLButtonElement>("[data-save-only]")?.addEventListener("click", () => {
+        void upsertPlatformAppFromForm(form, false);
+      });
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        void upsertPlatformAppFromForm(form);
+        void upsertPlatformAppFromForm(form, true);
       });
     });
   }
@@ -10831,7 +10819,7 @@ function createPlatformManagementPage(): HTMLElement {
                 }),
                 createElement("p", (p) => {
                   p.className = "section-muted";
-                  p.textContent = "Queued records are consumed by the Kubernetes platform deploy worker.";
+                  p.textContent = "Deployment operations are executed by the Kubernetes platform deploy service.";
                 }),
               );
             }),
