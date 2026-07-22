@@ -69,7 +69,7 @@
     "defaultDomain": "suncoast.systems",
     "defaultCloudProvider": "cloudflare",
     "defaultDeploymentStrategy": "terraform_cloud",
-    "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+    "defaultTemplateSourceRepo": "",
     "defaultTemplateRef": "prod",
     "productionHostnamePattern": "{app}.{domain}",
     "previewHostnamePattern": "{app}-preview.{domain}",

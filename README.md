@@ -176,13 +176,13 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
     - `platformManagement.defaultDomain`
     - `platformManagement.defaultCloudProvider`
     - `platformManagement.defaultDeploymentStrategy`
-    - `platformManagement.defaultTemplateSourceRepo`
+    - `platformManagement.defaultTemplateSourceRepo` (optional; leave blank unless there is a real app repo default)
     - `platformManagement.defaultTemplateRef` (defaults to the prod deploy ref)
     - `platformManagement.productionHostnamePattern`
     - `platformManagement.previewHostnamePattern`
     - `platformManagement.requestTimeoutMs`
 
-The Organization Management view uses Hasura actions for both Directus registry writes and deploy execution. Creating an app from the form now saves the `platform_apps` row and calls the platform deploy action; saving an existing app queues an update. Use the secondary save-only button when the Directus metadata should change without launching a deployment.
+The Organization Management view uses Hasura actions for both Directus registry writes and deploy execution. Creating an app from the form now saves the `platform_apps` row and calls the platform deploy action; saving an existing app queues an update. The GitHub repo field must point at the existing app repository to deploy, not a starter repository. Use the secondary save-only button when the Directus metadata should change without launching a deployment.
 
 `async.requestChannel`, `async.responseChannel`, and `async.correlationIdPath` are consumed by this example MFE and injected into submit/stream template variables and emitted events.
 

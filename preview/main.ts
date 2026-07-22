@@ -873,7 +873,7 @@ const PLATFORM_OPERATION_TYPES: PlatformOperationType[] = ["create", "update", "
 const PLATFORM_OPERATION_STATUSES: PlatformOperationStatus[] = ["queued", "running", "succeeded", "failed", "canceled"];
 const DEFAULT_PLATFORM_DOMAIN = "suncoast.systems";
 const DEFAULT_PLATFORM_GRAPHQL_ENDPOINT = SHELL_GRAPHQL_ENDPOINT_FALLBACK;
-const DEFAULT_PLATFORM_TEMPLATE_REPO = "https://github.com/dotcomrow/cloudflare-shell-template-app.git";
+const DEFAULT_PLATFORM_TEMPLATE_REPO = "";
 const DEFAULT_PLATFORM_TEMPLATE_REF = "prod";
 const DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN = "{app}.{domain}";
 const DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN = "{app}-preview.{domain}";
@@ -8588,7 +8588,7 @@ function getSelectedPlatformSettingsValue(paths: string[][], fallback: string): 
 
 function getDefaultPlatformOrganizationSettings(): Record<string, unknown> {
   return {
-    shellTemplate: {
+    appRepository: {
       repository: platformManagementConfig.defaultTemplateSourceRepo,
       ref: platformManagementConfig.defaultTemplateRef,
     },
@@ -8650,11 +8650,15 @@ function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
     terraform_workspace_preview: `${appKey}-preview`,
     terraform_project: getSelectedPlatformSettingsValue([["terraform", "project"], ["terraformProject"]], ""),
     template_source_repo: getSelectedPlatformSettingsValue([
+      ["appRepository", "repository"],
+      ["app_repository", "repository"],
       ["shellTemplate", "repository"],
       ["shell_template", "repository"],
       ["template", "repository"],
     ], platformManagementConfig.defaultTemplateSourceRepo),
     template_ref: getSelectedPlatformSettingsValue([
+      ["appRepository", "ref"],
+      ["app_repository", "ref"],
       ["shellTemplate", "ref"],
       ["shell_template", "ref"],
       ["template", "ref"],
@@ -10670,9 +10674,9 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
           <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
           <label>Preview Terraform workspace<input name="terraform_workspace_preview" placeholder="customer-portal-preview" /></label>
-          <label>GitHub repo<input name="template_source_repo" placeholder="https://github.com/dotcomrow/cloudflare-shell-template-app.git" /></label>
+          <label>GitHub repo<input name="template_source_repo" required placeholder="https://github.com/dotcomrow/suncoast-systems-cf-www-home-app.git" /></label>
           <label>Prod Git ref<input name="template_ref" placeholder="prod" /></label>
-          <label>Template commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
+          <label>Pinned commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
           <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
         </div>
         <label>Production cache refresh URL<input name="production_cache_refresh_url" placeholder="https://app.example/api/cache/refresh?mode=refresh" /></label>
@@ -10762,7 +10766,7 @@ function createPlatformManagementPage(): HTMLElement {
       form.innerHTML = `
         <div class="section-title-wrap">
           <h3>Organization config</h3>
-          <p class="section-muted">Store non-secret shell template and Terraform defaults for app creation.</p>
+          <p class="section-muted">Store non-secret app repository and Terraform defaults for app creation.</p>
         </div>
         <div class="grid-two">
           <label>Organization key<input name="organization_key" required placeholder="suncoast" /></label>

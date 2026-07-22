@@ -416,7 +416,7 @@
           "defaultDomain": "suncoast.systems",
           "defaultCloudProvider": "cloudflare",
           "defaultDeploymentStrategy": "terraform_cloud",
-          "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+          "defaultTemplateSourceRepo": "",
           "defaultTemplateRef": "prod",
           "productionHostnamePattern": "{app}.{domain}",
           "previewHostnamePattern": "{app}-preview.{domain}",
@@ -450,8 +450,8 @@
           },
           "defaultTemplateSourceRepo": {
             "type": "string",
-            "title": "Default Template Repository",
-            "default": "https://github.com/dotcomrow/cloudflare-shell-template-app.git"
+            "title": "Default App Repository",
+            "default": ""
           },
           "defaultTemplateRef": {
             "type": "string",
@@ -569,7 +569,7 @@
       "defaultDomain": "suncoast.systems",
       "defaultCloudProvider": "cloudflare",
       "defaultDeploymentStrategy": "terraform_cloud",
-      "defaultTemplateSourceRepo": "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+      "defaultTemplateSourceRepo": "",
       "defaultTemplateRef": "prod",
       "productionHostnamePattern": "{app}.{domain}",
       "previewHostnamePattern": "{app}-preview.{domain}",
