@@ -2004,6 +2004,20 @@ button:disabled {
   color: var(--app-error);
   padding: 0.65rem;
   background: color-mix(in srgb, var(--app-error), transparent 92%);
+}
+.platform-secrets-modal {
+  width: min(42rem, 96vw);
+}
+.platform-secrets-form {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+.platform-secrets-form .grid-two {
+  gap: 0.65rem;
+}
+.platform-secrets-form input {
+  width: 100%;
 }`,
 
   dialogs: `.publish-modal-backdrop {

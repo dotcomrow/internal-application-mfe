@@ -43,6 +43,17 @@ type PlatformDeploymentStrategy = "terraform_cloud" | "local_terraform";
 type PlatformOperationType = "create" | "update" | "redeploy" | "delete" | "destroy";
 type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 
+type PlatformDeploySecretsInput = {
+  tfe_token: string;
+  tfe_agent_pool_id: string;
+  tfe_organization: string;
+  cloudflare_token: string;
+  cloudflare_account_id: string;
+  cloudflare_zone_id: string;
+  app_auth_gateway_admin_token: string;
+  github_token: string;
+};
+
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 interface AuthGatewayAccount {
@@ -891,6 +902,7 @@ const PLATFORM_DIRECTUS_ACTIONS = {
 const PLATFORM_DEPLOY_ACTIONS = {
   queueDeploy: "gravitee_platform_deploy_api_queuedeploy",
   queueDestroy: "gravitee_platform_deploy_api_queuedestroy",
+  saveSecrets: "gravitee_platform_deploy_api_saveplatformdeploysecrets",
 } as const;
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
@@ -2545,6 +2557,8 @@ let platformManagementError: string | null = null;
 let editingPlatformAppId: string | null = null;
 let editingPlatformOrganizationId: string | null = null;
 let platformOperationInFlightKey: string | null = null;
+let platformDeploySecretsDialogOpen = false;
+let platformDeploySecretsSaving = false;
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -8836,6 +8850,49 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
   }
 }
 
+async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise<void> {
+  if (platformDeploySecretsSaving) {
+    return;
+  }
+  const payload: PlatformDeploySecretsInput = {
+    tfe_token: getValue(form, "tfe_token"),
+    tfe_agent_pool_id: getValue(form, "tfe_agent_pool_id"),
+    tfe_organization: getValue(form, "tfe_organization"),
+    cloudflare_token: getValue(form, "cloudflare_token"),
+    cloudflare_account_id: getValue(form, "cloudflare_account_id"),
+    cloudflare_zone_id: getValue(form, "cloudflare_zone_id"),
+    app_auth_gateway_admin_token: getValue(form, "app_auth_gateway_admin_token"),
+    github_token: getValue(form, "github_token"),
+  };
+  const missing = Object.entries(payload)
+    .filter(([, value]) => !value.trim())
+    .map(([key]) => key.replace(/_/g, " "));
+  if (missing.length > 0) {
+    setToast(`Enter all deploy secret values before saving: ${missing.join(", ")}.`, "error");
+    return;
+  }
+  if (!payload.tfe_agent_pool_id.startsWith("apool-")) {
+    setToast("Terraform Cloud agent pool id must start with apool-.", "error");
+    return;
+  }
+
+  platformDeploySecretsSaving = true;
+  render();
+  try {
+    await requestPlatformAction<Record<string, unknown>>(PLATFORM_DEPLOY_ACTIONS.saveSecrets, {
+      body: payload,
+    });
+    platformDeploySecretsDialogOpen = false;
+    form.reset();
+    setToast("Platform deploy secrets were saved to Vault.", "success");
+  } catch (error) {
+    setToast(formatPlatformManagementError(error, "Failed to save platform deploy secrets."), "error");
+  } finally {
+    platformDeploySecretsSaving = false;
+    render();
+  }
+}
+
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
   if (!window.confirm(`Delete Directus app record ${app.keycloak_realm}/${app.app_key}? This only removes the registry row.`)) {
     return;
@@ -10431,6 +10488,16 @@ function createPlatformManagementPage(): HTMLElement {
                 button.textContent = platformManagementLoading ? "Loading..." : "Reload";
                 button.addEventListener("click", () => {
                   void loadPlatformManagement(true);
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = platformDeploySecretsSaving;
+                button.textContent = "Deploy secrets";
+                button.addEventListener("click", () => {
+                  platformDeploySecretsDialogOpen = true;
+                  render();
                 });
               }),
               createElement("button", (button) => {
@@ -14283,6 +14350,90 @@ function createPublishToProdDialog(): HTMLElement | null {
   });
 }
 
+function createPlatformDeploySecretsDialog(): HTMLElement | null {
+  if (!platformDeploySecretsDialogOpen) {
+    return null;
+  }
+
+  const messageId = "platform-deploy-secrets-description";
+  const closeDialog = () => {
+    if (platformDeploySecretsSaving) {
+      return;
+    }
+    platformDeploySecretsDialogOpen = false;
+    render();
+  };
+
+  return createElement("div", (backdrop) => {
+    backdrop.className = "publish-modal-backdrop platform-secrets-modal-backdrop";
+    backdrop.addEventListener("click", (event) => {
+      if (event.target !== backdrop) {
+        return;
+      }
+      closeDialog();
+    });
+
+    backdrop.append(
+      createElement("section", (dialog) => {
+        dialog.className = "publish-modal platform-secrets-modal";
+        dialog.setAttribute("role", "dialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.setAttribute("aria-labelledby", "platform-deploy-secrets-title");
+        dialog.setAttribute("aria-describedby", messageId);
+        dialog.append(
+          createElement("h3", (heading) => {
+            heading.className = "publish-modal__title";
+            heading.id = "platform-deploy-secrets-title";
+            heading.textContent = "Platform deploy secrets";
+          }),
+          createElement("p", (message) => {
+            message.className = "publish-modal__text";
+            message.id = messageId;
+            message.textContent = "Save the Terraform Cloud, Cloudflare, auth gateway, and source clone values used by platform deployments.";
+          }),
+          createElement("form", (form) => {
+            form.className = "platform-secrets-form";
+            form.setAttribute("autocomplete", "off");
+            form.innerHTML = `
+              <div class="grid-two">
+                <label>Terraform Cloud token<input name="tfe_token" type="password" required autocomplete="off" /></label>
+                <label>Terraform agent pool id<input name="tfe_agent_pool_id" required placeholder="apool-..." autocomplete="off" /></label>
+                <label>Terraform organization<input name="tfe_organization" required autocomplete="off" /></label>
+                <label>Cloudflare API token<input name="cloudflare_token" type="password" required autocomplete="off" /></label>
+                <label>Cloudflare account id<input name="cloudflare_account_id" required autocomplete="off" /></label>
+                <label>Cloudflare zone id<input name="cloudflare_zone_id" required autocomplete="off" /></label>
+                <label>Auth gateway admin token<input name="app_auth_gateway_admin_token" type="password" required autocomplete="off" /></label>
+                <label>GitHub source token<input name="github_token" type="password" required autocomplete="off" /></label>
+              </div>
+              <p class="publish-modal__warning">Values are written to Vault only. Existing platform service token data is preserved.</p>
+              <div class="publish-modal__actions">
+                <button class="secondary" type="button" data-cancel>${platformDeploySecretsSaving ? "Saving..." : "Cancel"}</button>
+                <button class="publish-modal__confirm" type="submit">${platformDeploySecretsSaving ? "Saving..." : "Save secrets"}</button>
+              </div>
+            `;
+            form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
+              input.disabled = platformDeploySecretsSaving;
+            });
+            const cancelButton = form.querySelector<HTMLButtonElement>("[data-cancel]");
+            if (cancelButton) {
+              cancelButton.disabled = platformDeploySecretsSaving;
+              cancelButton.addEventListener("click", closeDialog);
+            }
+            const submitButton = form.querySelector<HTMLButtonElement>("button[type='submit']");
+            if (submitButton) {
+              submitButton.disabled = platformDeploySecretsSaving;
+            }
+            form.addEventListener("submit", (event) => {
+              event.preventDefault();
+              void savePlatformDeploySecretsFromForm(form);
+            });
+          }),
+        );
+      }),
+    );
+  });
+}
+
 type MfeManagementScrollState = {
   listScrollTop: number;
   pageScrollTop: number;
@@ -14380,6 +14531,10 @@ function render(): void {
   const publishDialog = createPublishToProdDialog();
   if (publishDialog) {
     appRoot.append(publishDialog);
+  }
+  const platformDeploySecretsDialog = createPlatformDeploySecretsDialog();
+  if (platformDeploySecretsDialog) {
+    appRoot.append(platformDeploySecretsDialog);
   }
 
   restoreMfeManagementScrollState(scrollState);
