@@ -50,7 +50,6 @@ type PlatformDeploySecretsInput = {
   cloudflare_token: string;
   cloudflare_account_id: string;
   cloudflare_zone_id: string;
-  app_auth_gateway_admin_token: string;
   github_token: string;
 };
 
@@ -8861,7 +8860,6 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     cloudflare_token: getValue(form, "cloudflare_token"),
     cloudflare_account_id: getValue(form, "cloudflare_account_id"),
     cloudflare_zone_id: getValue(form, "cloudflare_zone_id"),
-    app_auth_gateway_admin_token: getValue(form, "app_auth_gateway_admin_token"),
     github_token: getValue(form, "github_token"),
   };
   const missing = Object.entries(payload)
@@ -14389,7 +14387,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
           createElement("p", (message) => {
             message.className = "publish-modal__text";
             message.id = messageId;
-            message.textContent = "Save the Terraform Cloud, Cloudflare, auth gateway, and source clone values used by platform deployments.";
+            message.textContent = "Save the Terraform Cloud, Cloudflare, and source clone values used by platform deployments. Auth gateway admin access uses the existing internal Vault token.";
           }),
           createElement("form", (form) => {
             form.className = "platform-secrets-form";
@@ -14402,7 +14400,6 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
                 <label>Cloudflare API token<input name="cloudflare_token" type="password" required autocomplete="off" /></label>
                 <label>Cloudflare account id<input name="cloudflare_account_id" required autocomplete="off" /></label>
                 <label>Cloudflare zone id<input name="cloudflare_zone_id" required autocomplete="off" /></label>
-                <label>Auth gateway admin token<input name="app_auth_gateway_admin_token" type="password" required autocomplete="off" /></label>
                 <label>GitHub source token<input name="github_token" type="password" required autocomplete="off" /></label>
               </div>
               <p class="publish-modal__warning">Values are written to Vault only. Existing platform service token data is preserved.</p>
