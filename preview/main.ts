@@ -8877,6 +8877,7 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
   platformDeploySecretsSaving = true;
   render();
   try {
+    setToast("Saving platform deploy secrets to Vault...", "info");
     await requestPlatformAction<Record<string, unknown>>(PLATFORM_DEPLOY_ACTIONS.saveSecrets, {
       body: payload,
     });
@@ -14392,6 +14393,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
           createElement("form", (form) => {
             form.className = "platform-secrets-form";
             form.setAttribute("autocomplete", "off");
+            form.noValidate = true;
             form.innerHTML = `
               <div class="grid-two">
                 <label>Terraform Cloud token<input name="tfe_token" type="password" required autocomplete="off" /></label>
