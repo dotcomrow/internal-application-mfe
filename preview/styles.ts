@@ -2018,6 +2018,21 @@ button:disabled {
 }
 .platform-secrets-form input {
   width: 100%;
+}
+.platform-secrets-form__status {
+  min-height: 1.15rem;
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+.platform-secrets-form__status--info {
+  color: var(--app-muted);
+}
+.platform-secrets-form__status--error {
+  color: var(--app-error);
+}
+.platform-secrets-form__status--success {
+  color: var(--app-success);
 }`,
 
   dialogs: `.publish-modal-backdrop {

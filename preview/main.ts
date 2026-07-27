@@ -53,6 +53,11 @@ type PlatformDeploySecretsInput = {
   github_token: string;
 };
 
+type PlatformDeploySecretsFeedback = {
+  message: string;
+  tone: "info" | "error" | "success";
+};
+
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 interface AuthGatewayAccount {
@@ -2567,7 +2572,22 @@ const emptyPlatformDeploySecretsDraft = (): PlatformDeploySecretsInput => ({
   cloudflare_zone_id: "",
   github_token: "",
 });
+const PLATFORM_DEPLOY_SECRET_FIELDS: Array<{
+  name: keyof PlatformDeploySecretsInput;
+  label: string;
+  type?: string;
+  placeholder?: string;
+}> = [
+  { name: "tfe_token", label: "Terraform Cloud token", type: "password" },
+  { name: "tfe_agent_pool_id", label: "Terraform agent pool id", placeholder: "apool-..." },
+  { name: "tfe_organization", label: "Terraform organization" },
+  { name: "cloudflare_token", label: "Cloudflare API token", type: "password" },
+  { name: "cloudflare_account_id", label: "Cloudflare account id" },
+  { name: "cloudflare_zone_id", label: "Cloudflare zone id" },
+  { name: "github_token", label: "GitHub source token", type: "password" },
+];
 let platformDeploySecretsDraft: PlatformDeploySecretsInput = emptyPlatformDeploySecretsDraft();
+let platformDeploySecretsFeedback: PlatformDeploySecretsFeedback | null = null;
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -8865,6 +8885,7 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
   }
 
   try {
+    setPlatformDeploySecretsDialogFeedback(form, "Checking deploy secret values...", "info");
     const payload: PlatformDeploySecretsInput = {
       tfe_token: getValue(form, "tfe_token"),
       tfe_agent_pool_id: getValue(form, "tfe_agent_pool_id"),
@@ -8879,27 +8900,35 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
       .filter(([, value]) => !value.trim())
       .map(([key]) => key.replace(/_/g, " "));
     if (missing.length > 0) {
-      setToast(`Enter all deploy secret values before saving: ${missing.join(", ")}.`, "error");
+      setPlatformDeploySecretsDialogFeedback(
+        form,
+        `Enter all deploy secret values before saving: ${missing.join(", ")}.`,
+        "error",
+      );
       return;
     }
     if (!payload.tfe_agent_pool_id.startsWith("apool-")) {
-      setToast("Terraform Cloud agent pool id must start with apool-.", "error");
+      setPlatformDeploySecretsDialogFeedback(form, "Terraform Cloud agent pool id must start with apool-.", "error");
       return;
     }
 
     platformDeploySecretsSaving = true;
+    setPlatformDeploySecretsDialogFeedback(form, "Saving platform deploy secrets to Vault...", "info");
     setPlatformDeploySecretsFormBusy(form, true);
     await requestPlatformAction<Record<string, unknown>>(PLATFORM_DEPLOY_ACTIONS.saveSecrets, {
       body: payload,
     });
     platformDeploySecretsDialogOpen = false;
     platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+    platformDeploySecretsFeedback = null;
     platformDeploySecretsSaving = false;
     setToast("Platform deploy secrets were saved to Vault.", "success");
   } catch (error) {
     platformDeploySecretsSaving = false;
-    setToast(formatPlatformManagementError(error, "Failed to save platform deploy secrets."), "error");
+    const message = formatPlatformManagementError(error, "Failed to save platform deploy secrets.");
     setPlatformDeploySecretsFormBusy(form, false);
+    setPlatformDeploySecretsDialogFeedback(form, message, "error");
+    setToast(message, "error");
   }
 }
 
@@ -8917,6 +8946,20 @@ function setPlatformDeploySecretsFormBusy(form: HTMLFormElement, isBusy: boolean
     saveButton.disabled = isBusy;
     saveButton.textContent = isBusy ? "Saving..." : "Save secrets";
   }
+}
+
+function setPlatformDeploySecretsDialogFeedback(
+  form: HTMLFormElement,
+  message: string,
+  tone: PlatformDeploySecretsFeedback["tone"],
+): void {
+  platformDeploySecretsFeedback = { message, tone };
+  const feedback = form.querySelector<HTMLElement>("[data-platform-secrets-feedback]");
+  if (!feedback) {
+    return;
+  }
+  feedback.className = `platform-secrets-form__status platform-secrets-form__status--${tone}`;
+  feedback.textContent = message;
 }
 
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
@@ -10523,6 +10566,7 @@ function createPlatformManagementPage(): HTMLElement {
                 button.textContent = "Deploy secrets";
                 button.addEventListener("click", () => {
                   platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+                  platformDeploySecretsFeedback = null;
                   platformDeploySecretsDialogOpen = true;
                   render();
                 });
@@ -14389,6 +14433,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
     }
     platformDeploySecretsDialogOpen = false;
     platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+    platformDeploySecretsFeedback = null;
     render();
   };
 
@@ -14424,47 +14469,73 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
             form.setAttribute("autocomplete", "off");
             form.noValidate = true;
             form.setAttribute("novalidate", "novalidate");
-            form.innerHTML = `
-              <div class="grid-two">
-                <label>Terraform Cloud token<input name="tfe_token" type="password" required autocomplete="off" /></label>
-                <label>Terraform agent pool id<input name="tfe_agent_pool_id" required placeholder="apool-..." autocomplete="off" /></label>
-                <label>Terraform organization<input name="tfe_organization" required autocomplete="off" /></label>
-                <label>Cloudflare API token<input name="cloudflare_token" type="password" required autocomplete="off" /></label>
-                <label>Cloudflare account id<input name="cloudflare_account_id" required autocomplete="off" /></label>
-                <label>Cloudflare zone id<input name="cloudflare_zone_id" required autocomplete="off" /></label>
-                <label>GitHub source token<input name="github_token" type="password" required autocomplete="off" /></label>
-              </div>
-              <p class="publish-modal__warning">Values are written to Vault only. Existing platform service token data is preserved.</p>
-              <div class="publish-modal__actions">
-                <button class="secondary" type="button" data-cancel>${platformDeploySecretsSaving ? "Saving..." : "Cancel"}</button>
-                <button class="publish-modal__confirm" type="button" data-save>${platformDeploySecretsSaving ? "Saving..." : "Save secrets"}</button>
-              </div>
-            `;
-            form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
-              const key = input.name as keyof PlatformDeploySecretsInput;
-              input.value = platformDeploySecretsDraft[key] ?? "";
-              input.disabled = platformDeploySecretsSaving;
-              input.addEventListener("input", () => {
-                const draftKey = input.name as keyof PlatformDeploySecretsInput;
-                platformDeploySecretsDraft = {
-                  ...platformDeploySecretsDraft,
-                  [draftKey]: input.value,
-                };
-              });
-            });
-            const cancelButton = form.querySelector<HTMLButtonElement>("[data-cancel]");
-            if (cancelButton) {
-              cancelButton.disabled = platformDeploySecretsSaving;
-              cancelButton.addEventListener("click", closeDialog);
-            }
-            const saveButton = form.querySelector<HTMLButtonElement>("[data-save]");
-            if (saveButton) {
-              saveButton.disabled = platformDeploySecretsSaving;
-              saveButton.addEventListener("click", (event) => {
-                event.preventDefault();
-                void savePlatformDeploySecretsFromForm(form);
-              });
-            }
+            const handleSave = (event: Event) => {
+              event.preventDefault();
+              void savePlatformDeploySecretsFromForm(form);
+            };
+            form.append(
+              createElement("div", (grid) => {
+                grid.className = "grid-two";
+                for (const field of PLATFORM_DEPLOY_SECRET_FIELDS) {
+                  grid.append(
+                    createElement("label", (label) => {
+                      label.textContent = field.label;
+                      label.append(
+                        createElement("input", (input) => {
+                          input.name = field.name;
+                          input.type = field.type ?? "text";
+                          input.required = true;
+                          input.autocomplete = "off";
+                          input.value = platformDeploySecretsDraft[field.name] ?? "";
+                          input.disabled = platformDeploySecretsSaving;
+                          if (field.placeholder) {
+                            input.placeholder = field.placeholder;
+                          }
+                          input.addEventListener("input", () => {
+                            platformDeploySecretsDraft = {
+                              ...platformDeploySecretsDraft,
+                              [field.name]: input.value,
+                            };
+                          });
+                        }),
+                      );
+                    }),
+                  );
+                }
+              }),
+              createElement("p", (warning) => {
+                warning.className = "publish-modal__warning";
+                warning.textContent = "Values are written to Vault only. Existing platform service token data is preserved.";
+              }),
+              createElement("p", (feedback) => {
+                feedback.dataset.platformSecretsFeedback = "true";
+                feedback.className = platformDeploySecretsFeedback
+                  ? `platform-secrets-form__status platform-secrets-form__status--${platformDeploySecretsFeedback.tone}`
+                  : "platform-secrets-form__status";
+                feedback.textContent = platformDeploySecretsFeedback?.message ?? "";
+              }),
+              createElement("div", (actions) => {
+                actions.className = "publish-modal__actions";
+                actions.append(
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.dataset.cancel = "true";
+                    button.disabled = platformDeploySecretsSaving;
+                    button.textContent = platformDeploySecretsSaving ? "Saving..." : "Cancel";
+                    button.addEventListener("click", closeDialog);
+                  }),
+                  createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "publish-modal__confirm";
+                    button.dataset.save = "true";
+                    button.disabled = platformDeploySecretsSaving;
+                    button.textContent = platformDeploySecretsSaving ? "Saving..." : "Save secrets";
+                    button.addEventListener("click", handleSave);
+                  }),
+                );
+              }),
+            );
             form.addEventListener("submit", (event) => {
               event.preventDefault();
               void savePlatformDeploySecretsFromForm(form);
