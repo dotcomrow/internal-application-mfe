@@ -2558,6 +2558,16 @@ let editingPlatformOrganizationId: string | null = null;
 let platformOperationInFlightKey: string | null = null;
 let platformDeploySecretsDialogOpen = false;
 let platformDeploySecretsSaving = false;
+const emptyPlatformDeploySecretsDraft = (): PlatformDeploySecretsInput => ({
+  tfe_token: "",
+  tfe_agent_pool_id: "",
+  tfe_organization: "",
+  cloudflare_token: "",
+  cloudflare_account_id: "",
+  cloudflare_zone_id: "",
+  github_token: "",
+});
+let platformDeploySecretsDraft: PlatformDeploySecretsInput = emptyPlatformDeploySecretsDraft();
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -8854,7 +8864,6 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     return;
   }
 
-  let saveStarted = false;
   try {
     const payload: PlatformDeploySecretsInput = {
       tfe_token: getValue(form, "tfe_token"),
@@ -8865,6 +8874,7 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
       cloudflare_zone_id: getValue(form, "cloudflare_zone_id"),
       github_token: getValue(form, "github_token"),
     };
+    platformDeploySecretsDraft = payload;
     const missing = Object.entries(payload)
       .filter(([, value]) => !value.trim())
       .map(([key]) => key.replace(/_/g, " "));
@@ -8878,21 +8888,34 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     }
 
     platformDeploySecretsSaving = true;
-    saveStarted = true;
-    setToast("Saving platform deploy secrets to Vault...", "info");
+    setPlatformDeploySecretsFormBusy(form, true);
     await requestPlatformAction<Record<string, unknown>>(PLATFORM_DEPLOY_ACTIONS.saveSecrets, {
       body: payload,
     });
     platformDeploySecretsDialogOpen = false;
-    form.reset();
+    platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+    platformDeploySecretsSaving = false;
     setToast("Platform deploy secrets were saved to Vault.", "success");
   } catch (error) {
+    platformDeploySecretsSaving = false;
     setToast(formatPlatformManagementError(error, "Failed to save platform deploy secrets."), "error");
-  } finally {
-    if (saveStarted) {
-      platformDeploySecretsSaving = false;
-      render();
-    }
+    setPlatformDeploySecretsFormBusy(form, false);
+  }
+}
+
+function setPlatformDeploySecretsFormBusy(form: HTMLFormElement, isBusy: boolean): void {
+  form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
+    input.disabled = isBusy;
+  });
+  const cancelButton = form.querySelector<HTMLButtonElement>("[data-cancel]");
+  if (cancelButton) {
+    cancelButton.disabled = isBusy;
+    cancelButton.textContent = isBusy ? "Saving..." : "Cancel";
+  }
+  const saveButton = form.querySelector<HTMLButtonElement>("[data-save]");
+  if (saveButton) {
+    saveButton.disabled = isBusy;
+    saveButton.textContent = isBusy ? "Saving..." : "Save secrets";
   }
 }
 
@@ -10499,6 +10522,7 @@ function createPlatformManagementPage(): HTMLElement {
                 button.disabled = platformDeploySecretsSaving;
                 button.textContent = "Deploy secrets";
                 button.addEventListener("click", () => {
+                  platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
                   platformDeploySecretsDialogOpen = true;
                   render();
                 });
@@ -14364,6 +14388,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
       return;
     }
     platformDeploySecretsDialogOpen = false;
+    platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
     render();
   };
 
@@ -14416,7 +14441,16 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
               </div>
             `;
             form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
+              const key = input.name as keyof PlatformDeploySecretsInput;
+              input.value = platformDeploySecretsDraft[key] ?? "";
               input.disabled = platformDeploySecretsSaving;
+              input.addEventListener("input", () => {
+                const draftKey = input.name as keyof PlatformDeploySecretsInput;
+                platformDeploySecretsDraft = {
+                  ...platformDeploySecretsDraft,
+                  [draftKey]: input.value,
+                };
+              });
             });
             const cancelButton = form.querySelector<HTMLButtonElement>("[data-cancel]");
             if (cancelButton) {
