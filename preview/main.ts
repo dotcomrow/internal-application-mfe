@@ -906,6 +906,7 @@ const PLATFORM_DIRECTUS_ACTIONS = {
 const PLATFORM_DEPLOY_ACTIONS = {
   queueDeploy: "gravitee_platform_deploy_api_queuedeploy",
   queueDestroy: "gravitee_platform_deploy_api_queuedestroy",
+  loadSecrets: "gravitee_platform_deploy_api_getplatformdeploysecrets",
   saveSecrets: "gravitee_platform_deploy_api_saveplatformdeploysecrets",
 } as const;
 type VmStatsTokenExchangeConfig = {
@@ -2562,6 +2563,7 @@ let editingPlatformAppId: string | null = null;
 let editingPlatformOrganizationId: string | null = null;
 let platformOperationInFlightKey: string | null = null;
 let platformDeploySecretsDialogOpen = false;
+let platformDeploySecretsLoading = false;
 let platformDeploySecretsSaving = false;
 const emptyPlatformDeploySecretsDraft = (): PlatformDeploySecretsInput => ({
   tfe_token: "",
@@ -8380,6 +8382,20 @@ async function requestPlatformAction<TData>(
   return payload as TData;
 }
 
+function normalizePlatformDeploySecretsPayload(payload: unknown): PlatformDeploySecretsInput {
+  const record = asRecord(payload) ?? {};
+  const source = asRecord(record.body) ?? record;
+  return {
+    tfe_token: asString(source.tfe_token),
+    tfe_agent_pool_id: asString(source.tfe_agent_pool_id),
+    tfe_organization: asString(source.tfe_organization),
+    cloudflare_token: asString(source.cloudflare_token),
+    cloudflare_account_id: asString(source.cloudflare_account_id),
+    cloudflare_zone_id: asString(source.cloudflare_zone_id),
+    github_token: asString(source.github_token),
+  };
+}
+
 function platformDirectusArray(payload: unknown): unknown[] {
   const record = asRecord(payload);
   return asArray(record?.data ?? payload);
@@ -8880,7 +8896,7 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
 }
 
 async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise<void> {
-  if (platformDeploySecretsSaving) {
+  if (platformDeploySecretsLoading || platformDeploySecretsSaving) {
     return;
   }
 
@@ -8919,7 +8935,6 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
       body: payload,
     });
     platformDeploySecretsDialogOpen = false;
-    platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
     platformDeploySecretsFeedback = null;
     platformDeploySecretsSaving = false;
     setToast("Platform deploy secrets were saved to Vault.", "success");
@@ -8929,6 +8944,31 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     setPlatformDeploySecretsFormBusy(form, false);
     setPlatformDeploySecretsDialogFeedback(form, message, "error");
     setToast(message, "error");
+  }
+}
+
+async function openPlatformDeploySecretsDialog(): Promise<void> {
+  if (platformDeploySecretsLoading || platformDeploySecretsSaving) {
+    return;
+  }
+
+  platformDeploySecretsDialogOpen = true;
+  platformDeploySecretsLoading = true;
+  platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+  platformDeploySecretsFeedback = { message: "Loading saved platform deploy secrets from Vault...", tone: "info" };
+  render();
+
+  try {
+    const payload = await requestPlatformAction<unknown>(PLATFORM_DEPLOY_ACTIONS.loadSecrets);
+    platformDeploySecretsDraft = normalizePlatformDeploySecretsPayload(payload);
+    platformDeploySecretsFeedback = null;
+  } catch (error) {
+    const message = formatPlatformManagementError(error, "Failed to load platform deploy secrets.");
+    platformDeploySecretsFeedback = { message, tone: "error" };
+    setToast(message, "error");
+  } finally {
+    platformDeploySecretsLoading = false;
+    render();
   }
 }
 
@@ -10562,13 +10602,10 @@ function createPlatformManagementPage(): HTMLElement {
               createElement("button", (button) => {
                 button.type = "button";
                 button.className = "secondary";
-                button.disabled = platformDeploySecretsSaving;
-                button.textContent = "Deploy secrets";
+                button.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
+                button.textContent = platformDeploySecretsLoading ? "Loading secrets..." : "Deploy secrets";
                 button.addEventListener("click", () => {
-                  platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
-                  platformDeploySecretsFeedback = null;
-                  platformDeploySecretsDialogOpen = true;
-                  render();
+                  void openPlatformDeploySecretsDialog();
                 });
               }),
               createElement("button", (button) => {
@@ -14428,7 +14465,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
 
   const messageId = "platform-deploy-secrets-description";
   const closeDialog = () => {
-    if (platformDeploySecretsSaving) {
+    if (platformDeploySecretsLoading || platformDeploySecretsSaving) {
       return;
     }
     platformDeploySecretsDialogOpen = false;
@@ -14487,7 +14524,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
                           input.required = true;
                           input.autocomplete = "off";
                           input.value = platformDeploySecretsDraft[field.name] ?? "";
-                          input.disabled = platformDeploySecretsSaving;
+                          input.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
                           if (field.placeholder) {
                             input.placeholder = field.placeholder;
                           }
@@ -14521,16 +14558,24 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
                     button.type = "button";
                     button.className = "secondary";
                     button.dataset.cancel = "true";
-                    button.disabled = platformDeploySecretsSaving;
-                    button.textContent = platformDeploySecretsSaving ? "Saving..." : "Cancel";
+                    button.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
+                    button.textContent = platformDeploySecretsLoading
+                      ? "Loading..."
+                      : platformDeploySecretsSaving
+                        ? "Saving..."
+                        : "Cancel";
                     button.addEventListener("click", closeDialog);
                   }),
                   createElement("button", (button) => {
                     button.type = "button";
                     button.className = "publish-modal__confirm";
                     button.dataset.save = "true";
-                    button.disabled = platformDeploySecretsSaving;
-                    button.textContent = platformDeploySecretsSaving ? "Saving..." : "Save secrets";
+                    button.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
+                    button.textContent = platformDeploySecretsLoading
+                      ? "Loading..."
+                      : platformDeploySecretsSaving
+                        ? "Saving..."
+                        : "Save secrets";
                     button.addEventListener("click", handleSave);
                   }),
                 );
