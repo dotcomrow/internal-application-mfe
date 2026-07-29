@@ -8960,8 +8960,21 @@ async function openPlatformDeploySecretsDialog(): Promise<void> {
 
   try {
     const payload = await requestPlatformAction<unknown>(PLATFORM_DEPLOY_ACTIONS.loadSecrets);
+    const response = asRecord(payload) ?? {};
     platformDeploySecretsDraft = normalizePlatformDeploySecretsPayload(payload);
-    platformDeploySecretsFeedback = null;
+    if (response.values_returned === false) {
+      const configuredKeys = asArray(response.configured_keys)
+        .map((key) => asString(key))
+        .filter(Boolean);
+      platformDeploySecretsFeedback = {
+        message: configuredKeys.length > 0
+          ? "Saved deploy secrets are configured, but this service is not returning secret values. Enter all values to replace them."
+          : "This service is not returning deploy secret values. Enter all values before saving.",
+        tone: "info",
+      };
+    } else {
+      platformDeploySecretsFeedback = null;
+    }
   } catch (error) {
     const message = formatPlatformManagementError(error, "Failed to load platform deploy secrets.");
     platformDeploySecretsFeedback = { message, tone: "error" };
