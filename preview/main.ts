@@ -9016,7 +9016,12 @@ function setPlatformDeploySecretsDialogFeedback(
 }
 
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
-  if (!window.confirm(`Delete Directus app record ${app.keycloak_realm}/${app.app_key}? This only removes the registry row.`)) {
+  if (!canDeletePlatformAppRecord(app)) {
+    setToast("Destroy app resources before deleting the registry row.", "error");
+    return;
+  }
+
+  if (!window.confirm(`Delete registry row ${app.keycloak_realm}/${app.app_key}? Resources must already be destroyed. This does not call Terraform.`)) {
     return;
   }
 
@@ -10551,6 +10556,10 @@ function getPlatformDeploymentTone(status: PlatformDeploymentStatus): "success" 
   return "pending";
 }
 
+function canDeletePlatformAppRecord(app: PlatformApp): boolean {
+  return app.deployment_status === "not_deployed" || app.deployment_status === "destroyed";
+}
+
 function createPlatformChip(label: string, tone: string = ""): HTMLElement {
   return createElement("span", (chip) => {
     chip.className = tone ? `chip chip--${tone}` : "chip";
@@ -10747,6 +10756,8 @@ function createPlatformManagementPage(): HTMLElement {
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
     const hasActiveDeployment = ["queued", "deploying", "destroying"].includes(app.deployment_status);
     const isBusyForApp = hasActiveDeployment || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+    const canDestroyResources = app.deployment_status !== "not_deployed" && app.deployment_status !== "destroyed";
+    const canDeleteRecord = canDeletePlatformAppRecord(app);
 
     return createElement("article", (card) => {
       card.className = `record-card${isEditing ? " record-card--active" : ""}`;
@@ -10810,8 +10821,11 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "secondary";
-              button.disabled = isBusyForApp;
-              button.textContent = "Destroy app";
+              button.disabled = isBusyForApp || !canDestroyResources;
+              button.title = canDestroyResources
+                ? "Destroy app resources through Terraform"
+                : "No deployed resources are recorded for this app";
+              button.textContent = "Destroy resources";
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, "destroy");
               });
@@ -10819,8 +10833,11 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "danger";
-              button.disabled = isBusyForApp;
-              button.textContent = "Delete record";
+              button.disabled = isBusyForApp || !canDeleteRecord;
+              button.title = canDeleteRecord
+                ? "Delete Directus registry row"
+                : "Destroy resources before deleting this registry row";
+              button.textContent = "Delete registry row";
               button.addEventListener("click", () => {
                 void deletePlatformApp(app);
               });
