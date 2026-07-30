@@ -10745,7 +10745,8 @@ function createPlatformManagementPage(): HTMLElement {
     const isEditing = app.id === editingPlatformAppId;
     const deployOperation: PlatformOperationType =
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
-    const isBusyForApp = Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+    const hasActiveDeployment = ["queued", "deploying", "destroying"].includes(app.deployment_status);
+    const isBusyForApp = hasActiveDeployment || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
 
     return createElement("article", (card) => {
       card.className = `record-card${isEditing ? " record-card--active" : ""}`;
@@ -10801,7 +10802,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.type = "button";
               button.className = "secondary";
               button.disabled = isBusyForApp;
-              button.textContent = deployOperation === "create" ? "Deploy app" : "Update app";
+              button.textContent = hasActiveDeployment ? "Deployment running" : deployOperation === "create" ? "Deploy app" : "Update app";
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, deployOperation);
               });
@@ -10809,7 +10810,7 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "secondary";
-              button.disabled = isBusyForApp || app.deployment_status === "destroying";
+              button.disabled = isBusyForApp;
               button.textContent = "Destroy app";
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, "destroy");
