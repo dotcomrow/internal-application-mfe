@@ -8524,6 +8524,11 @@ async function loadPlatformManagement(force = false): Promise<void> {
 
   platformManagementLoading = true;
   platformManagementError = null;
+  platformApps = [];
+  platformAppOperations = [];
+  if (force) {
+    editingPlatformAppId = null;
+  }
   setToast("Loading organization apps through Hasura...", "info");
   render();
 
@@ -8569,6 +8574,9 @@ async function loadPlatformManagement(force = false): Promise<void> {
     setToast(`Loaded ${platformApps.length} app(s).`, "success");
   } catch (error) {
     platformManagementError = formatPlatformManagementError(error, "Failed to load platform apps.");
+    platformApps = [];
+    platformAppOperations = [];
+    editingPlatformAppId = null;
     platformManagementLoaded = false;
     setToast(platformManagementError, "error");
   } finally {
