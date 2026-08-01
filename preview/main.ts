@@ -8617,9 +8617,30 @@ function isPlatformOperationBusy(status: PlatformOperationStatus): boolean {
   return status === "queued" || status === "running";
 }
 
+function getPlatformOperationEffectiveStatus(operation: PlatformAppOperation): PlatformOperationStatus {
+  if (!isPlatformOperationBusy(operation.status)) {
+    return operation.status;
+  }
+
+  const finishStep = getPlatformOperationSteps(operation.id).find((step) => step.step_key === "finish");
+  if (finishStep && !isPlatformOperationBusy(finishStep.status)) {
+    return finishStep.status;
+  }
+
+  if (operation.finished_at) {
+    return operation.error_message || operation.log_excerpt ? "failed" : "succeeded";
+  }
+
+  return operation.status;
+}
+
+function isPlatformOperationActive(operation: PlatformAppOperation): boolean {
+  return isPlatformOperationBusy(getPlatformOperationEffectiveStatus(operation));
+}
+
 function hasActivePlatformManagementWork(): boolean {
   return platformApps.some((app) => isPlatformDeploymentBusy(app.deployment_status))
-    || platformAppOperations.some((operation) => isPlatformOperationBusy(operation.status))
+    || platformAppOperations.some(isPlatformOperationActive)
     || platformOperationInFlightKey !== null;
 }
 
@@ -10913,6 +10934,7 @@ function getPlatformOperationStatusTone(status: PlatformOperationStatus): "succe
 }
 
 function getPlatformOperationCurrentMessage(operation: PlatformAppOperation): string {
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   const latestStep = [...getPlatformOperationSteps(operation.id)]
     .reverse()
     .find((step) => step.message || step.error_message || step.log_excerpt);
@@ -10928,16 +10950,16 @@ function getPlatformOperationCurrentMessage(operation: PlatformAppOperation): st
   if (operation.log_excerpt) {
     return operation.log_excerpt;
   }
-  if (operation.status === "queued") {
+  if (effectiveStatus === "queued") {
     return "Waiting for the deployment flow to start.";
   }
-  if (operation.status === "running") {
+  if (effectiveStatus === "running") {
     return `Running ${operation.operation_type} through ${operation.execution_provider}.`;
   }
-  if (operation.status === "succeeded") {
+  if (effectiveStatus === "succeeded") {
     return "Operation completed successfully.";
   }
-  if (operation.status === "failed") {
+  if (effectiveStatus === "failed") {
     return "Operation failed before a detailed error was recorded.";
   }
   return "Operation was canceled.";
@@ -11001,6 +11023,7 @@ function collectPlatformOperationMeta(operation: PlatformAppOperation): Platform
   const items: PlatformOperationDetailMetaItem[] = [];
   const result = operation.result_json;
   const steps = getPlatformOperationSteps(operation.id);
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   const currentStep = steps.find((step) => step.status === "running")
     ?? steps.find((step) => step.status === "queued")
     ?? [...steps].reverse().find((step) => Boolean(step.message || step.error_message || step.log_excerpt))
@@ -11009,14 +11032,14 @@ function collectPlatformOperationMeta(operation: PlatformAppOperation): Platform
   const elapsed = formatPlatformOperationDuration(operation.started_at, operation.finished_at);
   addPlatformMetaItem(items, "Operation ID", operation.id);
   addPlatformMetaItem(items, "App", operation.app_label || operation.app_id);
-  addPlatformMetaItem(items, "Status", operation.status);
+  addPlatformMetaItem(items, "Status", effectiveStatus);
   addPlatformMetaItem(items, "Type", operation.operation_type);
   addPlatformMetaItem(items, "Provider", operation.execution_provider);
   addPlatformMetaItem(items, "Current step", currentStep ? `${currentStep.step_label || currentStep.step_key} | ${currentStep.status}` : "");
   addPlatformMetaItem(items, "Requested", formatStamp(operation.requested_at));
   addPlatformMetaItem(items, "Started", operation.started_at ? formatStamp(operation.started_at) : "");
   addPlatformMetaItem(items, "Finished", operation.finished_at ? formatStamp(operation.finished_at) : "");
-  addPlatformMetaItem(items, "Elapsed", elapsed === "-" ? "" : `${elapsed}${operation.status === "running" ? " elapsed" : ""}`);
+  addPlatformMetaItem(items, "Elapsed", elapsed === "-" ? "" : `${elapsed}${effectiveStatus === "running" ? " elapsed" : ""}`);
   addPlatformMetaItem(items, "Workspace", operation.terraform_workspace || result.terraform_workspace);
   addPlatformMetaItem(items, "Terraform run", operation.terraform_run_id || result.terraform_run_id, operation.terraform_run_url || asString(result.terraform_run_url));
   addPlatformMetaItem(items, "Terraform status", result.terraform_run_status);
@@ -11120,6 +11143,7 @@ function normalizePlatformOperationTimelineStatus(
 }
 
 function createPlatformOperationTimelineFromEvents(operation: PlatformAppOperation): PlatformOperationTimelineItem[] {
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   return getPlatformOperationEventSource(operation)
     .map((entry): PlatformOperationTimelineItem | null => {
       const record = asRecord(entry);
@@ -11132,7 +11156,7 @@ function createPlatformOperationTimelineFromEvents(operation: PlatformAppOperati
         key: asString(record.key, asString(record.step, asString(record.phase, label))),
         label,
         detail: detail || label,
-        status: normalizePlatformOperationTimelineStatus(record.status, operation.status === "failed" ? "failed" : "running"),
+        status: normalizePlatformOperationTimelineStatus(record.status, effectiveStatus === "failed" ? "failed" : "running"),
         timestamp: asString(record.timestamp, asString(record.time, asString(record.date_created))) || null,
       };
     })
@@ -11140,11 +11164,12 @@ function createPlatformOperationTimelineFromEvents(operation: PlatformAppOperati
 }
 
 function createPlatformOperationTimelineFromSteps(operation: PlatformAppOperation): PlatformOperationTimelineItem[] {
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   return getPlatformOperationSteps(operation.id).map((step) => ({
     key: step.step_key || step.id,
     label: step.step_label || step.step_key || "Step",
     detail: formatPlatformStepDetail(step, operation),
-    status: normalizePlatformOperationTimelineStatus(step.status, operation.status === "failed" ? "failed" : "running"),
+    status: normalizePlatformOperationTimelineStatus(step.status, effectiveStatus === "failed" ? "failed" : "running"),
     timestamp: step.started_at || step.date_created,
     finishedAt: step.finished_at,
     durationMs: step.duration_ms,
@@ -11156,8 +11181,9 @@ function createPlatformOperationTimelineFromSteps(operation: PlatformAppOperatio
 }
 
 function createDerivedPlatformOperationTimeline(operation: PlatformAppOperation): PlatformOperationTimelineItem[] {
-  const isDone = operation.status === "succeeded" || operation.status === "failed" || operation.status === "canceled";
-  const failed = operation.status === "failed";
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
+  const isDone = effectiveStatus === "succeeded" || effectiveStatus === "failed" || effectiveStatus === "canceled";
+  const failed = effectiveStatus === "failed";
   const timeline: PlatformOperationTimelineItem[] = [
     {
       label: "Queued",
@@ -11195,7 +11221,7 @@ function createDerivedPlatformOperationTimeline(operation: PlatformAppOperation)
   timeline.push({
     label: "Finished",
     detail: getPlatformOperationCurrentMessage(operation),
-    status: failed ? "failed" : operation.status === "succeeded" ? "succeeded" : operation.status === "canceled" ? "failed" : "pending",
+    status: failed ? "failed" : effectiveStatus === "succeeded" ? "succeeded" : effectiveStatus === "canceled" ? "failed" : "pending",
     timestamp: operation.finished_at,
   });
 
@@ -11287,18 +11313,20 @@ function createPlatformOperationFact(label: string, value: string, href = ""): H
 }
 
 function createPlatformOperationFacts(operation: PlatformAppOperation): HTMLElement {
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   return createElement("div", (facts) => {
     facts.className = "platform-operation-detail__facts";
     facts.append(
       createPlatformOperationFact("Operation ID", operation.id),
       createPlatformOperationFact("App", operation.app_label || operation.app_id),
-      createPlatformOperationFact("Status", operation.status),
+      createPlatformOperationFact("Status", effectiveStatus),
       createPlatformOperationFact("Elapsed", formatPlatformOperationDuration(operation.started_at, operation.finished_at)),
     );
   });
 }
 
 function createPlatformOperationDiagnosticDetails(operation: PlatformAppOperation): HTMLDetailsElement | null {
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   const resultJson = formatPlatformOperationJson(operation.result_json);
   const inputJson = formatPlatformOperationJson(operation.input_json);
   const diagnostics = [
@@ -11316,12 +11344,12 @@ function createPlatformOperationDiagnosticDetails(operation: PlatformAppOperatio
     details.className = "platform-operation-detail__json";
     const key = `operation:${operation.id}:payload`;
     details.dataset.platformDetailsKey = key;
-    configurePlatformOperationDetailsState(details, key, operation.status === "failed" || operation.status === "running");
+    configurePlatformOperationDetailsState(details, key, effectiveStatus === "failed" || effectiveStatus === "running");
     details.append(
       createElement("summary", (summary) => {
-        summary.textContent = operation.status === "failed"
+        summary.textContent = effectiveStatus === "failed"
           ? "Operation error and payload"
-          : operation.status === "running"
+          : effectiveStatus === "running"
             ? "Live operation payload"
             : "Operation payload";
       }),
@@ -11616,6 +11644,7 @@ function createPlatformOperationMetaGrid(
 
 function createPlatformOperationDetailBlock(operation: PlatformAppOperation, compact = false): HTMLElement {
   const operationDiagnostics = createPlatformOperationDiagnosticDetails(operation);
+  const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
   return createElement("div", (block) => {
     const operationMeta = collectPlatformOperationMeta(operation);
     block.className = `platform-operation-detail${compact ? " platform-operation-detail--compact" : ""}`;
@@ -11633,7 +11662,7 @@ function createPlatformOperationDetailBlock(operation: PlatformAppOperation, com
               }),
             );
           }),
-          createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
+          createPlatformChip(effectiveStatus, getPlatformOperationStatusTone(effectiveStatus)),
         );
       }),
       createPlatformOperationFacts(operation),
@@ -11703,10 +11732,11 @@ function createPlatformManagementActivityPanel(operations: PlatformAppOperation[
                       );
                     }),
                     createElement("div", (chips) => {
+                      const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
                       chips.className = "inline-actions";
                       chips.append(
                         createPlatformChip(operation.operation_type),
-                        createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
+                        createPlatformChip(effectiveStatus, getPlatformOperationStatusTone(effectiveStatus)),
                         createPlatformChip(`${steps.length} step${steps.length === 1 ? "" : "s"}`, steps.length > 0 ? "success" : "pending"),
                       );
                     }),
@@ -11729,7 +11759,7 @@ function createPlatformManagementPage(): HTMLElement {
   const appDraft = editingApp ?? getDefaultPlatformAppDraft("");
   const deployedApps = platformApps.filter((app) => app.deployment_status === "deployed");
   const runningOperations = platformAppOperations.filter(
-    (operation) => operation.status === "queued" || operation.status === "running",
+    isPlatformOperationActive,
   );
   const sortedApps = [...platformApps].sort((left, right) => {
     const realmCompare = left.keycloak_realm.localeCompare(right.keycloak_realm);
@@ -11901,6 +11931,7 @@ function createPlatformManagementPage(): HTMLElement {
     const isBusyForApp = hasActiveDeployment || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
     const canDestroyResources = app.deployment_status !== "not_deployed" && app.deployment_status !== "destroyed";
     const latestOperation = getLatestPlatformOperationForApp(app.id);
+    const latestOperationStatus = latestOperation ? getPlatformOperationEffectiveStatus(latestOperation) : null;
 
     return createElement("article", (card) => {
       card.className = `record-card organization-app-card${isEditing || isSelected ? " record-card--active" : ""}`;
@@ -11953,12 +11984,12 @@ function createPlatformManagementPage(): HTMLElement {
               p.textContent = app.last_error
                 ? `Last error: ${app.last_error}`
                 : latestOperation
-                  ? `Latest ${latestOperation.operation_type}: ${latestOperation.status} - ${getPlatformOperationCurrentMessage(latestOperation)}`
+                  ? `Latest ${latestOperation.operation_type}: ${latestOperationStatus} - ${getPlatformOperationCurrentMessage(latestOperation)}`
                 : `Updated ${formatStamp(app.date_updated || app.date_created)}`;
             }),
           );
         }),
-        latestOperation && isPlatformOperationBusy(latestOperation.status)
+        latestOperation && isPlatformOperationActive(latestOperation)
           ? createPlatformOperationDetailBlock(latestOperation, true)
           : document.createTextNode(""),
         createElement("div", (actions) => {
@@ -12191,6 +12222,7 @@ function createPlatformManagementPage(): HTMLElement {
           createElement("div", (list) => {
             list.className = "organization-app-detail__operation-list";
             for (const operation of previousOperations) {
+              const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
               list.append(
                 createElement("details", (details) => {
                   details.className = "organization-app-detail__operation-entry";
@@ -12207,7 +12239,7 @@ function createPlatformManagementPage(): HTMLElement {
                         createElement("span", (span) => {
                           span.textContent = `${operation.operation_type} | ${formatStamp(operation.requested_at)}`;
                         }),
-                        createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
+                        createPlatformChip(effectiveStatus, getPlatformOperationStatusTone(effectiveStatus)),
                       );
                     }),
                     createPlatformOperationDetailBlock(operation),
