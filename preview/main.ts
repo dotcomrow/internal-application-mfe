@@ -2595,6 +2595,7 @@ let platformManagementError: string | null = null;
 let platformManagementRefreshing = false;
 let platformManagementStatusPollHandle: number | null = null;
 let editingPlatformAppId: string | null = null;
+let selectedPlatformAppDetailId: string | null = null;
 let editingPlatformOrganizationId: string | null = null;
 let platformOperationInFlightKey: string | null = null;
 let platformDeploySecretsDialogOpen = false;
@@ -8684,10 +8685,14 @@ async function refreshPlatformManagementStatus(): Promise<void> {
     platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
     platformAppOperations = platformDirectusArray(operationsPayload).map(normalizePlatformOperation);
     platformAppOperationSteps = operationSteps;
+    await removeCompletedDeletedPlatformApps();
     platformManagementError = null;
 
     if (editingPlatformAppId && !platformApps.some((app) => app.id === editingPlatformAppId)) {
       editingPlatformAppId = null;
+    }
+    if (selectedPlatformAppDetailId && !platformApps.some((app) => app.id === selectedPlatformAppDetailId)) {
+      selectedPlatformAppDetailId = null;
     }
   } catch (error) {
     platformManagementError = formatPlatformManagementError(error, "Failed to refresh platform deployment status.");
@@ -8746,6 +8751,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
     platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
     platformAppOperations = platformDirectusArray(operationsPayload).map(normalizePlatformOperation);
     platformAppOperationSteps = operationSteps;
+    await removeCompletedDeletedPlatformApps();
     platformManagementLoaded = true;
 
     if (editingPlatformOrganizationId && !platformOrganizations.some((org) => org.id === editingPlatformOrganizationId)) {
@@ -8756,6 +8762,9 @@ async function loadPlatformManagement(force = false): Promise<void> {
     }
     if (editingPlatformAppId && !platformApps.some((app) => app.id === editingPlatformAppId)) {
       editingPlatformAppId = null;
+    }
+    if (selectedPlatformAppDetailId && !platformApps.some((app) => app.id === selectedPlatformAppDetailId)) {
+      selectedPlatformAppDetailId = null;
     }
 
     setToast(`Loaded ${platformApps.length} app(s).`, "success");
@@ -8789,6 +8798,13 @@ function getEditingPlatformApp(): PlatformApp | null {
     return null;
   }
   return platformApps.find((app) => app.id === editingPlatformAppId) ?? null;
+}
+
+function getSelectedPlatformDetailApp(): PlatformApp | null {
+  if (!selectedPlatformAppDetailId) {
+    return null;
+  }
+  return platformApps.find((app) => app.id === selectedPlatformAppDetailId) ?? null;
 }
 
 function normalizePlatformAppKey(value: string): string {
@@ -9215,11 +9231,14 @@ function setPlatformDeploySecretsDialogFeedback(
 
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
   if (!canDeletePlatformAppRecord(app)) {
-    setToast("Destroy app resources before deleting the registry row.", "error");
+    if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key}? This will destroy managed resources first, then remove the app from Organization Management.`)) {
+      return;
+    }
+    await queuePlatformAppOperation(app, "delete");
     return;
   }
 
-  if (!window.confirm(`Delete registry row ${app.keycloak_realm}/${app.app_key}? Resources must already be destroyed. This does not call Terraform.`)) {
+  if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key} from Organization Management?`)) {
     return;
   }
 
@@ -9233,10 +9252,13 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
     if (editingPlatformAppId === app.id) {
       editingPlatformAppId = null;
     }
-    setToast(`Deleted app record ${app.keycloak_realm}/${app.app_key}.`, "success");
+    if (selectedPlatformAppDetailId === app.id) {
+      selectedPlatformAppDetailId = null;
+    }
+    setToast(`Deleted app ${app.keycloak_realm}/${app.app_key}.`, "success");
     await loadPlatformManagement(true);
   } catch (error) {
-    setToast(formatPlatformManagementError(error, "Failed to delete app record."), "error");
+    setToast(formatPlatformManagementError(error, "Failed to delete app."), "error");
   } finally {
     platformOperationInFlightKey = null;
     render();
@@ -10758,6 +10780,37 @@ function canDeletePlatformAppRecord(app: PlatformApp): boolean {
   return app.deployment_status === "not_deployed" || app.deployment_status === "destroyed";
 }
 
+async function removeCompletedDeletedPlatformApps(): Promise<void> {
+  const appsToRemove = platformApps.filter((app) => {
+    if (app.deployment_status !== "destroyed") {
+      return false;
+    }
+    const latestOperation = getLatestPlatformOperationForApp(app.id);
+    return latestOperation?.operation_type === "delete" && latestOperation.status === "succeeded";
+  });
+
+  if (appsToRemove.length === 0) {
+    return;
+  }
+
+  for (const app of appsToRemove) {
+    try {
+      await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.deleteApp, {
+        path: { id: app.id },
+      });
+      platformApps = platformApps.filter((entry) => entry.id !== app.id);
+      if (editingPlatformAppId === app.id) {
+        editingPlatformAppId = null;
+      }
+      if (selectedPlatformAppDetailId === app.id) {
+        selectedPlatformAppDetailId = null;
+      }
+    } catch (error) {
+      console.warn(`Unable to remove completed deleted platform app ${app.app_key}.`, error);
+    }
+  }
+}
+
 function createPlatformChip(label: string, tone: string = ""): HTMLElement {
   return createElement("span", (chip) => {
     chip.className = tone ? `chip chip--${tone}` : "chip";
@@ -10774,7 +10827,13 @@ function formatJsonForForm(value: Record<string, unknown>): string {
 }
 
 function getLatestPlatformOperationForApp(appId: string): PlatformAppOperation | null {
-  return platformAppOperations.find((operation) => operation.app_id === appId) ?? null;
+  return getPlatformOperationsForApp(appId)[0] ?? null;
+}
+
+function getPlatformOperationsForApp(appId: string): PlatformAppOperation[] {
+  return platformAppOperations
+    .filter((operation) => operation.app_id === appId)
+    .sort((left, right) => (right.date_created || right.requested_at).localeCompare(left.date_created || left.requested_at));
 }
 
 function getPlatformOperationSteps(operationId: string): PlatformAppOperationStep[] {
@@ -11125,10 +11184,10 @@ function createPlatformOperationDetailBlock(operation: PlatformAppOperation, com
 function createPlatformManagementPage(): HTMLElement {
   const organization = getSelectedPlatformOrganization();
   const editingApp = getEditingPlatformApp();
+  const detailApp = getSelectedPlatformDetailApp();
   const appDraft = editingApp ?? getDefaultPlatformAppDraft("");
-  const activeApps = platformApps.filter((app) => app.status === "active");
   const deployedApps = platformApps.filter((app) => app.deployment_status === "deployed");
-  const queuedOperations = platformAppOperations.filter(
+  const runningOperations = platformAppOperations.filter(
     (operation) => operation.status === "queued" || operation.status === "running",
   );
   const sortedApps = [...platformApps].sort((left, right) => {
@@ -11159,6 +11218,15 @@ function createPlatformManagementPage(): HTMLElement {
                 p.className = "section-muted";
                 p.textContent = statusDescription;
               }),
+              createElement("div", (chips) => {
+                chips.className = "inline-actions organization-status-strip";
+                chips.append(
+                  createPlatformChip(`${platformApps.length} apps`),
+                  createPlatformChip(`${deployedApps.length} deployed`, deployedApps.length > 0 ? "success" : "pending"),
+                  createPlatformChip(`${runningOperations.length} running`, runningOperations.length > 0 ? "warning" : "pending"),
+                  createPlatformChip(`${countAppsByRealm("internal")} internal / ${countAppsByRealm("external")} external`),
+                );
+              }),
             );
           }),
           createElement("div", (actions) => {
@@ -11187,19 +11255,12 @@ function createPlatformManagementPage(): HTMLElement {
                 button.textContent = "New app";
                 button.addEventListener("click", () => {
                   editingPlatformAppId = null;
+                  selectedPlatformAppDetailId = null;
                   render();
                 });
               }),
             );
           }),
-        );
-      }),
-      createElement("div", (summary) => {
-        summary.className = "metrics-grid organization-summary";
-        summary.append(
-          createMetric("Total apps", String(platformApps.length), `${activeApps.length} active`),
-          createMetric("Deployed", String(deployedApps.length), `${queuedOperations.length} queued or running`),
-          createMetric("Realm split", `${countAppsByRealm("internal")}/${countAppsByRealm("external")}`, "internal / external"),
         );
       }),
     );
@@ -11219,10 +11280,12 @@ function createPlatformManagementPage(): HTMLElement {
 
     section.append(
       createElement("div", (layout) => {
-        layout.className = "module-management-grid organization-management-grid";
-        layout.append(createPlatformAppList(sortedApps), createPlatformForms(organization, appDraft, Boolean(editingApp)));
+        layout.className = "organization-management-grid";
+        layout.append(
+          createPlatformAppList(sortedApps),
+          createPlatformWorkspacePanel(organization, appDraft, Boolean(editingApp), detailApp),
+        );
       }),
-      createPlatformOperationsPanel(),
     );
 
     if (!platformManagementLoaded && !platformManagementLoading && !platformManagementError) {
@@ -11239,24 +11302,6 @@ function createPlatformManagementPage(): HTMLElement {
     return platformApps.filter((app) => app.keycloak_realm === realm).length;
   }
 
-  function createMetric(title: string, value: string, detail: string): HTMLElement {
-    return createElement("article", (card) => {
-      card.className = "metric-card";
-      card.append(
-        createElement("h3", (h3) => {
-          h3.textContent = title;
-        }),
-        createElement("p", (p) => {
-          p.textContent = value;
-        }),
-        createElement("p", (p) => {
-          p.className = "section-muted";
-          p.textContent = detail;
-        }),
-      );
-    });
-  }
-
   function createPlatformAppList(apps: PlatformApp[]): HTMLElement {
     return createElement("article", (panel) => {
       panel.className = "record-card organization-app-list";
@@ -11271,7 +11316,7 @@ function createPlatformManagementPage(): HTMLElement {
                 }),
                 createElement("p", (p) => {
                   p.className = "section-muted";
-                  p.textContent = `${apps.length} Directus platform app record(s)`;
+                  p.textContent = `${apps.length} app${apps.length === 1 ? "" : "s"} managed by Directus`;
                 }),
               );
             }),
@@ -11304,18 +11349,32 @@ function createPlatformManagementPage(): HTMLElement {
 
   function createPlatformAppCard(app: PlatformApp): HTMLElement {
     const isEditing = app.id === editingPlatformAppId;
+    const isSelected = app.id === selectedPlatformAppDetailId;
     const deployOperation: PlatformOperationType =
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
     const hasActiveDeployment = ["queued", "deploying", "destroying"].includes(app.deployment_status);
     const isBusyForApp = hasActiveDeployment || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
     const canDestroyResources = app.deployment_status !== "not_deployed" && app.deployment_status !== "destroyed";
-    const canDeleteRecord = canDeletePlatformAppRecord(app);
     const latestOperation = getLatestPlatformOperationForApp(app.id);
-    const shouldShowOperationDetail = latestOperation !== null
-      && (isPlatformOperationBusy(latestOperation.status) || app.deployment_status === "failed" || latestOperation.status === "failed");
 
     return createElement("article", (card) => {
-      card.className = `record-card${isEditing ? " record-card--active" : ""}`;
+      card.className = `record-card organization-app-card${isEditing || isSelected ? " record-card--active" : ""}`;
+      card.tabIndex = 0;
+      card.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button,a,input,select,textarea")) {
+          return;
+        }
+        selectedPlatformAppDetailId = app.id;
+        render();
+      });
+      card.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") {
+          return;
+        }
+        event.preventDefault();
+        selectedPlatformAppDetailId = app.id;
+        render();
+      });
       card.append(
         createElement("header", (header) => {
           header.className = "record-card__top";
@@ -11348,20 +11407,32 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("p", (p) => {
               p.textContent = app.last_error
                 ? `Last error: ${app.last_error}`
+                : latestOperation
+                  ? `Latest ${latestOperation.operation_type}: ${latestOperation.status} - ${getPlatformOperationCurrentMessage(latestOperation)}`
                 : `Updated ${formatStamp(app.date_updated || app.date_created)}`;
             }),
           );
         }),
-        ...(shouldShowOperationDetail && latestOperation ? [createPlatformOperationDetailBlock(latestOperation, true)] : []),
         createElement("div", (actions) => {
           actions.className = "inline-actions organization-app-actions";
           actions.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = isSelected;
+              button.textContent = isSelected ? "Details open" : "Details";
+              button.addEventListener("click", () => {
+                selectedPlatformAppDetailId = app.id;
+                render();
+              });
+            }),
             createElement("button", (button) => {
               button.type = "button";
               button.textContent = isEditing ? "Editing" : "Edit";
               button.disabled = isEditing;
               button.addEventListener("click", () => {
                 editingPlatformAppId = app.id;
+                selectedPlatformAppDetailId = null;
                 render();
               });
             }),
@@ -11376,24 +11447,12 @@ function createPlatformManagementPage(): HTMLElement {
             }),
             createElement("button", (button) => {
               button.type = "button";
-              button.className = "secondary";
-              button.disabled = isBusyForApp || !canDestroyResources;
-              button.title = canDestroyResources
-                ? "Destroy app resources through Terraform"
-                : "No deployed resources are recorded for this app";
-              button.textContent = "Destroy resources";
-              button.addEventListener("click", () => {
-                void queuePlatformAppOperation(app, "destroy");
-              });
-            }),
-            createElement("button", (button) => {
-              button.type = "button";
               button.className = "danger";
-              button.disabled = isBusyForApp || !canDeleteRecord;
-              button.title = canDeleteRecord
-                ? "Delete Directus registry row"
-                : "Destroy resources before deleting this registry row";
-              button.textContent = "Delete registry row";
+              button.disabled = isBusyForApp;
+              button.title = canDestroyResources
+                ? "Destroy managed resources and remove this app"
+                : "Remove this app from Organization Management";
+              button.textContent = "Delete app";
               button.addEventListener("click", () => {
                 void deletePlatformApp(app);
               });
@@ -11404,10 +11463,190 @@ function createPlatformManagementPage(): HTMLElement {
     });
   }
 
-  function createPlatformForms(activeOrganization: PlatformOrganization | null, activeApp: PlatformApp, isEditingApp: boolean): HTMLElement {
+  function createPlatformWorkspacePanel(
+    activeOrganization: PlatformOrganization | null,
+    activeApp: PlatformApp,
+    isEditingApp: boolean,
+    detailApp: PlatformApp | null,
+  ): HTMLElement {
     return createElement("div", (forms) => {
-      forms.className = "organization-forms";
-      forms.append(createPlatformAppForm(activeApp, isEditingApp), createPlatformOrganizationForm(activeOrganization));
+      forms.className = "organization-forms organization-workspace-panel";
+      forms.append(
+        detailApp ? createPlatformAppDetailPanel(detailApp) : createPlatformAppForm(activeApp, isEditingApp),
+        createPlatformOrganizationForm(activeOrganization),
+      );
+    });
+  }
+
+  function createPlatformAppDetailPanel(app: PlatformApp): HTMLElement {
+    const operations = getPlatformOperationsForApp(app.id);
+    const latestOperation = operations[0] ?? null;
+    const deployOperation: PlatformOperationType =
+      app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
+    const isBusyForApp = ["queued", "deploying", "destroying"].includes(app.deployment_status)
+      || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+
+    return createElement("article", (panel) => {
+      panel.className = "form-card organization-app-detail";
+      panel.append(
+        createElement("div", (header) => {
+          header.className = "section-title-wrap section-title-wrap--inline";
+          header.append(
+            createElement("div", (copy) => {
+              copy.append(
+                createElement("h3", (h3) => {
+                  h3.textContent = app.display_name || app.app_key;
+                }),
+                createElement("p", (p) => {
+                  p.className = "section-muted";
+                  p.textContent = `${app.keycloak_realm}/${app.app_key}`;
+                }),
+              );
+            }),
+            createElement("div", (chips) => {
+              chips.className = "inline-actions";
+              chips.append(
+                createPlatformChip(app.status, app.status === "active" ? "success" : app.status === "draft" ? "pending" : "warning"),
+                createPlatformChip(app.deployment_status.replace(/_/g, " "), getPlatformDeploymentTone(app.deployment_status)),
+              );
+            }),
+          );
+        }),
+        createElement("div", (facts) => {
+          facts.className = "organization-app-detail__facts";
+          facts.append(
+            createPlatformAppFact("Production", app.production_url || "-"),
+            createPlatformAppFact("Preview", app.preview_url || "-"),
+            createPlatformAppFact("Terraform", `${app.terraform_workspace_production || "-"} / ${app.terraform_workspace_preview || "-"}`),
+            createPlatformAppFact("Shell repo", app.template_source_repo || "-"),
+          );
+        }),
+        createElement("div", (actions) => {
+          actions.className = "inline-actions organization-app-actions";
+          actions.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.textContent = "Edit app";
+              button.addEventListener("click", () => {
+                editingPlatformAppId = app.id;
+                selectedPlatformAppDetailId = null;
+                render();
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = isBusyForApp;
+              button.textContent = isBusyForApp ? "Deployment running" : deployOperation === "create" ? "Deploy app" : "Update app";
+              button.addEventListener("click", () => {
+                void queuePlatformAppOperation(app, deployOperation);
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "danger";
+              button.disabled = isBusyForApp;
+              button.textContent = "Delete app";
+              button.addEventListener("click", () => {
+                void deletePlatformApp(app);
+              });
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.textContent = "Close details";
+              button.addEventListener("click", () => {
+                selectedPlatformAppDetailId = null;
+                render();
+              });
+            }),
+          );
+        }),
+      );
+
+      if (app.last_error) {
+        panel.append(
+          createElement("p", (notice) => {
+            notice.className = "section-muted organization-error";
+            notice.textContent = app.last_error;
+          }),
+        );
+      }
+
+      panel.append(createPlatformAppOperationHistory(app, latestOperation, operations));
+    });
+  }
+
+  function createPlatformAppFact(label: string, value: string): HTMLElement {
+    return createElement("div", (fact) => {
+      fact.className = "organization-app-detail__fact";
+      fact.append(
+        createElement("span", (span) => {
+          span.textContent = label;
+        }),
+        createElement("strong", (strong) => {
+          strong.textContent = value;
+        }),
+      );
+    });
+  }
+
+  function createPlatformAppOperationHistory(
+    app: PlatformApp,
+    latestOperation: PlatformAppOperation | null,
+    operations: PlatformAppOperation[],
+  ): HTMLElement {
+    return createElement("section", (section) => {
+      section.className = "organization-app-detail__operations";
+      section.append(
+        createElement("div", (header) => {
+          header.className = "section-title-wrap";
+          header.append(
+            createElement("h4", (h4) => {
+              h4.textContent = "Operation history";
+            }),
+            createElement("p", (p) => {
+              p.className = "section-muted";
+              p.textContent = operations.length > 0
+                ? `${operations.length} operation${operations.length === 1 ? "" : "s"} recorded for ${app.app_key}`
+                : "No operations recorded for this app.";
+            }),
+          );
+        }),
+      );
+
+      if (!latestOperation) {
+        return;
+      }
+
+      section.append(createPlatformOperationDetailBlock(latestOperation));
+
+      const previousOperations = operations.slice(1, 8);
+      if (previousOperations.length > 0) {
+        section.append(
+          createElement("div", (list) => {
+            list.className = "organization-app-detail__operation-list";
+            for (const operation of previousOperations) {
+              list.append(
+                createElement("details", (details) => {
+                  details.className = "organization-app-detail__operation-entry";
+                  details.append(
+                    createElement("summary", (summary) => {
+                      summary.append(
+                        createElement("span", (span) => {
+                          span.textContent = `${operation.operation_type} | ${formatStamp(operation.requested_at)}`;
+                        }),
+                        createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
+                      );
+                    }),
+                    createPlatformOperationDetailBlock(operation),
+                  );
+                }),
+              );
+            }
+          }),
+        );
+      }
     });
   }
 
@@ -11568,76 +11807,6 @@ function createPlatformManagementPage(): HTMLElement {
         event.preventDefault();
         void upsertPlatformOrganizationFromForm(form);
       });
-    });
-  }
-
-  function createPlatformOperationsPanel(): HTMLElement {
-    return createElement("article", (panel) => {
-      panel.className = "record-card organization-operations";
-      panel.append(
-        createElement("div", (header) => {
-          header.className = "section-title-wrap section-title-wrap--inline";
-          header.append(
-            createElement("div", (copy) => {
-              copy.append(
-                createElement("h3", (h3) => {
-                  h3.textContent = "Recent operations";
-                }),
-                createElement("p", (p) => {
-                  p.className = "section-muted";
-                  p.textContent = "Deployment operations are executed by the Kubernetes platform deploy service.";
-                }),
-              );
-            }),
-          );
-        }),
-      );
-
-      if (platformAppOperations.length === 0) {
-        panel.append(
-          createElement("p", (p) => {
-            p.className = "section-muted";
-            p.textContent = "No platform operations have been recorded yet.";
-          }),
-        );
-        return panel;
-      }
-
-      panel.append(
-        createElement("div", (list) => {
-          list.className = "organization-operation-list";
-          for (const operation of platformAppOperations.slice(0, 12)) {
-            list.append(
-              createElement("article", (card) => {
-                card.className = "record-card organization-operation-card";
-                card.append(
-                  createElement("div", (top) => {
-                    top.className = "record-card__top";
-                    top.append(
-                      createElement("h4", (h4) => {
-                        h4.textContent = `${operation.operation_type} | ${operation.app_label || operation.app_id}`;
-                      }),
-                      createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
-                    );
-                  }),
-                  createElement("div", (meta) => {
-                    meta.className = "record-meta";
-                    meta.append(
-                      createElement("p", (p) => {
-                        p.textContent = `Provider: ${operation.execution_provider} | Workspace: ${operation.terraform_workspace || "-"}`;
-                      }),
-                      createElement("p", (p) => {
-                        p.textContent = `Requested ${formatStamp(operation.requested_at)}`;
-                      }),
-                    );
-                  }),
-                  createPlatformOperationDetailBlock(operation),
-                );
-              }),
-            );
-          }
-        }),
-      );
     });
   }
 

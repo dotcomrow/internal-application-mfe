@@ -1962,27 +1962,39 @@ button:disabled {
   gap: 0.75rem;
   min-height: 0;
 }
-.organization-summary {
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+.organization-status-strip {
+  margin-top: 0.35rem;
 }
 .organization-management-grid {
+  display: grid;
+  gap: 0.75rem;
   align-items: start;
+  grid-template-columns: minmax(22rem, 0.9fr) minmax(28rem, 1.1fr);
 }
 .organization-app-list,
 .organization-forms,
-.organization-operations {
+.organization-workspace-panel {
   min-width: 0;
 }
 .organization-app-list__items,
-.organization-forms,
-.organization-operation-list {
+.organization-forms {
   display: grid;
   gap: 0.6rem;
 }
 .organization-app-list__items {
-  max-height: min(58rem, calc(100svh - 18rem));
+  max-height: min(58rem, calc(100svh - 16rem));
   overflow-y: auto;
   padding-right: 0.2rem;
+}
+.organization-app-card {
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+.organization-app-card:hover,
+.organization-app-card:focus-visible {
+  border-color: color-mix(in srgb, var(--app-brand), var(--app-border) 40%);
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 28%);
+  outline: none;
 }
 .organization-app-actions {
   margin-top: 0.55rem;
@@ -1992,11 +2004,62 @@ button:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 0.78rem;
 }
-.organization-operation-list {
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+.organization-app-detail {
+  display: grid;
+  gap: 0.7rem;
 }
-.organization-operation-card {
-  padding: 0.65rem;
+.organization-app-detail__facts {
+  display: grid;
+  gap: 0.45rem;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+}
+.organization-app-detail__fact {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.55rem;
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 42%);
+}
+.organization-app-detail__fact span {
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.organization-app-detail__fact strong {
+  font-size: 0.82rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.organization-app-detail__operations,
+.organization-app-detail__operation-list {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.organization-app-detail__operation-entry {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.55rem;
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 30%);
+}
+.organization-app-detail__operation-entry summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+@media (max-width: 900px) {
+  .organization-management-grid {
+    grid-template-columns: 1fr;
+  }
+  .organization-app-list__items {
+    max-height: none;
+  }
 }
 .platform-operation-detail {
   display: grid;
