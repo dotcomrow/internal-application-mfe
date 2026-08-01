@@ -1961,6 +1961,7 @@ button:disabled {
   align-content: start;
   gap: 0.75rem;
   min-height: 0;
+  overflow-anchor: none;
 }
 .organization-status-strip {
   margin-top: 0.35rem;
@@ -1975,6 +1976,7 @@ button:disabled {
 .organization-forms,
 .organization-workspace-panel {
   min-width: 0;
+  overflow-anchor: none;
 }
 .organization-app-list__items,
 .organization-forms {
@@ -1983,6 +1985,7 @@ button:disabled {
 }
 .organization-app-list__items {
   max-height: min(58rem, calc(100svh - 16rem));
+  overflow-anchor: none;
   overflow-y: auto;
   padding-right: 0.2rem;
 }
@@ -2067,6 +2070,48 @@ button:disabled {
   margin-top: 0.7rem;
   min-width: 0;
 }
+.organization-activity-panel {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--app-warning), var(--app-border) 50%);
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: color-mix(in srgb, var(--app-warning), transparent 94%);
+}
+.organization-activity-panel__list {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.organization-activity-panel__entry {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.organization-activity-panel__summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.organization-activity-panel__summary strong {
+  display: block;
+  font-size: 0.9rem;
+}
+.organization-activity-panel__summary p {
+  margin: 0.15rem 0 0;
+  color: var(--app-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .organization-activity-panel__summary {
+    display: grid;
+  }
+}
 .platform-operation-detail--compact {
   border: 1px solid var(--app-border);
   border-radius: 8px;
@@ -2088,11 +2133,103 @@ button:disabled {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.platform-operation-detail__facts {
+  display: grid;
+  gap: 0.45rem;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  min-width: 0;
+}
+.platform-operation-detail__facts--step {
+  margin-top: 0.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+}
+.platform-operation-detail__fact {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.5rem;
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 36%);
+}
+.platform-operation-detail__fact span {
+  color: var(--app-muted);
+  font-size: 0.68rem;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.platform-operation-detail__fact strong,
+.platform-operation-detail__fact a {
+  color: var(--app-text);
+  font-size: 0.76rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.platform-operation-detail__fact a {
+  color: var(--app-brand);
+  text-decoration: none;
+}
+.platform-operation-detail__fact a:hover {
+  text-decoration: underline;
+}
 .platform-operation-detail__meta {
   display: grid;
   gap: 0.25rem;
   border-top: 1px solid var(--app-border);
   padding-top: 0.55rem;
+}
+.platform-operation-detail__meta-grid,
+.platform-operation-timeline__detail-grid {
+  display: grid;
+  gap: 0.35rem;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  min-width: 0;
+  margin: 0;
+}
+.platform-operation-detail__meta-grid {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.55rem;
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 40%);
+}
+.platform-operation-detail__meta-grid--step {
+  margin-top: 0.5rem;
+}
+.platform-operation-timeline__detail-grid {
+  margin-top: 0.35rem;
+  padding: 0.45rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 34%);
+}
+.platform-operation-detail__meta-grid div,
+.platform-operation-timeline__detail-grid div {
+  min-width: 0;
+}
+.platform-operation-detail__meta-grid dt,
+.platform-operation-timeline__detail-grid dt {
+  color: var(--app-muted);
+  font-size: 0.68rem;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.platform-operation-detail__meta-grid dd,
+.platform-operation-timeline__detail-grid dd {
+  margin: 0.1rem 0 0;
+  color: var(--app-text);
+  font-size: 0.76rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.platform-operation-detail__meta-grid a,
+.platform-operation-timeline__detail-grid a {
+  color: var(--app-brand);
+  text-decoration: none;
+}
+.platform-operation-detail__meta-grid a:hover,
+.platform-operation-timeline__detail-grid a:hover {
+  text-decoration: underline;
 }
 .platform-operation-detail__json {
   border-top: 1px solid var(--app-border);
@@ -2121,6 +2258,56 @@ button:disabled {
 }
 .platform-operation-detail__json--step pre {
   max-height: 14rem;
+}
+.platform-operation-step-details {
+  display: grid;
+  gap: 0.5rem;
+  border-top: 1px solid var(--app-border);
+  padding-top: 0.55rem;
+}
+.platform-operation-step-details h5 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.platform-operation-step-details__list {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.platform-operation-step-details__entry {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.55rem;
+  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 30%);
+}
+.platform-operation-step-details__entry--running {
+  border-color: color-mix(in srgb, var(--app-warning), var(--app-border) 45%);
+}
+.platform-operation-step-details__entry--failed {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 45%);
+}
+.platform-operation-step-details__entry summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  cursor: pointer;
+  font-size: 0.84rem;
+  min-width: 0;
+}
+.platform-operation-step-details__entry summary span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.platform-operation-step-details__message {
+  margin: 0.55rem 0 0;
+  color: var(--app-muted);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.platform-operation-step-details__message--error {
+  color: var(--app-error);
 }
 .platform-operation-timeline {
   display: grid;

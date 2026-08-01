@@ -736,15 +736,23 @@ interface PlatformAppOperation {
 }
 
 interface PlatformOperationTimelineItem {
+  key?: string;
   label: string;
   detail: string;
   status: "pending" | "running" | "succeeded" | "failed";
   timestamp: string | null;
   finishedAt?: string | null;
   durationMs?: number | null;
+  meta?: PlatformOperationDetailMetaItem[];
   result_json?: Record<string, unknown>;
   error_message?: string;
   log_excerpt?: string;
+}
+
+interface PlatformOperationDetailMetaItem {
+  label: string;
+  value: string;
+  href?: string;
 }
 
 interface PlatformAppOperationStep {
@@ -2594,6 +2602,7 @@ let platformManagementLoaded = false;
 let platformManagementError: string | null = null;
 let platformManagementRefreshing = false;
 let platformManagementStatusPollHandle: number | null = null;
+const platformOperationOpenDetailKeys = new Set<string>();
 let editingPlatformAppId: string | null = null;
 let selectedPlatformAppDetailId: string | null = null;
 let editingPlatformOrganizationId: string | null = null;
@@ -8637,7 +8646,7 @@ function ensurePlatformManagementStatusPoll(): void {
   }, PLATFORM_MANAGEMENT_STATUS_POLL_MS);
 }
 
-async function loadPlatformOperationSteps(): Promise<PlatformAppOperationStep[]> {
+async function loadPlatformOperationSteps(fallback: PlatformAppOperationStep[] = []): Promise<PlatformAppOperationStep[]> {
   try {
     const payload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperationSteps, {
       query: {
@@ -8649,7 +8658,7 @@ async function loadPlatformOperationSteps(): Promise<PlatformAppOperationStep[]>
     return platformDirectusArray(payload).map(normalizePlatformOperationStep);
   } catch (error) {
     console.warn("Unable to load platform operation steps.", error);
-    return [];
+    return fallback;
   }
 }
 
@@ -8680,7 +8689,7 @@ async function refreshPlatformManagementStatus(): Promise<void> {
           limit: PLATFORM_OPERATION_LIST_LIMIT,
         },
       }),
-      loadPlatformOperationSteps(),
+      loadPlatformOperationSteps(platformAppOperationSteps),
     ]);
     platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
     platformAppOperations = platformDirectusArray(operationsPayload).map(normalizePlatformOperation);
@@ -8711,11 +8720,14 @@ async function loadPlatformManagement(force = false): Promise<void> {
     return;
   }
 
+  const hadLoadedData = platformManagementLoaded;
   platformManagementLoading = true;
   platformManagementError = null;
-  platformApps = [];
-  platformAppOperations = [];
-  platformAppOperationSteps = [];
+  if (!hadLoadedData) {
+    platformApps = [];
+    platformAppOperations = [];
+    platformAppOperationSteps = [];
+  }
   if (force) {
     editingPlatformAppId = null;
   }
@@ -8745,7 +8757,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
           limit: PLATFORM_OPERATION_LIST_LIMIT,
         },
       }),
-      loadPlatformOperationSteps(),
+      loadPlatformOperationSteps(platformAppOperationSteps),
     ]);
     platformOrganizations = platformDirectusArray(organizationsPayload).map(normalizePlatformOrganization);
     platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
@@ -8770,9 +8782,11 @@ async function loadPlatformManagement(force = false): Promise<void> {
     setToast(`Loaded ${platformApps.length} app(s).`, "success");
   } catch (error) {
     platformManagementError = formatPlatformManagementError(error, "Failed to load platform apps.");
-    platformApps = [];
-    platformAppOperations = [];
-    platformAppOperationSteps = [];
+    if (!hadLoadedData) {
+      platformApps = [];
+      platformAppOperations = [];
+      platformAppOperationSteps = [];
+    }
     editingPlatformAppId = null;
     platformManagementLoaded = false;
     setToast(platformManagementError, "error");
@@ -10848,6 +10862,43 @@ function getPlatformOperationSteps(operationId: string): PlatformAppOperationSte
     });
 }
 
+function getPlatformAppById(appId: string): PlatformApp | null {
+  return platformApps.find((app) => app.id === appId) ?? null;
+}
+
+function getPlatformOperationLatestStep(operationId: string): PlatformAppOperationStep | null {
+  const steps = getPlatformOperationSteps(operationId);
+  return [...steps]
+    .reverse()
+    .find((step) => step.message || step.error_message || step.log_excerpt || Object.keys(step.result_json).length > 0)
+    ?? (steps.length > 0 ? steps[steps.length - 1] : null)
+    ?? null;
+}
+
+function getPlatformOperationLastUpdatedAt(operation: PlatformAppOperation): string | null {
+  const latestStep = getPlatformOperationLatestStep(operation.id);
+  return latestStep?.date_updated
+    || latestStep?.finished_at
+    || latestStep?.started_at
+    || latestStep?.date_created
+    || operation.date_updated
+    || operation.finished_at
+    || operation.started_at
+    || operation.requested_at
+    || null;
+}
+
+function configurePlatformOperationDetailsState(details: HTMLDetailsElement, key: string, defaultOpen = false): void {
+  details.open = platformOperationOpenDetailKeys.has(key) || defaultOpen;
+  details.addEventListener("toggle", () => {
+    if (details.open) {
+      platformOperationOpenDetailKeys.add(key);
+      return;
+    }
+    platformOperationOpenDetailKeys.delete(key);
+  });
+}
+
 function getPlatformOperationStatusTone(status: PlatformOperationStatus): "success" | "error" | "warning" | "pending" {
   if (status === "succeeded") {
     return "success";
@@ -10892,6 +10943,153 @@ function getPlatformOperationCurrentMessage(operation: PlatformAppOperation): st
   return "Operation was canceled.";
 }
 
+function formatPlatformMetaValue(value: unknown): string {
+  if (typeof value === "boolean") {
+    return value ? "yes" : "no";
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === "string") {
+    return redactPlatformOperationText(value.trim());
+  }
+  return asString(value);
+}
+
+function addPlatformMetaItem(
+  items: PlatformOperationDetailMetaItem[],
+  label: string,
+  value: unknown,
+  href?: string,
+): void {
+  const text = formatPlatformMetaValue(value);
+  if (!text) {
+    return;
+  }
+  if (items.some((item) => item.label === label && item.value === text)) {
+    return;
+  }
+  items.push({
+    label,
+    value: text,
+    href: href || undefined,
+  });
+}
+
+function addPlatformNestedMetaItem(
+  items: PlatformOperationDetailMetaItem[],
+  label: string,
+  value: unknown,
+): void {
+  const record = asRecord(value);
+  if (!record) {
+    addPlatformMetaItem(items, label, value);
+    return;
+  }
+  const summary = [
+    asBooleanValue(record.deleted) === true ? "deleted" : "",
+    asBooleanValue(record.already_missing) === true ? "already missing" : "",
+    asBooleanValue(record.skipped) === true ? "skipped" : "",
+    asString(record.status) || formatPlatformMetaValue(record.status_code),
+    asString(record.workspace_name),
+    asString(record.slug),
+  ].filter(Boolean).join(" | ");
+  addPlatformMetaItem(items, label, summary);
+}
+
+function collectPlatformOperationMeta(operation: PlatformAppOperation): PlatformOperationDetailMetaItem[] {
+  const items: PlatformOperationDetailMetaItem[] = [];
+  const result = operation.result_json;
+  const steps = getPlatformOperationSteps(operation.id);
+  const currentStep = steps.find((step) => step.status === "running")
+    ?? steps.find((step) => step.status === "queued")
+    ?? [...steps].reverse().find((step) => Boolean(step.message || step.error_message || step.log_excerpt))
+    ?? (steps.length > 0 ? steps[steps.length - 1] : null)
+    ?? null;
+  const elapsed = formatPlatformOperationDuration(operation.started_at, operation.finished_at);
+  addPlatformMetaItem(items, "Operation ID", operation.id);
+  addPlatformMetaItem(items, "App", operation.app_label || operation.app_id);
+  addPlatformMetaItem(items, "Status", operation.status);
+  addPlatformMetaItem(items, "Type", operation.operation_type);
+  addPlatformMetaItem(items, "Provider", operation.execution_provider);
+  addPlatformMetaItem(items, "Current step", currentStep ? `${currentStep.step_label || currentStep.step_key} | ${currentStep.status}` : "");
+  addPlatformMetaItem(items, "Requested", formatStamp(operation.requested_at));
+  addPlatformMetaItem(items, "Started", operation.started_at ? formatStamp(operation.started_at) : "");
+  addPlatformMetaItem(items, "Finished", operation.finished_at ? formatStamp(operation.finished_at) : "");
+  addPlatformMetaItem(items, "Elapsed", elapsed === "-" ? "" : `${elapsed}${operation.status === "running" ? " elapsed" : ""}`);
+  addPlatformMetaItem(items, "Workspace", operation.terraform_workspace || result.terraform_workspace);
+  addPlatformMetaItem(items, "Terraform run", operation.terraform_run_id || result.terraform_run_id, operation.terraform_run_url || asString(result.terraform_run_url));
+  addPlatformMetaItem(items, "Terraform status", result.terraform_run_status);
+  addPlatformMetaItem(items, "Flink job", result.flink_job_id);
+  addPlatformMetaItem(items, "Prepared topic", result.prepared_topic);
+  addPlatformMetaItem(items, "Source ref", result.source_ref);
+  addPlatformMetaItem(items, "Source commit", result.source_commit);
+  addPlatformMetaItem(items, "Build version", result.app_build_version);
+  addPlatformMetaItem(items, "Build timestamp", result.app_build_timestamp);
+  addPlatformMetaItem(items, "Production URL", result.production_url);
+  addPlatformMetaItem(items, "Preview URL", result.preview_url);
+  addPlatformMetaItem(items, "Repository", result.source_repository);
+  addPlatformMetaItem(items, "TFC org", result.terraform_cloud_organization);
+  addPlatformMetaItem(items, "Config version", result.terraform_configuration_version_id);
+  addPlatformNestedMetaItem(items, "Workspace delete", result.terraform_workspace_delete);
+  addPlatformNestedMetaItem(items, "Auth gateway delete", result.auth_gateway_delete);
+  return items.slice(0, 24);
+}
+
+function collectPlatformStepMeta(step: PlatformAppOperationStep): PlatformOperationDetailMetaItem[] {
+  const items: PlatformOperationDetailMetaItem[] = [];
+  const result = step.result_json;
+  addPlatformMetaItem(items, "Step key", step.step_key);
+  addPlatformMetaItem(items, "Status", step.status);
+  addPlatformMetaItem(items, "Stage", result.stage);
+  addPlatformMetaItem(items, "Action", result.action);
+  addPlatformMetaItem(items, "Target", result.target);
+  addPlatformMetaItem(items, "Mode", result.mode);
+  addPlatformMetaItem(items, "Workspace", result.terraform_workspace);
+  addPlatformMetaItem(items, "Workspace id", result.terraform_workspace_id);
+  addPlatformMetaItem(items, "Terraform run", result.terraform_run_id, asString(result.terraform_run_url));
+  addPlatformMetaItem(items, "Terraform status", result.terraform_run_status);
+  addPlatformMetaItem(items, "Config version", result.terraform_configuration_version_id);
+  addPlatformMetaItem(items, "Source ref", result.source_ref);
+  addPlatformMetaItem(items, "Source commit", result.source_commit);
+  addPlatformMetaItem(items, "Build version", result.app_build_version);
+  addPlatformMetaItem(items, "Build timestamp", result.app_build_timestamp);
+  addPlatformMetaItem(items, "Production URL", result.production_url);
+  addPlatformMetaItem(items, "Preview URL", result.preview_url);
+  addPlatformMetaItem(items, "Repository", result.source_repository);
+  addPlatformMetaItem(items, "TFC org", result.terraform_cloud_organization);
+  addPlatformMetaItem(items, "Prepared topic", result.prepared_topic);
+  addPlatformMetaItem(items, "Flink job", result.flink_job_id);
+  addPlatformMetaItem(items, "Flink jar", result.flink_jar_id);
+  addPlatformMetaItem(items, "Sequence", result.sequence);
+  addPlatformMetaItem(items, "Strategy", result.deployment_strategy);
+  addPlatformNestedMetaItem(items, "Workspace delete", result.terraform_workspace_delete);
+  addPlatformNestedMetaItem(items, "Auth gateway delete", result.auth_gateway_delete);
+  return items.slice(0, 24);
+}
+
+function formatPlatformStepDetail(step: PlatformAppOperationStep, operation: PlatformAppOperation): string {
+  if (step.error_message) {
+    return step.error_message;
+  }
+  const result = step.result_json;
+  const stage = asString(result.stage);
+  const terraformRunId = asString(result.terraform_run_id);
+  const terraformRunStatus = asString(result.terraform_run_status);
+  const workspace = asString(result.terraform_workspace);
+  const stageText = stage && stage !== step.message ? stage : "";
+  const runText = terraformRunId
+    ? `Terraform run ${terraformRunId}${terraformRunStatus ? ` is ${terraformRunStatus}` : ""}.`
+    : "";
+  const workspaceText = workspace && !step.message.includes(workspace) ? `Workspace ${workspace}.` : "";
+  return [
+    step.message,
+    stageText,
+    runText,
+    workspaceText,
+  ].filter(Boolean).join(" ") || getPlatformOperationCurrentMessage(operation);
+}
+
 function getPlatformOperationEventSource(operation: PlatformAppOperation): unknown[] {
   const result = operation.result_json;
   const input = operation.input_json;
@@ -10931,6 +11129,7 @@ function createPlatformOperationTimelineFromEvents(operation: PlatformAppOperati
       const label = asString(record.label, asString(record.step, asString(record.phase, asString(record.name, "Step"))));
       const detail = asString(record.message, asString(record.detail, asString(record.status_message, "")));
       return {
+        key: asString(record.key, asString(record.step, asString(record.phase, label))),
         label,
         detail: detail || label,
         status: normalizePlatformOperationTimelineStatus(record.status, operation.status === "failed" ? "failed" : "running"),
@@ -10942,12 +11141,14 @@ function createPlatformOperationTimelineFromEvents(operation: PlatformAppOperati
 
 function createPlatformOperationTimelineFromSteps(operation: PlatformAppOperation): PlatformOperationTimelineItem[] {
   return getPlatformOperationSteps(operation.id).map((step) => ({
+    key: step.step_key || step.id,
     label: step.step_label || step.step_key || "Step",
-    detail: step.error_message || step.message || step.step_key || "Step status updated.",
+    detail: formatPlatformStepDetail(step, operation),
     status: normalizePlatformOperationTimelineStatus(step.status, operation.status === "failed" ? "failed" : "running"),
     timestamp: step.started_at || step.date_created,
     finishedAt: step.finished_at,
     durationMs: step.duration_ms,
+    meta: collectPlatformStepMeta(step),
     result_json: step.result_json,
     error_message: step.error_message,
     log_excerpt: step.log_excerpt,
@@ -11027,12 +11228,229 @@ function redactPlatformOperationJson(value: unknown, key = ""): unknown {
   return value;
 }
 
-function formatPlatformOperationJson(value: Record<string, unknown>): string {
+function redactPlatformOperationText(value: string): string {
+  return value
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/([?&](?:token|access_token|refresh_token|key|secret)=)[^&\s]+/gi, "$1[redacted]")
+    .replace(/((?:token|secret|password|credential|private[_-]?key)\s*[=:]\s*)[^\s,;]+/gi, "$1[redacted]");
+}
+
+function formatPlatformOperationJson(value: Record<string, unknown>, maxLength = 12_000): string {
   if (Object.keys(value).length === 0) {
     return "";
   }
   const serialized = JSON.stringify(redactPlatformOperationJson(value), null, 2);
-  return serialized.length > 2_400 ? `${serialized.slice(0, 2_400)}\n...` : serialized;
+  return serialized.length > maxLength ? `${serialized.slice(0, maxLength)}\n...` : serialized;
+}
+
+function formatPlatformStamp(value: string | null | undefined): string {
+  return value ? formatStamp(value) : "-";
+}
+
+function formatPlatformOperationDuration(startedAt: string | null, finishedAt: string | null): string {
+  if (!startedAt) {
+    return "-";
+  }
+  const start = Date.parse(startedAt);
+  const end = finishedAt ? Date.parse(finishedAt) : Date.now();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    return "-";
+  }
+  return formatRuntimeDuration(end - start);
+}
+
+function createPlatformOperationFact(label: string, value: string, href = ""): HTMLElement {
+  return createElement("div", (fact) => {
+    fact.className = "platform-operation-detail__fact";
+    fact.append(
+      createElement("span", (span) => {
+        span.textContent = label;
+      }),
+    );
+    if (href) {
+      fact.append(
+        createElement("a", (link) => {
+          link.href = href;
+          link.target = "_blank";
+          link.rel = "noreferrer";
+          link.textContent = value || href;
+        }),
+      );
+      return;
+    }
+    fact.append(
+      createElement("strong", (strong) => {
+        strong.textContent = value || "-";
+      }),
+    );
+  });
+}
+
+function createPlatformOperationFacts(operation: PlatformAppOperation): HTMLElement {
+  return createElement("div", (facts) => {
+    facts.className = "platform-operation-detail__facts";
+    facts.append(
+      createPlatformOperationFact("Operation ID", operation.id),
+      createPlatformOperationFact("App", operation.app_label || operation.app_id),
+      createPlatformOperationFact("Status", operation.status),
+      createPlatformOperationFact("Elapsed", formatPlatformOperationDuration(operation.started_at, operation.finished_at)),
+    );
+  });
+}
+
+function createPlatformOperationDiagnosticDetails(operation: PlatformAppOperation): HTMLDetailsElement | null {
+  const resultJson = formatPlatformOperationJson(operation.result_json);
+  const inputJson = formatPlatformOperationJson(operation.input_json);
+  const diagnostics = [
+    operation.error_message ? `Error\n${redactPlatformOperationText(operation.error_message)}` : "",
+    operation.log_excerpt ? `Log\n${redactPlatformOperationText(operation.log_excerpt)}` : "",
+    resultJson ? `Result\n${resultJson}` : "",
+    inputJson ? `Input\n${inputJson}` : "",
+  ].filter(Boolean).join("\n\n");
+
+  if (!diagnostics) {
+    return null;
+  }
+
+  return createElement("details", (details) => {
+    details.className = "platform-operation-detail__json";
+    const key = `operation:${operation.id}:payload`;
+    details.dataset.platformDetailsKey = key;
+    configurePlatformOperationDetailsState(details, key, operation.status === "failed" || operation.status === "running");
+    details.append(
+      createElement("summary", (summary) => {
+        summary.textContent = operation.status === "failed"
+          ? "Operation error and payload"
+          : operation.status === "running"
+            ? "Live operation payload"
+            : "Operation payload";
+      }),
+      createElement("pre", (pre) => {
+        pre.textContent = diagnostics;
+      }),
+    );
+  });
+}
+
+function createPlatformStepDiagnosticDetails(step: PlatformAppOperationStep): HTMLDetailsElement | null {
+  const resultJson = formatPlatformOperationJson(step.result_json);
+  const diagnostics = [
+    step.error_message ? `Error\n${redactPlatformOperationText(step.error_message)}` : "",
+    step.log_excerpt ? `Log\n${redactPlatformOperationText(step.log_excerpt)}` : "",
+    resultJson ? `Result\n${resultJson}` : "",
+  ].filter(Boolean).join("\n\n");
+
+  if (!diagnostics) {
+    return null;
+  }
+
+  return createElement("details", (details) => {
+    details.className = "platform-operation-detail__json platform-operation-detail__json--step";
+    const key = `operation-step:${step.id}:payload`;
+    details.dataset.platformDetailsKey = key;
+    configurePlatformOperationDetailsState(details, key, step.status === "failed" || step.status === "running");
+    details.append(
+      createElement("summary", (summary) => {
+        summary.textContent = step.status === "failed"
+          ? "Step error and payload"
+          : step.status === "running"
+            ? "Live step payload"
+            : "Step payload";
+      }),
+      createElement("pre", (pre) => {
+        pre.textContent = diagnostics;
+      }),
+    );
+  });
+}
+
+function createPlatformOperationStepDetails(operation: PlatformAppOperation): HTMLElement {
+  const steps = getPlatformOperationSteps(operation.id);
+  return createElement("section", (section) => {
+    section.className = "platform-operation-step-details";
+    section.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap";
+        header.append(
+          createElement("h5", (h5) => {
+            h5.textContent = "Step details";
+          }),
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = steps.length > 0
+              ? `${steps.length} detailed step${steps.length === 1 ? "" : "s"} recorded for this operation.`
+              : "No step detail rows have been recorded yet.";
+          }),
+        );
+      }),
+    );
+
+    if (steps.length === 0) {
+      return;
+    }
+
+    section.append(
+      createElement("div", (list) => {
+        list.className = "platform-operation-step-details__list";
+        steps.forEach((step) => {
+          const diagnosticDetails = createPlatformStepDiagnosticDetails(step);
+          list.append(
+            createElement("details", (details) => {
+              details.className = `platform-operation-step-details__entry platform-operation-step-details__entry--${step.status}`;
+              const key = `operation-step:${step.id}:detail`;
+              details.dataset.platformDetailsKey = key;
+              configurePlatformOperationDetailsState(
+                details,
+                key,
+                step.status === "running" || step.status === "failed",
+              );
+              details.append(
+                createElement("summary", (summary) => {
+                  summary.append(
+                    createElement("span", (span) => {
+                      span.textContent = `${step.step_label || step.step_key} | ${step.step_key}`;
+                    }),
+                    createPlatformChip(step.status, getPlatformOperationStatusTone(step.status)),
+                  );
+                }),
+                createElement("div", (facts) => {
+                  facts.className = "platform-operation-detail__facts platform-operation-detail__facts--step";
+                  facts.append(
+                    createPlatformOperationFact("Step ID", step.id),
+                    createPlatformOperationFact("Sequence", String(step.sequence)),
+                    createPlatformOperationFact("Started", formatPlatformStamp(step.started_at)),
+                    createPlatformOperationFact("Finished", formatPlatformStamp(step.finished_at)),
+                    createPlatformOperationFact("Duration", formatRuntimeDuration(step.duration_ms)),
+                    createPlatformOperationFact("Updated", formatPlatformStamp(step.date_updated || step.date_created)),
+                  );
+                }),
+              );
+              if (step.message || step.error_message) {
+                details.append(
+                  createElement("p", (p) => {
+                    p.className = step.error_message ? "platform-operation-step-details__message platform-operation-step-details__message--error" : "platform-operation-step-details__message";
+                    p.textContent = redactPlatformOperationText(step.error_message || step.message);
+                  }),
+                );
+              }
+              const stepMeta = collectPlatformStepMeta(step);
+              if (stepMeta.length > 0) {
+                details.append(createPlatformOperationMetaGrid(stepMeta, "platform-operation-detail__meta-grid platform-operation-detail__meta-grid--step"));
+              }
+              if (diagnosticDetails) {
+                configurePlatformOperationDetailsState(
+                  diagnosticDetails,
+                  `operation-step:${step.id}:payload`,
+                  step.status === "failed" || step.status === "running",
+                );
+                details.append(diagnosticDetails);
+              }
+            }),
+          );
+        });
+      }),
+    );
+  });
 }
 
 function createPlatformOperationTimeline(operation: PlatformAppOperation): HTMLElement {
@@ -11077,19 +11495,32 @@ function createPlatformOperationTimeline(operation: PlatformAppOperation): HTMLE
                   }),
                 );
               }
+              if (item.meta && item.meta.length > 0) {
+                copy.append(createPlatformOperationMetaGrid(item.meta, "platform-operation-timeline__detail-grid"));
+              }
               const resultJson = item.result_json ? formatPlatformOperationJson(item.result_json) : "";
               const failureLog = [
-                item.error_message ? `Error\n${item.error_message}` : "",
-                item.log_excerpt ? `Log\n${item.log_excerpt}` : "",
+                item.error_message ? `Error\n${redactPlatformOperationText(item.error_message)}` : "",
+                item.log_excerpt ? `Log\n${redactPlatformOperationText(item.log_excerpt)}` : "",
               ].filter(Boolean).join("\n\n");
               if (resultJson || failureLog) {
                 copy.append(
                   createElement("details", (details) => {
                     details.className = "platform-operation-detail__json platform-operation-detail__json--step";
-                    details.open = item.status === "failed";
+                    const key = `operation:${operation.id}:step:${item.key || item.label}:payload`;
+                    details.dataset.platformDetailsKey = key;
+                    configurePlatformOperationDetailsState(
+                      details,
+                      key,
+                      item.status === "failed" || item.status === "running",
+                    );
                     details.append(
                       createElement("summary", (summary) => {
-                        summary.textContent = item.status === "failed" ? "Failure log" : "Step result";
+                        summary.textContent = item.status === "failed"
+                          ? "Failure log"
+                          : item.status === "running"
+                            ? "Live step result"
+                            : "Step result";
                       }),
                       createElement("pre", (pre) => {
                         pre.textContent = [
@@ -11109,8 +11540,44 @@ function createPlatformOperationTimeline(operation: PlatformAppOperation): HTMLE
   });
 }
 
+function createPlatformOperationMetaGrid(
+  items: PlatformOperationDetailMetaItem[],
+  className = "platform-operation-detail__meta-grid",
+): HTMLElement {
+  return createElement("dl", (list) => {
+    list.className = className;
+    for (const item of items) {
+      list.append(
+        createElement("div", (entry) => {
+          entry.append(
+            createElement("dt", (term) => {
+              term.textContent = item.label;
+            }),
+            createElement("dd", (description) => {
+              if (item.href) {
+                description.append(
+                  createElement("a", (link) => {
+                    link.href = item.href || "#";
+                    link.target = "_blank";
+                    link.rel = "noreferrer";
+                    link.textContent = item.value;
+                  }),
+                );
+              } else {
+                description.textContent = item.value;
+              }
+            }),
+          );
+        }),
+      );
+    }
+  });
+}
+
 function createPlatformOperationDetailBlock(operation: PlatformAppOperation, compact = false): HTMLElement {
+  const operationDiagnostics = createPlatformOperationDiagnosticDetails(operation);
   return createElement("div", (block) => {
+    const operationMeta = collectPlatformOperationMeta(operation);
     block.className = `platform-operation-detail${compact ? " platform-operation-detail--compact" : ""}`;
     block.append(
       createElement("div", (header) => {
@@ -11129,55 +11596,89 @@ function createPlatformOperationDetailBlock(operation: PlatformAppOperation, com
           createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
         );
       }),
+      createPlatformOperationFacts(operation),
+      operationMeta.length > 0 ? createPlatformOperationMetaGrid(operationMeta) : document.createTextNode(""),
       createPlatformOperationTimeline(operation),
     );
 
     if (!compact) {
-      block.append(
-        createElement("div", (meta) => {
-          meta.className = "platform-operation-detail__meta";
-          meta.append(
-            createElement("p", (p) => {
-              p.textContent = `Started: ${operation.started_at ? formatStamp(operation.started_at) : "-"} | Finished: ${operation.finished_at ? formatStamp(operation.finished_at) : "-"}`;
-            }),
-            createElement("p", (p) => {
-              p.textContent = `Terraform: ${operation.terraform_workspace || "-"}${operation.terraform_run_id ? ` | ${operation.terraform_run_id}` : ""}`;
-            }),
-          );
-          if (operation.terraform_run_url) {
-            meta.append(
-              createElement("a", (link) => {
-                link.href = operation.terraform_run_url;
-                link.target = "_blank";
-                link.rel = "noreferrer";
-                link.textContent = "Open Terraform run";
-              }),
-            );
-          }
-        }),
-      );
+      if (operationDiagnostics) {
+        block.append(operationDiagnostics);
+      }
+      block.append(createPlatformOperationStepDetails(operation));
+    }
+  });
+}
 
-      const resultJson = formatPlatformOperationJson(operation.result_json);
-      const inputJson = formatPlatformOperationJson(operation.input_json);
-      if (resultJson || inputJson) {
-        block.append(
-          createElement("details", (details) => {
-            details.className = "platform-operation-detail__json";
-            details.append(
-              createElement("summary", (summary) => {
-                summary.textContent = "Operation payload";
-              }),
-              createElement("pre", (pre) => {
-                pre.textContent = [
-                  resultJson ? `Result\n${resultJson}` : "",
-                  inputJson ? `Input\n${inputJson}` : "",
-                ].filter(Boolean).join("\n\n");
-              }),
-            );
+function createPlatformManagementActivityPanel(operations: PlatformAppOperation[]): HTMLElement {
+  const sortedOperations = [...operations].sort((left, right) => {
+    const leftUpdated = getPlatformOperationLastUpdatedAt(left) || left.date_created || left.requested_at;
+    const rightUpdated = getPlatformOperationLastUpdatedAt(right) || right.date_created || right.requested_at;
+    return rightUpdated.localeCompare(leftUpdated);
+  });
+
+  return createElement("section", (panel) => {
+    panel.className = "organization-activity-panel";
+    panel.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap";
+        header.append(
+          createElement("h3", (h3) => {
+            h3.textContent = "Active deployment details";
+            h3.append(createCountBadge(sortedOperations.length));
+          }),
+          createElement("p", (p) => {
+            p.className = "section-muted";
+            p.textContent = platformManagementRefreshing
+              ? "Refreshing operation details from Directus..."
+              : "Polling operation detail rows while deployment work is active.";
           }),
         );
-      }
-    }
+      }),
+      createElement("div", (list) => {
+        list.className = "organization-activity-panel__list";
+        for (const operation of sortedOperations) {
+          const app = getPlatformAppById(operation.app_id);
+          const steps = getPlatformOperationSteps(operation.id);
+          const latestStep = getPlatformOperationLatestStep(operation.id);
+          list.append(
+            createElement("article", (entry) => {
+              entry.className = "organization-activity-panel__entry";
+              entry.append(
+                createElement("div", (summary) => {
+                  summary.className = "organization-activity-panel__summary";
+                  summary.append(
+                    createElement("div", (copy) => {
+                      copy.append(
+                        createElement("strong", (strong) => {
+                          strong.textContent = app
+                            ? `${app.keycloak_realm}/${app.app_key}`
+                            : operation.app_label || operation.app_id;
+                        }),
+                        createElement("p", (p) => {
+                          p.textContent = latestStep
+                            ? `${latestStep.step_label || latestStep.step_key}: ${latestStep.error_message || latestStep.message || latestStep.status}`
+                            : getPlatformOperationCurrentMessage(operation);
+                        }),
+                      );
+                    }),
+                    createElement("div", (chips) => {
+                      chips.className = "inline-actions";
+                      chips.append(
+                        createPlatformChip(operation.operation_type),
+                        createPlatformChip(operation.status, getPlatformOperationStatusTone(operation.status)),
+                        createPlatformChip(`${steps.length} step${steps.length === 1 ? "" : "s"}`, steps.length > 0 ? "success" : "pending"),
+                      );
+                    }),
+                  );
+                }),
+                createPlatformOperationDetailBlock(operation, true),
+              );
+            }),
+          );
+        }
+      }),
+    );
   });
 }
 
@@ -11276,6 +11777,10 @@ function createPlatformManagementPage(): HTMLElement {
 
     if (platformManagementLoading && !platformManagementLoaded) {
       section.append(createLoadingIndicator("Loading organization apps..."));
+    }
+
+    if (runningOperations.length > 0) {
+      section.append(createPlatformManagementActivityPanel(runningOperations));
     }
 
     section.append(
@@ -11413,6 +11918,9 @@ function createPlatformManagementPage(): HTMLElement {
             }),
           );
         }),
+        latestOperation && isPlatformOperationBusy(latestOperation.status)
+          ? createPlatformOperationDetailBlock(latestOperation, true)
+          : document.createTextNode(""),
         createElement("div", (actions) => {
           actions.className = "inline-actions organization-app-actions";
           actions.append(
@@ -11515,10 +12023,26 @@ function createPlatformManagementPage(): HTMLElement {
         createElement("div", (facts) => {
           facts.className = "organization-app-detail__facts";
           facts.append(
+            createPlatformAppFact("App ID", app.id),
+            createPlatformAppFact("Site key", app.site_key || "-"),
+            createPlatformAppFact("Realm", app.keycloak_realm),
+            createPlatformAppFact("Cloud provider", app.cloud_provider || "-"),
+            createPlatformAppFact("Domain", app.domain || "-"),
             createPlatformAppFact("Production", app.production_url || "-"),
             createPlatformAppFact("Preview", app.preview_url || "-"),
+            createPlatformAppFact("Prod hostname", app.production_hostname || "-"),
+            createPlatformAppFact("Preview hostname", app.preview_hostname || "-"),
             createPlatformAppFact("Terraform", `${app.terraform_workspace_production || "-"} / ${app.terraform_workspace_preview || "-"}`),
+            createPlatformAppFact("Terraform project", app.terraform_project || "-"),
+            createPlatformAppFact("Auth slugs", `${app.app_auth_slug_production || "-"} / ${app.app_auth_slug_preview || "-"}`),
+            createPlatformAppFact("Cache refresh", app.cache_refresh_enabled ? "enabled" : "disabled"),
+            createPlatformAppFact("Prod refresh", app.production_cache_refresh_url || "-"),
+            createPlatformAppFact("Preview refresh", app.preview_cache_refresh_url || "-"),
             createPlatformAppFact("Shell repo", app.template_source_repo || "-"),
+            createPlatformAppFact("Template ref", app.template_ref || "-"),
+            createPlatformAppFact("Template commit", app.template_commit_sha || "-"),
+            createPlatformAppFact("Last deployed", app.last_deployed_at ? formatStamp(app.last_deployed_at) : "-"),
+            createPlatformAppFact("Updated", app.date_updated ? formatStamp(app.date_updated) : formatStamp(app.date_created)),
           );
         }),
         createElement("div", (actions) => {
@@ -11630,6 +12154,13 @@ function createPlatformManagementPage(): HTMLElement {
               list.append(
                 createElement("details", (details) => {
                   details.className = "organization-app-detail__operation-entry";
+                  const key = `operation:${operation.id}:history`;
+                  details.dataset.platformDetailsKey = key;
+                  configurePlatformOperationDetailsState(
+                    details,
+                    key,
+                    false,
+                  );
                   details.append(
                     createElement("summary", (summary) => {
                       summary.append(
@@ -15345,34 +15876,83 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
 
 type MfeManagementScrollState = {
   listScrollTop: number;
+  organizationListScrollTop: number;
+  organizationWorkspaceScrollTop: number;
   pageScrollTop: number;
   detailDialogScrollTop: number;
+  windowScrollX: number;
+  windowScrollY: number;
+  documentScrollTop: number;
+  bodyScrollTop: number;
+  platformDetailsOpenState: Record<string, boolean>;
 };
 
 function captureMfeManagementScrollState(): MfeManagementScrollState {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
+  const organizationList = appRoot?.querySelector<HTMLElement>(".organization-app-list__items");
+  const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
   const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
+  const scrollingElement = document.scrollingElement as HTMLElement | null;
+  const platformDetailsOpenState: Record<string, boolean> = {};
+  appRoot?.querySelectorAll<HTMLDetailsElement>("details[data-platform-details-key]").forEach((details) => {
+    const key = details.dataset.platformDetailsKey;
+    if (key) {
+      platformDetailsOpenState[key] = details.open;
+    }
+  });
   return {
     listScrollTop: list?.scrollTop ?? 0,
+    organizationListScrollTop: organizationList?.scrollTop ?? 0,
+    organizationWorkspaceScrollTop: organizationWorkspace?.scrollTop ?? 0,
     pageScrollTop: pageContent?.scrollTop ?? 0,
     detailDialogScrollTop: detailDialogBody?.scrollTop ?? 0,
+    windowScrollX: window.scrollX,
+    windowScrollY: window.scrollY,
+    documentScrollTop: scrollingElement?.scrollTop ?? 0,
+    bodyScrollTop: document.body?.scrollTop ?? 0,
+    platformDetailsOpenState,
   };
 }
 
 function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
+  const organizationList = appRoot?.querySelector<HTMLElement>(".organization-app-list__items");
+  const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
   const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
+  const scrollingElement = document.scrollingElement as HTMLElement | null;
 
   if (Number.isFinite(state.listScrollTop) && list) {
     list.scrollTop = Math.max(0, Math.floor(state.listScrollTop));
+  }
+  if (Number.isFinite(state.organizationListScrollTop) && organizationList) {
+    organizationList.scrollTop = Math.max(0, Math.floor(state.organizationListScrollTop));
+  }
+  if (Number.isFinite(state.organizationWorkspaceScrollTop) && organizationWorkspace) {
+    organizationWorkspace.scrollTop = Math.max(0, Math.floor(state.organizationWorkspaceScrollTop));
   }
   if (Number.isFinite(state.pageScrollTop) && pageContent) {
     pageContent.scrollTop = Math.max(0, Math.floor(state.pageScrollTop));
   }
   if (Number.isFinite(state.detailDialogScrollTop) && detailDialogBody) {
     detailDialogBody.scrollTop = Math.max(0, Math.floor(state.detailDialogScrollTop));
+  }
+  if (Number.isFinite(state.documentScrollTop) && scrollingElement) {
+    scrollingElement.scrollTop = Math.max(0, Math.floor(state.documentScrollTop));
+  }
+  if (Number.isFinite(state.bodyScrollTop) && document.body) {
+    document.body.scrollTop = Math.max(0, Math.floor(state.bodyScrollTop));
+  }
+  appRoot?.querySelectorAll<HTMLDetailsElement>("details[data-platform-details-key]").forEach((details) => {
+    const key = details.dataset.platformDetailsKey;
+    if (key && Object.prototype.hasOwnProperty.call(state.platformDetailsOpenState, key)) {
+      details.open = state.platformDetailsOpenState[key];
+    }
+  });
+  if (Number.isFinite(state.windowScrollX) && Number.isFinite(state.windowScrollY)) {
+    const y = Math.max(0, Math.floor(Math.max(state.windowScrollY, state.documentScrollTop, state.bodyScrollTop)));
+    window.scrollTo(Math.max(0, Math.floor(state.windowScrollX)), y);
   }
 }
 
@@ -15455,6 +16035,24 @@ function render(): void {
     if (systemStatusHardwareDialogOpen) {
       applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
     }
+    window.requestAnimationFrame(() => {
+      restoreMfeManagementScrollState(scrollState);
+      if (systemStatusHardwareDialogOpen) {
+        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+      }
+    });
+    window.setTimeout(() => {
+      restoreMfeManagementScrollState(scrollState);
+      if (systemStatusHardwareDialogOpen) {
+        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+      }
+    }, 0);
+    window.setTimeout(() => {
+      restoreMfeManagementScrollState(scrollState);
+      if (systemStatusHardwareDialogOpen) {
+        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+      }
+    }, 80);
   });
 
   if (navMode === "touch") {
