@@ -11364,6 +11364,22 @@ function createPlatformStepDiagnosticDetails(step: PlatformAppOperationStep): HT
   });
 }
 
+function getPlatformStepPrimaryTimestamp(step: PlatformAppOperationStep): { label: string; value: string } | null {
+  if (step.finished_at) {
+    return { label: "Finished", value: step.finished_at };
+  }
+  if (step.started_at) {
+    return { label: "Started", value: step.started_at };
+  }
+  if (step.date_updated) {
+    return { label: "Updated", value: step.date_updated };
+  }
+  if (step.date_created) {
+    return { label: "Recorded", value: step.date_created };
+  }
+  return null;
+}
+
 function createPlatformOperationStepDetails(operation: PlatformAppOperation): HTMLElement {
   const steps = getPlatformOperationSteps(operation.id);
   return createElement("section", (section) => {
@@ -11394,6 +11410,7 @@ function createPlatformOperationStepDetails(operation: PlatformAppOperation): HT
         list.className = "platform-operation-step-details__list";
         steps.forEach((step) => {
           const diagnosticDetails = createPlatformStepDiagnosticDetails(step);
+          const timestamp = getPlatformStepPrimaryTimestamp(step);
           list.append(
             createElement("details", (details) => {
               details.className = `platform-operation-step-details__entry platform-operation-step-details__entry--${step.status}`;
@@ -11408,7 +11425,29 @@ function createPlatformOperationStepDetails(operation: PlatformAppOperation): HT
                 createElement("summary", (summary) => {
                   summary.append(
                     createElement("span", (span) => {
-                      span.textContent = `${step.step_label || step.step_key} | ${step.step_key}`;
+                      span.className = "platform-operation-step-details__summary-copy";
+                      span.append(
+                        createElement("span", (label) => {
+                          label.className = "platform-operation-step-details__summary-label";
+                          label.textContent = `${step.step_label || step.step_key} | ${step.step_key}`;
+                        }),
+                      );
+                      if (timestamp) {
+                        span.append(
+                          createElement("time", (time) => {
+                            time.className = "platform-operation-step-details__summary-time";
+                            time.dateTime = timestamp.value;
+                            time.textContent = `${timestamp.label} ${formatStamp(timestamp.value)}`;
+                          }),
+                        );
+                        return;
+                      }
+                      span.append(
+                        createElement("span", (meta) => {
+                          meta.className = "platform-operation-step-details__summary-time";
+                          meta.textContent = "Timestamp pending";
+                        }),
+                      );
                     }),
                     createPlatformChip(step.status, getPlatformOperationStatusTone(step.status)),
                   );
@@ -11421,6 +11460,7 @@ function createPlatformOperationStepDetails(operation: PlatformAppOperation): HT
                     createPlatformOperationFact("Started", formatPlatformStamp(step.started_at)),
                     createPlatformOperationFact("Finished", formatPlatformStamp(step.finished_at)),
                     createPlatformOperationFact("Duration", formatRuntimeDuration(step.duration_ms)),
+                    createPlatformOperationFact("Recorded", formatPlatformStamp(step.date_created)),
                     createPlatformOperationFact("Updated", formatPlatformStamp(step.date_updated || step.date_created)),
                   );
                 }),
@@ -11856,7 +11896,7 @@ function createPlatformManagementPage(): HTMLElement {
     const isEditing = app.id === editingPlatformAppId;
     const isSelected = app.id === selectedPlatformAppDetailId;
     const deployOperation: PlatformOperationType =
-      app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
+      app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "update";
     const hasActiveDeployment = ["queued", "deploying", "destroying"].includes(app.deployment_status);
     const isBusyForApp = hasActiveDeployment || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
     const canDestroyResources = app.deployment_status !== "not_deployed" && app.deployment_status !== "destroyed";
@@ -11990,7 +12030,7 @@ function createPlatformManagementPage(): HTMLElement {
     const operations = getPlatformOperationsForApp(app.id);
     const latestOperation = operations[0] ?? null;
     const deployOperation: PlatformOperationType =
-      app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "redeploy";
+      app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "update";
     const isBusyForApp = ["queued", "deploying", "destroying"].includes(app.deployment_status)
       || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
 

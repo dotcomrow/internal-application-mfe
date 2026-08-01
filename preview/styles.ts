@@ -2299,6 +2299,19 @@ button:disabled {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.platform-operation-step-details__summary-copy {
+  display: grid;
+  gap: 0.18rem;
+}
+.platform-operation-step-details__summary-label {
+  color: var(--app-text);
+  font-weight: 650;
+}
+.platform-operation-step-details__summary-time {
+  color: var(--app-muted);
+  font-size: 0.74rem;
+  line-height: 1.25;
+}
 .platform-operation-step-details__message {
   margin: 0.55rem 0 0;
   color: var(--app-muted);
