@@ -42,6 +42,8 @@ type PlatformDeploymentStatus =
 type PlatformDeploymentStrategy = "terraform_cloud" | "local_terraform";
 type PlatformOperationType = "create" | "update" | "redeploy" | "delete" | "destroy";
 type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
+type PlatformNotificationFallbackChannel = "email" | "sms";
+type PlatformNotificationChannel = "browser_push" | PlatformNotificationFallbackChannel;
 
 type PlatformDeploySecretsInput = {
   tfe_token: string;
@@ -663,6 +665,39 @@ interface PlatformManagementConfig {
   productionHostnamePattern: string;
   previewHostnamePattern: string;
   requestTimeoutMs: number;
+  notificationVapidPublicKey: string;
+  notificationServiceWorkerPath: string;
+  notificationBrowserSubscriptionActionName: string;
+  notificationFallbackChannels: PlatformNotificationFallbackChannel[];
+}
+
+interface PlatformBrowserNotificationContext {
+  context_id: string;
+  thread_id: string;
+  requested_at: string;
+  preferred_channels: PlatformNotificationChannel[];
+  fallback_channels: PlatformNotificationFallbackChannel[];
+  user: {
+    user_id: string;
+    email: string;
+    phone: string;
+    display_name: string;
+  };
+  browser_push: {
+    supported: boolean;
+    available: boolean;
+    reason: string;
+    permission: NotificationPermission | "unsupported";
+    secure_context: boolean;
+    service_worker_supported: boolean;
+    push_manager_supported: boolean;
+    notification_supported: boolean;
+    service_worker_ready: boolean;
+    browser_installation_id: string;
+    subscription_id: string | null;
+    registration_status: "not_attempted" | "registered" | "failed";
+    registration_error: string | null;
+  };
 }
 
 interface PlatformOrganization {
@@ -843,6 +878,8 @@ const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v4";
 const RUNTIME_STATUS_CONFIG_STATE_KEY = "internal-application-mfe-runtime-status-config-v1";
 const CLOUD_BILLING_CONFIG_STATE_KEY = "internal-application-mfe-cloud-billing-config-v1";
 const PLATFORM_MANAGEMENT_CONFIG_STATE_KEY = "internal-application-mfe-platform-management-config-v1";
+const PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY = "internal-application-mfe-browser-notification-installation-id-v1";
+const PLATFORM_BROWSER_NOTIFICATION_SUBSCRIPTION_ID_KEY = "internal-application-mfe-browser-notification-subscription-id-v1";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
@@ -949,6 +986,9 @@ const PLATFORM_DEPLOY_ACTIONS = {
   loadSecrets: "gravitee_platform_deploy_api_getplatformdeploysecrets",
   saveSecrets: "gravitee_platform_deploy_api_saveplatformdeploysecrets",
 } as const;
+const PLATFORM_NOTIFICATION_ACTIONS = {
+  upsertBrowserSubscription: "gravitee_platform_notification_api_upsertbrowsersubscription",
+} as const;
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
@@ -1002,6 +1042,10 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   productionHostnamePattern: DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN,
   previewHostnamePattern: DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN,
   requestTimeoutMs: 45_000,
+  notificationVapidPublicKey: "",
+  notificationServiceWorkerPath: "",
+  notificationBrowserSubscriptionActionName: PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription,
+  notificationFallbackChannels: ["email", "sms"],
 };
 
 let discoveredVmStatsHasuraActionName: string | null = null;
@@ -1860,6 +1904,15 @@ function parsePlatformManagementConfigFromSource(
     .replace(/^https?:\/\//i, "")
     .replace(/\/+$/, "")
     .trim() || defaults.defaultDomain;
+  const notificationFallbackChannels = dedupePreserveOrder(
+    asStringList(
+      parsed.notificationFallbackChannels ??
+      parsed.notification_fallback_channels ??
+      defaults.notificationFallbackChannels,
+    )
+      .map((entry) => entry.trim().toLowerCase())
+      .filter((entry): entry is PlatformNotificationFallbackChannel => entry === "email" || entry === "sms"),
+  ) as PlatformNotificationFallbackChannel[];
   return {
     graphqlEndpoint: asString(parsed.graphqlEndpoint, asString(parsed.graphql_endpoint, defaults.graphqlEndpoint)),
     defaultDomain,
@@ -1891,6 +1944,22 @@ function parsePlatformManagementConfigFromSource(
       1_000,
       Math.min(120_000, asPositiveIntegerValue(parsed.requestTimeoutMs ?? parsed.request_timeout_ms, defaults.requestTimeoutMs)),
     ),
+    notificationVapidPublicKey: asString(
+      parsed.notificationVapidPublicKey,
+      asString(parsed.notification_vapid_public_key, defaults.notificationVapidPublicKey),
+    ),
+    notificationServiceWorkerPath: asString(
+      parsed.notificationServiceWorkerPath,
+      asString(parsed.notification_service_worker_path, defaults.notificationServiceWorkerPath),
+    ),
+    notificationBrowserSubscriptionActionName: normalizeGraphQLActionName(
+      asString(
+        parsed.notificationBrowserSubscriptionActionName,
+        asString(parsed.notification_browser_subscription_action_name, defaults.notificationBrowserSubscriptionActionName),
+      ),
+      defaults.notificationBrowserSubscriptionActionName,
+    ),
+    notificationFallbackChannels,
   };
 }
 
@@ -7191,6 +7260,14 @@ type PlatformDeployProps = {
   preview_hostname_pattern?: string;
   requestTimeoutMs?: number;
   request_timeout_ms?: number;
+  notificationVapidPublicKey?: string;
+  notification_vapid_public_key?: string;
+  notificationServiceWorkerPath?: string;
+  notification_service_worker_path?: string;
+  notificationBrowserSubscriptionActionName?: string;
+  notification_browser_subscription_action_name?: string;
+  notificationFallbackChannels?: string | string[];
+  notification_fallback_channels?: string | string[];
 };
 
 type MfeManagerProps = {
@@ -7515,6 +7592,10 @@ function persistPlatformManagementConfig(): void {
       productionHostnamePattern: platformManagementConfig.productionHostnamePattern,
       previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
       requestTimeoutMs: platformManagementConfig.requestTimeoutMs,
+      notificationVapidPublicKey: platformManagementConfig.notificationVapidPublicKey,
+      notificationServiceWorkerPath: platformManagementConfig.notificationServiceWorkerPath,
+      notificationBrowserSubscriptionActionName: platformManagementConfig.notificationBrowserSubscriptionActionName,
+      notificationFallbackChannels: platformManagementConfig.notificationFallbackChannels,
     }),
   );
 }
@@ -8871,16 +8952,23 @@ function buildPlatformCacheRefreshUrl(baseUrl: string): string {
   return normalized ? `${normalized}/api/cache/refresh?mode=refresh` : "";
 }
 
-function getNestedString(source: Record<string, unknown>, paths: string[][]): string {
+function getNestedValue(source: Record<string, unknown>, paths: string[][]): unknown {
   for (const path of paths) {
     let current: unknown = source;
     for (const segment of path) {
       current = asRecord(current)?.[segment];
     }
-    const value = asString(current);
-    if (value) {
-      return value;
+    if (current !== undefined && current !== null) {
+      return current;
     }
+  }
+  return undefined;
+}
+
+function getNestedString(source: Record<string, unknown>, paths: string[][]): string {
+  const value = getNestedValue(source, paths);
+  if (typeof value === "string") {
+    return value.trim();
   }
   return "";
 }
@@ -8907,7 +8995,345 @@ function getDefaultPlatformOrganizationSettings(): Record<string, unknown> {
       productionHostnamePattern: platformManagementConfig.productionHostnamePattern,
       previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
     },
+    notifications: {
+      operationFallbackChannels: ["email", "sms"],
+    },
   };
+}
+
+function getPlatformNotificationFallbackChannels(): PlatformNotificationFallbackChannel[] {
+  const organization = getSelectedPlatformOrganization();
+  const organizationConfigured = organization ? asStringList(getNestedValue(organization.settings_json, [
+    ["notifications", "operationFallbackChannels"],
+    ["notifications", "operation_fallback_channels"],
+    ["notifications", "fallbackChannels"],
+    ["notifications", "fallback_channels"],
+  ])) : [];
+  const configured = (organizationConfigured.length > 0 ? organizationConfigured : platformManagementConfig.notificationFallbackChannels)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry): entry is PlatformNotificationFallbackChannel => entry === "email" || entry === "sms");
+  const deduped = dedupePreserveOrder(configured) as PlatformNotificationFallbackChannel[];
+  return deduped.length > 0 ? deduped : ["email", "sms"];
+}
+
+function getPlatformNotificationVapidPublicKey(): string {
+  return getSelectedPlatformSettingsValue([
+    ["notifications", "vapidPublicKey"],
+    ["notifications", "vapid_public_key"],
+    ["notifications", "browserPushVapidPublicKey"],
+    ["notifications", "browser_push_vapid_public_key"],
+  ], platformManagementConfig.notificationVapidPublicKey).trim();
+}
+
+function getPlatformNotificationServiceWorkerPath(): string {
+  return getSelectedPlatformSettingsValue([
+    ["notifications", "serviceWorkerPath"],
+    ["notifications", "service_worker_path"],
+    ["notifications", "browserPushServiceWorkerPath"],
+    ["notifications", "browser_push_service_worker_path"],
+  ], platformManagementConfig.notificationServiceWorkerPath).trim();
+}
+
+function getOrCreatePlatformBrowserNotificationInstallationId(): string {
+  const existing = asString(readStorageState(PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY));
+  if (existing) {
+    return existing;
+  }
+  const next = createUuid();
+  writeStorageState(PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY, next);
+  return next;
+}
+
+function getStringFromRecords(records: Array<Record<string, unknown> | null | undefined>, keys: string[]): string {
+  for (const record of records) {
+    if (!record) {
+      continue;
+    }
+    for (const key of keys) {
+      const value = asString(record[key]);
+      if (value) {
+        return value;
+      }
+    }
+  }
+  return "";
+}
+
+function readHasuraClaimsFromTokenPayload(payload: Record<string, unknown>): Record<string, unknown> | null {
+  const directClaims = payload["https://hasura.io/jwt/claims"];
+  if (typeof directClaims === "string") {
+    return asRecord(parseJsonPayload(directClaims));
+  }
+  const directRecord = asRecord(directClaims);
+  if (directRecord) {
+    return directRecord;
+  }
+  const nestedParent = asRecord(payload["https://hasura"]);
+  return asRecord(nestedParent?.["io/jwt/claims"]);
+}
+
+function readPlatformNotificationUserHint(): PlatformBrowserNotificationContext["user"] {
+  if (typeof window === "undefined") {
+    return { user_id: "", email: "", phone: "", display_name: "" };
+  }
+
+  const shellGlobal = window as {
+    __SUNCOAST_AUTH__?: SuncoastShellAuth;
+    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
+  };
+  const tokenPayload = parseJwtPayload(readShellAuthToken());
+  const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
+  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
+  const runtimeAuth = asRecord(shellRuntime?.auth);
+  const runtimeAuthApi = asRecord(shellRuntime?.authApi);
+  const shellAuthConfig = asRecord(shellAuth?.config);
+  const authState = asRecord(safeCallValue(shellAuth?.getState, shellAuth));
+  const hasuraClaims = readHasuraClaimsFromTokenPayload(tokenPayload);
+  const records = [
+    hasuraClaims,
+    tokenPayload,
+    authState,
+    asRecord(authState?.user),
+    asRecord(authState?.profile),
+    asRecord(shellAuth?.user),
+    asRecord(shellAuth?.profile),
+    shellAuthConfig,
+    asRecord(shellAuthConfig?.user),
+    asRecord(shellAuthConfig?.profile),
+    runtimeAuth,
+    asRecord(runtimeAuth?.user),
+    asRecord(runtimeAuth?.profile),
+    runtimeAuthApi,
+    asRecord(runtimeAuthApi?.user),
+    asRecord(runtimeAuthApi?.profile),
+  ];
+  const email = getStringFromRecords(records, ["email", "user_email", "mail"]);
+  const preferredUsername = getStringFromRecords(records, ["preferred_username", "username"]);
+  return {
+    user_id: getStringFromRecords(records, ["x-hasura-user-id", "sub", "user_id", "userId", "id"]),
+    email: email || (preferredUsername.includes("@") ? preferredUsername : ""),
+    phone: getStringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone"]),
+    display_name: getStringFromRecords(records, ["name", "display_name", "displayName"]) || preferredUsername,
+  };
+}
+
+function createPlatformBrowserNotificationContextBase(
+  app: PlatformApp,
+  operationType: PlatformOperationType,
+): PlatformBrowserNotificationContext {
+  const contextId = createUuid();
+  const fallbackChannels = getPlatformNotificationFallbackChannels();
+  const user = readPlatformNotificationUserHint();
+  return {
+    context_id: contextId,
+    thread_id: `platform-operation-request:${contextId}`,
+    requested_at: new Date().toISOString(),
+    preferred_channels: ["browser_push", ...fallbackChannels],
+    fallback_channels: fallbackChannels,
+    user,
+    browser_push: {
+      supported: false,
+      available: false,
+      reason: "not_checked",
+      permission: "unsupported",
+      secure_context: Boolean(window.isSecureContext),
+      service_worker_supported: typeof navigator !== "undefined" && "serviceWorker" in navigator,
+      push_manager_supported: typeof window !== "undefined" && "PushManager" in window,
+      notification_supported: typeof window !== "undefined" && "Notification" in window,
+      service_worker_ready: false,
+      browser_installation_id: getOrCreatePlatformBrowserNotificationInstallationId(),
+      subscription_id: null,
+      registration_status: "not_attempted",
+      registration_error: null,
+    },
+  };
+}
+
+function finalizePlatformBrowserNotificationContext(
+  context: PlatformBrowserNotificationContext,
+): PlatformBrowserNotificationContext {
+  context.preferred_channels = context.browser_push.available
+    ? ["browser_push", ...context.fallback_channels]
+    : [...context.fallback_channels];
+  return context;
+}
+
+function base64UrlToArrayBuffer(value: string): ArrayBuffer {
+  const padded = `${value}${"=".repeat((4 - value.length % 4) % 4)}`;
+  const normalized = padded.replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(normalized);
+  const buffer = new ArrayBuffer(raw.length);
+  const output = new Uint8Array(buffer);
+  for (let index = 0; index < raw.length; index += 1) {
+    output[index] = raw.charCodeAt(index);
+  }
+  return buffer;
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  if (!window.crypto?.subtle) {
+    return createUuid();
+  }
+  const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const bytes = Array.from(new Uint8Array(digest));
+  const binary = bytes.map((byte) => String.fromCharCode(byte)).join("");
+  return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function waitForPlatformServiceWorkerReady(): Promise<ServiceWorkerRegistration | null> {
+  if (!("serviceWorker" in navigator)) {
+    return null;
+  }
+  const configuredPath = getPlatformNotificationServiceWorkerPath();
+  if (configuredPath) {
+    try {
+      return await navigator.serviceWorker.register(configuredPath);
+    } catch (error) {
+      console.warn("Unable to register configured notification service worker.", error);
+    }
+  }
+  try {
+    return await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => window.setTimeout(() => resolve(null), 1500)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
+async function upsertPlatformBrowserPushSubscription(
+  context: PlatformBrowserNotificationContext,
+  app: PlatformApp,
+  operationType: PlatformOperationType,
+  subscription: PushSubscription,
+): Promise<void> {
+  const subscriptionJson = subscription.toJSON() as {
+    endpoint?: string;
+    expirationTime?: number | null;
+    keys?: Record<string, string>;
+  };
+  const endpoint = subscriptionJson.endpoint || subscription.endpoint;
+  if (!endpoint) {
+    throw new Error("Browser push subscription did not include an endpoint.");
+  }
+  const keys = subscriptionJson.keys ?? {};
+  if (!keys.p256dh || !keys.auth) {
+    throw new Error("Browser push subscription did not include encryption keys.");
+  }
+  const subscriptionId = await sha256Base64Url(endpoint);
+  const actionName = platformManagementConfig.notificationBrowserSubscriptionActionName ||
+    PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription;
+  const response = await requestPlatformAction<unknown>(actionName, {
+    body: {
+      source: "internal-application-mfe",
+      browser_installation_id: context.browser_push.browser_installation_id,
+      user_id: context.user.user_id || undefined,
+      user_email: context.user.email || undefined,
+      user_phone: context.user.phone || undefined,
+      organization_id: app.organization_id,
+      app_id: app.id,
+      permission: context.browser_push.permission,
+      supported: context.browser_push.supported,
+      fallback_channels: context.fallback_channels,
+      capabilities: {
+        source: "internal-application-mfe",
+        operation_type: operationType,
+        notification_context_id: context.context_id,
+        notification_thread_id: context.thread_id,
+        browser_installation_id: context.browser_push.browser_installation_id,
+        user_agent: window.navigator.userAgent,
+        secure_context: context.browser_push.secure_context,
+        service_worker_supported: context.browser_push.service_worker_supported,
+        push_manager_supported: context.browser_push.push_manager_supported,
+        notification_supported: context.browser_push.notification_supported,
+      },
+      subscription: {
+        endpoint,
+        expirationTime: subscriptionJson.expirationTime ?? null,
+        keys: {
+          p256dh: keys.p256dh,
+          auth: keys.auth,
+        },
+      },
+    },
+  });
+  const responseEnvelope = asRecord(response) ?? {};
+  const responseRecord = asRecord(responseEnvelope.body) ?? responseEnvelope;
+  const storedSubscriptionId = asString(responseRecord.browser_subscription_id, subscriptionId);
+  writeStorageState(PLATFORM_BROWSER_NOTIFICATION_SUBSCRIPTION_ID_KEY, storedSubscriptionId);
+  context.browser_push.subscription_id = storedSubscriptionId;
+  context.browser_push.registration_status = "registered";
+  context.browser_push.available = true;
+  context.browser_push.reason = "browser_push_registered";
+}
+
+async function resolvePlatformBrowserNotificationContext(
+  app: PlatformApp,
+  operationType: PlatformOperationType,
+): Promise<PlatformBrowserNotificationContext> {
+  const context = createPlatformBrowserNotificationContextBase(app, operationType);
+
+  if (!context.browser_push.secure_context) {
+    context.browser_push.reason = "insecure_context";
+    return finalizePlatformBrowserNotificationContext(context);
+  }
+  if (!context.browser_push.notification_supported) {
+    context.browser_push.reason = "notification_api_unsupported";
+    return finalizePlatformBrowserNotificationContext(context);
+  }
+  if (!context.browser_push.service_worker_supported) {
+    context.browser_push.reason = "service_worker_unsupported";
+    return finalizePlatformBrowserNotificationContext(context);
+  }
+  if (!context.browser_push.push_manager_supported) {
+    context.browser_push.reason = "push_manager_unsupported";
+    return finalizePlatformBrowserNotificationContext(context);
+  }
+
+  context.browser_push.supported = true;
+  context.browser_push.permission = Notification.permission;
+  if (context.browser_push.permission === "default") {
+    try {
+      context.browser_push.permission = await Notification.requestPermission();
+    } catch {
+      context.browser_push.permission = Notification.permission;
+    }
+  }
+  if (context.browser_push.permission !== "granted") {
+    context.browser_push.reason = `permission_${context.browser_push.permission}`;
+    return finalizePlatformBrowserNotificationContext(context);
+  }
+
+  const registration = await waitForPlatformServiceWorkerReady();
+  if (!registration) {
+    context.browser_push.reason = "service_worker_not_ready";
+    return finalizePlatformBrowserNotificationContext(context);
+  }
+  context.browser_push.service_worker_ready = true;
+
+  try {
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const publicKey = getPlatformNotificationVapidPublicKey();
+      if (!publicKey) {
+        context.browser_push.reason = "vapid_public_key_not_configured";
+        return finalizePlatformBrowserNotificationContext(context);
+      }
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToArrayBuffer(publicKey),
+      });
+    }
+    await upsertPlatformBrowserPushSubscription(context, app, operationType, subscription);
+  } catch (error) {
+    context.browser_push.available = false;
+    context.browser_push.reason = "subscription_registration_failed";
+    context.browser_push.registration_status = "failed";
+    context.browser_push.registration_error = error instanceof Error ? error.message : "Unable to register browser push subscription.";
+  }
+
+  return finalizePlatformBrowserNotificationContext(context);
 }
 
 function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
@@ -9128,9 +9554,13 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
     const actionName = operationType === "destroy" || operationType === "delete"
       ? PLATFORM_DEPLOY_ACTIONS.queueDestroy
       : PLATFORM_DEPLOY_ACTIONS.queueDeploy;
+    const notificationContext = await resolvePlatformBrowserNotificationContext(app, operationType);
     const result = await requestPlatformAction<PlatformDeployQueueResponse>(actionName, {
       path: { id: app.id },
-      body: { operation_type: operationType },
+      body: {
+        operation_type: operationType,
+        notification_context: notificationContext,
+      },
     });
     const jobSuffix = result.job_name ? ` (${result.job_name})` : "";
     setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}${jobSuffix}.`, "success");
