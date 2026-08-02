@@ -3529,11 +3529,34 @@ function getVmStatsActionNameCandidates(): string[] {
   ]);
 }
 
+function isDiscoverableVmStatsActionCandidate(name: string): boolean {
+  const normalized = name.toLowerCase();
+  if (normalized.includes("cms_content") || normalized.includes("content_resolver") || normalized.includes("resolve_content")) {
+    return false;
+  }
+  if (normalized.includes("vm_stats") || normalized.includes("vmstats")) {
+    return true;
+  }
+  if (normalized === "hasurafetchstats" || normalized.endsWith("_hasurafetchstats")) {
+    return true;
+  }
+  return normalized === "stats" || normalized.endsWith("_stats");
+}
+
 function scoreVmStatsActionCandidate(name: string): number {
   const normalized = name.toLowerCase();
+  if (!isDiscoverableVmStatsActionCandidate(name)) {
+    return 0;
+  }
   let score = 0;
-  if (normalized.includes("hasura") && normalized.includes("action")) {
-    score += 100;
+  if (normalized.includes("vm_stats") || normalized.includes("vmstats")) {
+    score += 200;
+  }
+  if (normalized.includes("hasurafetchstats")) {
+    score += 120;
+  }
+  if (normalized.includes("hasura")) {
+    score += 40;
   }
   if (normalized.includes("stats")) {
     score += 80;
@@ -3580,6 +3603,7 @@ async function discoverVmStatsActionName(headers: Headers, endpoint: string): Pr
     .map((name) => name.trim());
   const scored = fields
     .filter((name) => VM_STATS_GRAPHQL_IDENTIFIER_PATTERN.test(name))
+    .filter(isDiscoverableVmStatsActionCandidate)
     .map((name) => ({
       name,
       score: scoreVmStatsActionCandidate(name),
