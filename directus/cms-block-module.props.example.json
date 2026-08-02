@@ -73,6 +73,11 @@
     "defaultTemplateRef": "prod",
     "productionHostnamePattern": "{app}.{domain}",
     "previewHostnamePattern": "{app}-preview.{domain}",
-    "requestTimeoutMs": 45000
+    "requestTimeoutMs": 45000,
+    "notificationVapidPublicKey": "",
+    "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
+    "notificationServiceWorkerPath": "",
+    "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
+    "notificationFallbackChannels": ["email", "sms"]
   }
 }

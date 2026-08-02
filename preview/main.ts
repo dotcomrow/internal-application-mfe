@@ -666,6 +666,7 @@ interface PlatformManagementConfig {
   previewHostnamePattern: string;
   requestTimeoutMs: number;
   notificationVapidPublicKey: string;
+  notificationVapidPublicKeyActionName: string;
   notificationServiceWorkerPath: string;
   notificationBrowserSubscriptionActionName: string;
   notificationFallbackChannels: PlatformNotificationFallbackChannel[];
@@ -988,6 +989,7 @@ const PLATFORM_DEPLOY_ACTIONS = {
 } as const;
 const PLATFORM_NOTIFICATION_ACTIONS = {
   upsertBrowserSubscription: "gravitee_platform_notification_api_upsertbrowsersubscription",
+  getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
 } as const;
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
@@ -1043,6 +1045,7 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   previewHostnamePattern: DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN,
   requestTimeoutMs: 45_000,
   notificationVapidPublicKey: "",
+  notificationVapidPublicKeyActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserPushPublicKey,
   notificationServiceWorkerPath: "",
   notificationBrowserSubscriptionActionName: PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription,
   notificationFallbackChannels: ["email", "sms"],
@@ -1947,6 +1950,13 @@ function parsePlatformManagementConfigFromSource(
     notificationVapidPublicKey: asString(
       parsed.notificationVapidPublicKey,
       asString(parsed.notification_vapid_public_key, defaults.notificationVapidPublicKey),
+    ),
+    notificationVapidPublicKeyActionName: normalizeGraphQLActionName(
+      asString(
+        parsed.notificationVapidPublicKeyActionName,
+        asString(parsed.notification_vapid_public_key_action_name, defaults.notificationVapidPublicKeyActionName),
+      ),
+      defaults.notificationVapidPublicKeyActionName,
     ),
     notificationServiceWorkerPath: asString(
       parsed.notificationServiceWorkerPath,
@@ -7262,6 +7272,8 @@ type PlatformDeployProps = {
   request_timeout_ms?: number;
   notificationVapidPublicKey?: string;
   notification_vapid_public_key?: string;
+  notificationVapidPublicKeyActionName?: string;
+  notification_vapid_public_key_action_name?: string;
   notificationServiceWorkerPath?: string;
   notification_service_worker_path?: string;
   notificationBrowserSubscriptionActionName?: string;
@@ -7593,6 +7605,7 @@ function persistPlatformManagementConfig(): void {
       previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
       requestTimeoutMs: platformManagementConfig.requestTimeoutMs,
       notificationVapidPublicKey: platformManagementConfig.notificationVapidPublicKey,
+      notificationVapidPublicKeyActionName: platformManagementConfig.notificationVapidPublicKeyActionName,
       notificationServiceWorkerPath: platformManagementConfig.notificationServiceWorkerPath,
       notificationBrowserSubscriptionActionName: platformManagementConfig.notificationBrowserSubscriptionActionName,
       notificationFallbackChannels: platformManagementConfig.notificationFallbackChannels,
@@ -9016,13 +9029,38 @@ function getPlatformNotificationFallbackChannels(): PlatformNotificationFallback
   return deduped.length > 0 ? deduped : ["email", "sms"];
 }
 
-function getPlatformNotificationVapidPublicKey(): string {
-  return getSelectedPlatformSettingsValue([
+let platformNotificationVapidPublicKeyPromise: Promise<string> | null = null;
+
+async function getPlatformNotificationVapidPublicKey(): Promise<string> {
+  const configured = getSelectedPlatformSettingsValue([
     ["notifications", "vapidPublicKey"],
     ["notifications", "vapid_public_key"],
     ["notifications", "browserPushVapidPublicKey"],
     ["notifications", "browser_push_vapid_public_key"],
   ], platformManagementConfig.notificationVapidPublicKey).trim();
+  if (configured) {
+    return configured;
+  }
+
+  if (!platformNotificationVapidPublicKeyPromise) {
+    platformNotificationVapidPublicKeyPromise = requestPlatformAction<unknown>(
+      platformManagementConfig.notificationVapidPublicKeyActionName,
+      { body: {} },
+    )
+      .then((response) => {
+        const envelope = asRecord(response) ?? {};
+        const body = asRecord(envelope.body) ?? envelope;
+        return asString(
+          body.public_key,
+          asString(body.publicKey, asString(body.vapid_public_key, asString(body.vapidPublicKey))),
+        );
+      })
+      .catch((error) => {
+        console.warn("Unable to load browser push VAPID public key.", error);
+        return "";
+      });
+  }
+  return platformNotificationVapidPublicKeyPromise;
 }
 
 function getPlatformNotificationServiceWorkerPath(): string {
@@ -9315,7 +9353,7 @@ async function resolvePlatformBrowserNotificationContext(
   try {
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
-      const publicKey = getPlatformNotificationVapidPublicKey();
+      const publicKey = await getPlatformNotificationVapidPublicKey();
       if (!publicKey) {
         context.browser_push.reason = "vapid_public_key_not_configured";
         return finalizePlatformBrowserNotificationContext(context);

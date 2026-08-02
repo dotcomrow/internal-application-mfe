@@ -420,7 +420,12 @@
           "defaultTemplateRef": "prod",
           "productionHostnamePattern": "{app}.{domain}",
           "previewHostnamePattern": "{app}-preview.{domain}",
-          "requestTimeoutMs": 45000
+          "requestTimeoutMs": 45000,
+          "notificationVapidPublicKey": "",
+          "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
+          "notificationServiceWorkerPath": "",
+          "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
+          "notificationFallbackChannels": ["email", "sms"]
         },
         "properties": {
           "graphqlEndpoint": {
@@ -474,6 +479,35 @@
             "minimum": 1000,
             "maximum": 120000,
             "default": 45000
+          },
+          "notificationVapidPublicKey": {
+            "type": "string",
+            "title": "Browser Push VAPID Public Key",
+            "default": ""
+          },
+          "notificationVapidPublicKeyActionName": {
+            "type": "string",
+            "title": "Browser Push Public Key Action",
+            "default": "gravitee_platform_notification_api_getbrowserpushpublickey"
+          },
+          "notificationServiceWorkerPath": {
+            "type": "string",
+            "title": "Browser Push Service Worker Path",
+            "default": ""
+          },
+          "notificationBrowserSubscriptionActionName": {
+            "type": "string",
+            "title": "Browser Push Subscription Action",
+            "default": "gravitee_platform_notification_api_upsertbrowsersubscription"
+          },
+          "notificationFallbackChannels": {
+            "type": "array",
+            "title": "Notification Fallback Channels",
+            "items": {
+              "type": "string",
+              "enum": ["email", "sms"]
+            },
+            "default": ["email", "sms"]
           }
         },
         "required": [
@@ -573,7 +607,12 @@
       "defaultTemplateRef": "prod",
       "productionHostnamePattern": "{app}.{domain}",
       "previewHostnamePattern": "{app}-preview.{domain}",
-      "requestTimeoutMs": 45000
+      "requestTimeoutMs": 45000,
+      "notificationVapidPublicKey": "",
+      "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
+      "notificationServiceWorkerPath": "",
+      "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
+      "notificationFallbackChannels": ["email", "sms"]
     }
   }
 }
