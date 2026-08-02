@@ -814,7 +814,14 @@ interface PlatformDeployQueueResponse {
   ok: boolean;
   app_id: string;
   operation_id: string;
-  job_name: string;
+  job_name?: string | null;
+  operation_type?: PlatformOperationType;
+  requested_operation_type?: PlatformOperationType;
+  status?: PlatformOperationStatus;
+  active?: boolean;
+  duplicate?: boolean;
+  idempotent?: boolean;
+  message?: string;
 }
 
 interface OperationsState {
@@ -9624,6 +9631,15 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
         notification_context: notificationContext,
       },
     });
+    if (result.duplicate) {
+      setToast(
+        `Deployment already ${result.status ?? "running"} for ${app.keycloak_realm}/${app.app_key}; tracking operation ${result.operation_id}.`,
+        "info",
+      );
+      await loadPlatformManagement(true);
+      ensurePlatformManagementStatusPoll();
+      return;
+    }
     const jobSuffix = result.job_name ? ` (${result.job_name})` : "";
     setToast(`Queued ${operationType} for ${app.keycloak_realm}/${app.app_key}${jobSuffix}.`, "success");
     await loadPlatformManagement(true);
