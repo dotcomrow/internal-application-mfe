@@ -6971,6 +6971,17 @@ type SuncoastShellRuntime = {
   };
 };
 
+type SuncoastBrowserNotifications = {
+  getState?: () => unknown;
+  getContext?: (input?: {
+    threadId?: string;
+    fallbackChannels?: PlatformNotificationFallbackChannel[];
+  }) => unknown;
+  ensureRegistered?: () => Promise<unknown>;
+  requestPermissionAndRegister?: () => Promise<unknown>;
+  subscribe?: (listener: (state: unknown) => void) => () => void;
+};
+
 function safeCallValue(value: unknown, receiver: unknown): unknown {
   if (typeof value !== "function") {
     return undefined;
@@ -9218,6 +9229,106 @@ function createPlatformBrowserNotificationContextBase(
   };
 }
 
+function normalizePlatformNotificationPermission(value: unknown, fallback: NotificationPermission | "unsupported"): NotificationPermission | "unsupported" {
+  const normalized = asString(value, fallback);
+  if (normalized === "granted" || normalized === "denied" || normalized === "default" || normalized === "unsupported") {
+    return normalized;
+  }
+  return fallback;
+}
+
+function normalizePlatformBrowserRegistrationStatus(
+  value: unknown,
+  fallback: PlatformBrowserNotificationContext["browser_push"]["registration_status"],
+): PlatformBrowserNotificationContext["browser_push"]["registration_status"] {
+  const normalized = asString(value, fallback);
+  if (normalized === "not_attempted" || normalized === "registered" || normalized === "failed") {
+    return normalized;
+  }
+  return fallback;
+}
+
+function normalizePlatformNotificationFallbackChannels(
+  value: unknown,
+  fallback: PlatformNotificationFallbackChannel[],
+): PlatformNotificationFallbackChannel[] {
+  const channels = asStringList(value)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry): entry is PlatformNotificationFallbackChannel => entry === "email" || entry === "sms");
+  const deduped = dedupePreserveOrder(channels) as PlatformNotificationFallbackChannel[];
+  return deduped.length > 0 ? deduped : fallback;
+}
+
+function readShellBrowserNotifications(): SuncoastBrowserNotifications | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const shellGlobal = window as {
+    __SUNCOAST_BROWSER_NOTIFICATIONS__?: SuncoastBrowserNotifications;
+  };
+  return shellGlobal.__SUNCOAST_BROWSER_NOTIFICATIONS__ ?? null;
+}
+
+async function resolveShellPlatformBrowserNotificationContext(
+  app: PlatformApp,
+  operationType: PlatformOperationType,
+): Promise<PlatformBrowserNotificationContext | null> {
+  const shellNotifications = readShellBrowserNotifications();
+  if (!shellNotifications?.getContext) {
+    return null;
+  }
+
+  const base = createPlatformBrowserNotificationContextBase(app, operationType);
+  try {
+    await shellNotifications.ensureRegistered?.();
+  } catch (error) {
+    console.warn("Unable to refresh shell browser notification registration.", error);
+  }
+
+  const rawContext = shellNotifications.getContext({
+    threadId: base.thread_id,
+    fallbackChannels: base.fallback_channels,
+  });
+  const contextRecord = asRecord(rawContext);
+  const userRecord = asRecord(contextRecord?.user);
+  const browserPushRecord = asRecord(contextRecord?.browser_push);
+  const browserInstallationId = asString(browserPushRecord?.browser_installation_id, base.browser_push.browser_installation_id);
+  if (!contextRecord || !browserPushRecord || !browserInstallationId) {
+    return null;
+  }
+
+  const fallbackChannels = normalizePlatformNotificationFallbackChannels(contextRecord.fallback_channels, base.fallback_channels);
+  return finalizePlatformBrowserNotificationContext({
+    ...base,
+    context_id: asString(contextRecord.context_id, base.context_id),
+    thread_id: asString(contextRecord.thread_id, base.thread_id),
+    requested_at: asString(contextRecord.requested_at, base.requested_at),
+    fallback_channels: fallbackChannels,
+    user: {
+      user_id: asString(userRecord?.user_id, base.user.user_id),
+      email: asString(userRecord?.email, base.user.email),
+      phone: asString(userRecord?.phone, base.user.phone),
+      display_name: asString(userRecord?.display_name, base.user.display_name),
+    },
+    browser_push: {
+      ...base.browser_push,
+      supported: asBooleanValue(browserPushRecord.supported) ?? base.browser_push.supported,
+      available: asBooleanValue(browserPushRecord.available) ?? base.browser_push.available,
+      reason: asString(browserPushRecord.reason, base.browser_push.reason),
+      permission: normalizePlatformNotificationPermission(browserPushRecord.permission, base.browser_push.permission),
+      secure_context: asBooleanValue(browserPushRecord.secure_context) ?? base.browser_push.secure_context,
+      service_worker_supported: asBooleanValue(browserPushRecord.service_worker_supported) ?? base.browser_push.service_worker_supported,
+      push_manager_supported: asBooleanValue(browserPushRecord.push_manager_supported) ?? base.browser_push.push_manager_supported,
+      notification_supported: asBooleanValue(browserPushRecord.notification_supported) ?? base.browser_push.notification_supported,
+      service_worker_ready: asBooleanValue(browserPushRecord.service_worker_ready) ?? base.browser_push.service_worker_ready,
+      browser_installation_id: browserInstallationId,
+      subscription_id: asString(browserPushRecord.subscription_id) || null,
+      registration_status: normalizePlatformBrowserRegistrationStatus(browserPushRecord.registration_status, base.browser_push.registration_status),
+      registration_error: asString(browserPushRecord.registration_error) || null,
+    },
+  });
+}
+
 function finalizePlatformBrowserNotificationContext(
   context: PlatformBrowserNotificationContext,
 ): PlatformBrowserNotificationContext {
@@ -9341,6 +9452,11 @@ async function resolvePlatformBrowserNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
 ): Promise<PlatformBrowserNotificationContext> {
+  const shellContext = await resolveShellPlatformBrowserNotificationContext(app, operationType);
+  if (shellContext) {
+    return shellContext;
+  }
+
   const context = createPlatformBrowserNotificationContextBase(app, operationType);
 
   if (!context.browser_push.secure_context) {
@@ -9362,13 +9478,6 @@ async function resolvePlatformBrowserNotificationContext(
 
   context.browser_push.supported = true;
   context.browser_push.permission = Notification.permission;
-  if (context.browser_push.permission === "default") {
-    try {
-      context.browser_push.permission = await Notification.requestPermission();
-    } catch {
-      context.browser_push.permission = Notification.permission;
-    }
-  }
   if (context.browser_push.permission !== "granted") {
     context.browser_push.reason = `permission_${context.browser_push.permission}`;
     return finalizePlatformBrowserNotificationContext(context);
