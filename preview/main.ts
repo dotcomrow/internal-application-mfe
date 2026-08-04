@@ -13289,10 +13289,16 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         const searchFieldSelect = form.elements.namedItem("subscription_search_field");
         if (searchFieldSelect instanceof HTMLSelectElement) {
           searchFieldSelect.value = platformNotificationSubscriptionSearchField;
+          searchFieldSelect.addEventListener("change", () => {
+            platformNotificationSubscriptionSearchField = normalizePlatformNotificationSubscriptionSearchField(searchFieldSelect.value);
+          });
         }
         const searchQueryInput = form.elements.namedItem("subscription_search_query");
         if (searchQueryInput instanceof HTMLInputElement) {
           searchQueryInput.value = platformNotificationSubscriptionSearchQuery;
+          searchQueryInput.addEventListener("input", () => {
+            platformNotificationSubscriptionSearchQuery = searchQueryInput.value.trim();
+          });
         }
         const browserSubscriptionInput = form.elements.namedItem("browser_subscription_id");
         if (browserSubscriptionInput instanceof HTMLInputElement) {
