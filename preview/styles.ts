@@ -2007,6 +2007,25 @@ button:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 0.78rem;
 }
+.organization-notification-test {
+  display: grid;
+  gap: 0.6rem;
+}
+.organization-notification-test__form {
+  display: grid;
+  gap: 0.55rem;
+}
+.organization-notification-test__message {
+  margin: 0;
+}
+.organization-notification-test__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  color: var(--app-muted);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
 .organization-app-detail {
   display: grid;
   gap: 0.7rem;

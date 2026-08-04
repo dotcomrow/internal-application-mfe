@@ -669,6 +669,7 @@ interface PlatformManagementConfig {
   notificationVapidPublicKeyActionName: string;
   notificationServiceWorkerPath: string;
   notificationBrowserSubscriptionActionName: string;
+  notificationQueueActionName: string;
   notificationFallbackChannels: PlatformNotificationFallbackChannel[];
 }
 
@@ -822,6 +823,15 @@ interface PlatformDeployQueueResponse {
   duplicate?: boolean;
   idempotent?: boolean;
   message?: string;
+}
+
+interface PlatformNotificationQueueResponse {
+  ok: boolean;
+  duplicate: boolean;
+  notification_request_id: string;
+  status: string;
+  correlation_id: string;
+  queue_topic: string;
 }
 
 interface OperationsState {
@@ -997,6 +1007,7 @@ const PLATFORM_DEPLOY_ACTIONS = {
 const PLATFORM_NOTIFICATION_ACTIONS = {
   upsertBrowserSubscription: "gravitee_platform_notification_api_upsertbrowsersubscription",
   getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
+  queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
@@ -1055,6 +1066,7 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   notificationVapidPublicKeyActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserPushPublicKey,
   notificationServiceWorkerPath: "",
   notificationBrowserSubscriptionActionName: PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription,
+  notificationQueueActionName: PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
   notificationFallbackChannels: ["email", "sms"],
 };
 
@@ -1976,6 +1988,13 @@ function parsePlatformManagementConfigFromSource(
       ),
       defaults.notificationBrowserSubscriptionActionName,
     ),
+    notificationQueueActionName: normalizeGraphQLActionName(
+      asString(
+        parsed.notificationQueueActionName,
+        asString(parsed.notification_queue_action_name, defaults.notificationQueueActionName),
+      ),
+      defaults.notificationQueueActionName,
+    ),
     notificationFallbackChannels,
   };
 }
@@ -2630,6 +2649,14 @@ let cloudBillingConfig =
 let platformManagementConfig =
   parsePlatformManagementManagerState(readStorageState(PLATFORM_MANAGEMENT_CONFIG_STATE_KEY)) ??
   DEFAULT_PLATFORM_MANAGEMENT_CONFIG;
+type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
+let platformNotificationTestStatus: PlatformNotificationTestStatus = "idle";
+let platformNotificationTestMessage = "Check this browser before sending a test notification.";
+let platformNotificationTestRequestId = "";
+let platformNotificationTestCorrelationId = "";
+let platformNotificationTestContext: PlatformBrowserNotificationContext | null = null;
+let platformNotificationTestSubject = "Notification delivery test";
+let platformNotificationTestBody = "This is a test notification from the internal operations page.";
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -7320,6 +7347,8 @@ type PlatformDeployProps = {
   notification_service_worker_path?: string;
   notificationBrowserSubscriptionActionName?: string;
   notification_browser_subscription_action_name?: string;
+  notificationQueueActionName?: string;
+  notification_queue_action_name?: string;
   notificationFallbackChannels?: string | string[];
   notification_fallback_channels?: string | string[];
 };
@@ -7650,6 +7679,7 @@ function persistPlatformManagementConfig(): void {
       notificationVapidPublicKeyActionName: platformManagementConfig.notificationVapidPublicKeyActionName,
       notificationServiceWorkerPath: platformManagementConfig.notificationServiceWorkerPath,
       notificationBrowserSubscriptionActionName: platformManagementConfig.notificationBrowserSubscriptionActionName,
+      notificationQueueActionName: platformManagementConfig.notificationQueueActionName,
       notificationFallbackChannels: platformManagementConfig.notificationFallbackChannels,
     }),
   );
@@ -9512,6 +9542,198 @@ async function resolvePlatformBrowserNotificationContext(
   }
 
   return finalizePlatformBrowserNotificationContext(context);
+}
+
+function getPlatformNotificationTestTargetApp(): PlatformApp | null {
+  return getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? platformApps[0] ?? null;
+}
+
+function getPlatformNotificationTestTargetLabel(app: PlatformApp | null): string {
+  if (!app) {
+    return "no app selected";
+  }
+  return `${app.keycloak_realm}/${app.app_key}`;
+}
+
+function formatPlatformNotificationTestReason(reason: string): string {
+  return reason
+    .replace(/^permission_/, "permission ")
+    .replace(/_/g, " ")
+    .trim() || "not available";
+}
+
+function getPlatformNotificationTestUnavailableMessage(
+  context: PlatformBrowserNotificationContext,
+  app: PlatformApp,
+): string {
+  const reason = context.browser_push.registration_error ||
+    formatPlatformNotificationTestReason(context.browser_push.reason);
+  if (context.browser_push.permission === "default") {
+    return `Browser push is waiting for permission for ${getPlatformNotificationTestTargetLabel(app)}. Enable notifications from the dock first.`;
+  }
+  if (context.browser_push.permission === "denied") {
+    return `Browser push permission is blocked for ${getPlatformNotificationTestTargetLabel(app)}. Update the browser site permission before testing.`;
+  }
+  return `Browser push is not ready for ${getPlatformNotificationTestTargetLabel(app)}: ${reason}.`;
+}
+
+function normalizePlatformNotificationQueueResponse(payload: unknown): PlatformNotificationQueueResponse {
+  const envelope = asRecord(payload) ?? {};
+  const source = asRecord(envelope.body) ?? envelope;
+  return {
+    ok: asBooleanValue(source.ok) ?? false,
+    duplicate: asBooleanValue(source.duplicate) ?? false,
+    notification_request_id: asString(source.notification_request_id),
+    status: asString(source.status),
+    correlation_id: asString(source.correlation_id),
+    queue_topic: asString(source.queue_topic),
+  };
+}
+
+async function refreshPlatformNotificationTestContext(): Promise<void> {
+  if (platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending") {
+    return;
+  }
+  const app = getPlatformNotificationTestTargetApp();
+  if (!app) {
+    platformNotificationTestStatus = "unavailable";
+    platformNotificationTestContext = null;
+    platformNotificationTestMessage = "Load or create a platform app before testing browser notifications.";
+    render();
+    return;
+  }
+
+  platformNotificationTestStatus = "checking";
+  platformNotificationTestMessage = `Checking browser push registration for ${getPlatformNotificationTestTargetLabel(app)}...`;
+  render();
+
+  try {
+    const context = await resolvePlatformBrowserNotificationContext(app, "update");
+    platformNotificationTestContext = context;
+    if (context.browser_push.available && context.browser_push.subscription_id) {
+      platformNotificationTestStatus = "ready";
+      platformNotificationTestMessage =
+        `Ready to send to this browser subscription for ${getPlatformNotificationTestTargetLabel(app)}.`;
+      return;
+    }
+    platformNotificationTestStatus = "unavailable";
+    platformNotificationTestMessage = getPlatformNotificationTestUnavailableMessage(context, app);
+  } catch (error) {
+    platformNotificationTestStatus = "error";
+    platformNotificationTestContext = null;
+    platformNotificationTestMessage = formatPlatformManagementError(
+      error,
+      "Unable to check browser notification registration.",
+    );
+  } finally {
+    render();
+  }
+}
+
+async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void> {
+  if (platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending") {
+    return;
+  }
+  const app = getPlatformNotificationTestTargetApp();
+  if (!app) {
+    platformNotificationTestStatus = "unavailable";
+    platformNotificationTestContext = null;
+    platformNotificationTestMessage = "Load or create a platform app before testing browser notifications.";
+    render();
+    return;
+  }
+
+  const formData = new FormData(form);
+  platformNotificationTestSubject =
+    asString(formData.get("subject"), platformNotificationTestSubject) || platformNotificationTestSubject;
+  platformNotificationTestBody =
+    asString(formData.get("body"), platformNotificationTestBody) || platformNotificationTestBody;
+  platformNotificationTestStatus = "sending";
+  platformNotificationTestRequestId = "";
+  platformNotificationTestCorrelationId = "";
+  platformNotificationTestMessage = `Checking browser push registration for ${getPlatformNotificationTestTargetLabel(app)}...`;
+  render();
+
+  try {
+    const context = await resolvePlatformBrowserNotificationContext(app, "update");
+    platformNotificationTestContext = context;
+    const subscriptionId = context.browser_push.subscription_id;
+    if (!context.browser_push.available || !subscriptionId) {
+      platformNotificationTestStatus = "unavailable";
+      platformNotificationTestMessage = getPlatformNotificationTestUnavailableMessage(context, app);
+      return;
+    }
+
+    const correlationId = `internal-notification-test:${createUuid()}`;
+    platformNotificationTestCorrelationId = correlationId;
+    platformNotificationTestMessage = "Queueing browser push test notification...";
+    render();
+
+    const response = normalizePlatformNotificationQueueResponse(
+      await requestPlatformAction<unknown>(
+        platformManagementConfig.notificationQueueActionName || PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
+        {
+          body: stripEmptyPlatformValues({
+            event_key: "platform.notification.test.browser_push",
+            source: "internal-application-mfe",
+            severity: "info",
+            priority: "normal",
+            organization_id: app.organization_id || undefined,
+            app_id: app.id || undefined,
+            actor_user_id: context.user.user_id || undefined,
+            channels: ["browser_push"],
+            recipients: [
+              {
+                type: "browser_subscription",
+                id: subscriptionId,
+                channels: ["browser_push"],
+                data: {
+                  browser_installation_id: context.browser_push.browser_installation_id,
+                  notification_context_id: context.context_id,
+                  notification_thread_id: context.thread_id,
+                },
+              },
+            ],
+            subject: platformNotificationTestSubject,
+            body: platformNotificationTestBody,
+            data: {
+              test: true,
+              app_key: app.app_key,
+              realm: app.keycloak_realm,
+              sent_from_url: window.location.href,
+              requested_at: nowStamp(),
+            },
+            metadata: {
+              source: "internal-application-mfe",
+              purpose: "browser_notification_delivery_test",
+              notification_context_id: context.context_id,
+              notification_thread_id: context.thread_id,
+              fallback_channels: context.fallback_channels,
+              browser_push: {
+                permission: context.browser_push.permission,
+                subscription_id: subscriptionId,
+                browser_installation_id: context.browser_push.browser_installation_id,
+              },
+            },
+            idempotency_key: correlationId,
+            correlation_id: correlationId,
+          }),
+        },
+      ),
+    );
+
+    platformNotificationTestStatus = response.ok ? "sent" : "error";
+    platformNotificationTestRequestId = response.notification_request_id;
+    platformNotificationTestCorrelationId = response.correlation_id || correlationId;
+    platformNotificationTestMessage = response.ok
+      ? `Queued notification ${response.notification_request_id || "request"} with status ${response.status || "queued"}.`
+      : "Notification service returned a response without ok=true.";
+  } catch (error) {
+    platformNotificationTestStatus = "error";
+    platformNotificationTestMessage = formatPlatformManagementError(error, "Failed to send browser notification test.");
+  } finally {
+    render();
+  }
 }
 
 function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
@@ -12369,6 +12591,148 @@ function createPlatformManagementActivityPanel(operations: PlatformAppOperation[
   });
 }
 
+function getPlatformNotificationTestStatusLabel(): string {
+  switch (platformNotificationTestStatus) {
+    case "checking":
+      return "checking";
+    case "ready":
+      return "ready";
+    case "unavailable":
+      return "not ready";
+    case "sending":
+      return "sending";
+    case "sent":
+      return "queued";
+    case "error":
+      return "error";
+    default:
+      return "not checked";
+  }
+}
+
+function getPlatformNotificationTestStatusTone(): string {
+  switch (platformNotificationTestStatus) {
+    case "ready":
+    case "sent":
+      return "success";
+    case "checking":
+    case "sending":
+      return "warning";
+    case "unavailable":
+      return "pending";
+    case "error":
+      return "error";
+    default:
+      return "";
+  }
+}
+
+function createPlatformNotificationTestPanel(): HTMLElement {
+  const app = getPlatformNotificationTestTargetApp();
+  const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
+  const canSubmit = Boolean(app) && !isBusy;
+  const targetLabel = getPlatformNotificationTestTargetLabel(app);
+
+  return createElement("article", (panel) => {
+    panel.className = "form-card organization-notification-test";
+    panel.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap section-title-wrap--inline";
+        header.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Browser notification test";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = "Queue a browser push notification to this registered browser.";
+              }),
+            );
+          }),
+          createElement("div", (chips) => {
+            chips.className = "inline-actions";
+            chips.append(
+              createPlatformChip(targetLabel),
+              createPlatformChip(getPlatformNotificationTestStatusLabel(), getPlatformNotificationTestStatusTone()),
+            );
+          }),
+        );
+      }),
+      createElement("form", (form) => {
+        form.className = "organization-notification-test__form";
+        form.innerHTML = `
+          <div class="grid-two">
+            <label>
+              Subject
+              <input name="subject" type="text" maxlength="140" autocomplete="off" />
+            </label>
+            <label>
+              Message
+              <textarea name="body" rows="2" maxlength="320"></textarea>
+            </label>
+          </div>
+          <div class="inline-actions form-actions">
+            <button type="button" class="secondary" data-notification-test-refresh>Refresh status</button>
+            <button type="submit">Send test</button>
+          </div>
+        `;
+        const subjectInput = form.elements.namedItem("subject");
+        if (subjectInput instanceof HTMLInputElement) {
+          subjectInput.value = platformNotificationTestSubject;
+        }
+        const bodyInput = form.elements.namedItem("body");
+        if (bodyInput instanceof HTMLTextAreaElement) {
+          bodyInput.value = platformNotificationTestBody;
+        }
+        const refreshButton = form.querySelector<HTMLButtonElement>("[data-notification-test-refresh]");
+        if (refreshButton) {
+          refreshButton.disabled = !canSubmit;
+          refreshButton.textContent = platformNotificationTestStatus === "checking" ? "Checking..." : "Refresh status";
+          refreshButton.addEventListener("click", () => {
+            void refreshPlatformNotificationTestContext();
+          });
+        }
+        const submitButton = form.querySelector<HTMLButtonElement>("button[type=\"submit\"]");
+        if (submitButton) {
+          submitButton.disabled = !canSubmit;
+          submitButton.textContent = platformNotificationTestStatus === "sending" ? "Sending..." : "Send test";
+        }
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          void sendPlatformNotificationTest(form);
+        });
+      }),
+      createElement("p", (message) => {
+        message.className = "section-muted organization-notification-test__message";
+        message.textContent = platformNotificationTestMessage;
+      }),
+    );
+
+    if (platformNotificationTestRequestId || platformNotificationTestCorrelationId) {
+      panel.append(
+        createElement("div", (meta) => {
+          meta.className = "organization-notification-test__meta";
+          if (platformNotificationTestRequestId) {
+            meta.append(
+              createElement("span", (item) => {
+                item.textContent = `Request ${platformNotificationTestRequestId}`;
+              }),
+            );
+          }
+          if (platformNotificationTestCorrelationId) {
+            meta.append(
+              createElement("span", (item) => {
+                item.textContent = `Correlation ${platformNotificationTestCorrelationId}`;
+              }),
+            );
+          }
+        }),
+      );
+    }
+  });
+}
+
 function createPlatformManagementPage(): HTMLElement {
   const organization = getSelectedPlatformOrganization();
   const editingApp = getEditingPlatformApp();
@@ -12469,6 +12833,8 @@ function createPlatformManagementPage(): HTMLElement {
     if (runningOperations.length > 0) {
       section.append(createPlatformManagementActivityPanel(runningOperations));
     }
+
+    section.append(createPlatformNotificationTestPanel());
 
     section.append(
       createElement("div", (layout) => {

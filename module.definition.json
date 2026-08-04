@@ -82,6 +82,7 @@
       "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
       "notificationServiceWorkerPath": "",
       "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
+      "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
       "notificationFallbackChannels": ["email", "sms"]
     }
   },
@@ -502,6 +503,7 @@
             "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
             "notificationServiceWorkerPath": "",
             "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
+            "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
             "notificationFallbackChannels": ["email", "sms"]
           },
           "properties": {
@@ -576,6 +578,11 @@
               "type": "string",
               "title": "Browser Push Subscription Action",
               "default": "gravitee_platform_notification_api_upsertbrowsersubscription"
+            },
+            "notificationQueueActionName": {
+              "type": "string",
+              "title": "Notification Queue Action",
+              "default": "gravitee_platform_notification_api_queuenotification"
             },
             "notificationFallbackChannels": {
               "type": "array",

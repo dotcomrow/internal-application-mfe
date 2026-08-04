@@ -78,6 +78,7 @@
     "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
     "notificationServiceWorkerPath": "",
     "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
+    "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
     "notificationFallbackChannels": ["email", "sms"]
   }
 }
