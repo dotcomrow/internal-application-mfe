@@ -2018,6 +2018,39 @@ button:disabled {
 .organization-notification-test__target-grid label[hidden] {
   display: none;
 }
+.organization-notification-test__lookup {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.65rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.55rem;
+  background: var(--app-surface-2);
+}
+.organization-notification-test__lookup[hidden] {
+  display: none;
+}
+.organization-notification-test__results {
+  display: grid;
+  gap: 0.4rem;
+}
+.organization-notification-test__lookup-message {
+  margin: 0;
+}
+.organization-notification-test__result {
+  text-align: left;
+  border: 1px solid var(--app-border);
+  border-radius: 0.45rem;
+  background: var(--app-surface);
+  color: var(--app-text);
+  padding: 0.5rem 0.6rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.organization-notification-test__result--selected {
+  border-color: var(--app-brand);
+  box-shadow: 0 0 0 1px var(--app-brand);
+}
 .organization-notification-test__message {
   margin: 0;
 }

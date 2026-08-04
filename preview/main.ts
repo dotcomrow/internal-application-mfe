@@ -669,6 +669,7 @@ interface PlatformManagementConfig {
   notificationVapidPublicKeyActionName: string;
   notificationServiceWorkerPath: string;
   notificationBrowserSubscriptionActionName: string;
+  notificationBrowserSubscriptionSearchActionName: string;
   notificationQueueActionName: string;
   notificationFallbackChannels: PlatformNotificationFallbackChannel[];
 }
@@ -832,6 +833,24 @@ interface PlatformNotificationQueueResponse {
   status: string;
   correlation_id: string;
   queue_topic: string;
+}
+
+type PlatformNotificationSubscriptionSearchField = "all" | "id" | "user_id" | "email" | "name";
+type PlatformNotificationSubscriptionSearchStatus = "idle" | "searching" | "done" | "error";
+
+interface PlatformNotificationBrowserSubscriptionSearchResult {
+  id: string;
+  browser_installation_id: string;
+  user_id: string;
+  user_email: string;
+  display_name: string;
+  organization_id: string;
+  app_id: string;
+  status: string;
+  permission: string;
+  last_seen_at: string;
+  date_created: string;
+  date_updated: string;
 }
 
 interface OperationsState {
@@ -1006,6 +1025,7 @@ const PLATFORM_DEPLOY_ACTIONS = {
 } as const;
 const PLATFORM_NOTIFICATION_ACTIONS = {
   upsertBrowserSubscription: "gravitee_platform_notification_api_upsertbrowsersubscription",
+  searchBrowserSubscriptions: "gravitee_platform_notification_api_searchbrowsersubscriptions",
   getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
   queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
@@ -1066,6 +1086,7 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   notificationVapidPublicKeyActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserPushPublicKey,
   notificationServiceWorkerPath: "",
   notificationBrowserSubscriptionActionName: PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription,
+  notificationBrowserSubscriptionSearchActionName: PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
   notificationQueueActionName: PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
   notificationFallbackChannels: ["email", "sms"],
 };
@@ -1988,6 +2009,13 @@ function parsePlatformManagementConfigFromSource(
       ),
       defaults.notificationBrowserSubscriptionActionName,
     ),
+    notificationBrowserSubscriptionSearchActionName: normalizeGraphQLActionName(
+      asString(
+        parsed.notificationBrowserSubscriptionSearchActionName,
+        asString(parsed.notification_browser_subscription_search_action_name, defaults.notificationBrowserSubscriptionSearchActionName),
+      ),
+      defaults.notificationBrowserSubscriptionSearchActionName,
+    ),
     notificationQueueActionName: normalizeGraphQLActionName(
       asString(
         parsed.notificationQueueActionName,
@@ -2661,6 +2689,11 @@ let platformNotificationTestBody = "This is a test notification from the interna
 let platformNotificationTestTargetType: PlatformNotificationTestTargetType = "current_browser";
 let platformNotificationTestBrowserSubscriptionId = "";
 let platformNotificationTestUserTarget = "";
+let platformNotificationSubscriptionSearchField: PlatformNotificationSubscriptionSearchField = "all";
+let platformNotificationSubscriptionSearchQuery = "";
+let platformNotificationSubscriptionSearchStatus: PlatformNotificationSubscriptionSearchStatus = "idle";
+let platformNotificationSubscriptionSearchMessage = "";
+let platformNotificationSubscriptionSearchResults: PlatformNotificationBrowserSubscriptionSearchResult[] = [];
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -7351,6 +7384,8 @@ type PlatformDeployProps = {
   notification_service_worker_path?: string;
   notificationBrowserSubscriptionActionName?: string;
   notification_browser_subscription_action_name?: string;
+  notificationBrowserSubscriptionSearchActionName?: string;
+  notification_browser_subscription_search_action_name?: string;
   notificationQueueActionName?: string;
   notification_queue_action_name?: string;
   notificationFallbackChannels?: string | string[];
@@ -9594,6 +9629,117 @@ function normalizePlatformNotificationQueueResponse(payload: unknown): PlatformN
   };
 }
 
+function normalizePlatformNotificationSubscriptionSearchField(value: unknown): PlatformNotificationSubscriptionSearchField {
+  const normalized = asString(value, "").trim();
+  if (normalized === "id" || normalized === "user_id" || normalized === "email" || normalized === "name") {
+    return normalized;
+  }
+  return "all";
+}
+
+function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unknown): PlatformNotificationBrowserSubscriptionSearchResult | null {
+  const source = asRecord(value);
+  const id = asString(source?.id);
+  if (!source || !id) {
+    return null;
+  }
+  return {
+    id,
+    browser_installation_id: asString(source.browser_installation_id),
+    user_id: asString(source.user_id),
+    user_email: asString(source.user_email),
+    display_name: asString(source.display_name),
+    organization_id: asString(source.organization_id),
+    app_id: asString(source.app_id),
+    status: asString(source.status),
+    permission: asString(source.permission),
+    last_seen_at: asString(source.last_seen_at),
+    date_created: asString(source.date_created),
+    date_updated: asString(source.date_updated),
+  };
+}
+
+function normalizePlatformNotificationBrowserSubscriptionSearchResults(payload: unknown): PlatformNotificationBrowserSubscriptionSearchResult[] {
+  const envelope = asRecord(payload) ?? {};
+  const source = asRecord(envelope.body) ?? envelope;
+  const rawItems = Array.isArray(source.browser_subscriptions)
+    ? source.browser_subscriptions
+    : Array.isArray(source.browserSubscriptions)
+      ? source.browserSubscriptions
+      : [];
+  return rawItems
+    .map(normalizePlatformNotificationBrowserSubscriptionSearchResult)
+    .filter((entry): entry is PlatformNotificationBrowserSubscriptionSearchResult => Boolean(entry));
+}
+
+function formatPlatformNotificationSubscriptionSearchResult(
+  result: PlatformNotificationBrowserSubscriptionSearchResult,
+): string {
+  const owner = result.display_name || result.user_email || result.user_id || "Unlinked browser";
+  const seen = result.last_seen_at ? `Seen ${result.last_seen_at}` : "No recent activity";
+  return `${owner} - ${result.id} - ${seen}`;
+}
+
+async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElement): Promise<void> {
+  const app = getPlatformNotificationTestTargetApp();
+  if (!app) {
+    platformNotificationSubscriptionSearchStatus = "error";
+    platformNotificationSubscriptionSearchMessage = "Load or create a platform app before searching browser subscriptions.";
+    render();
+    return;
+  }
+  if (!app.organization_id || !app.id) {
+    platformNotificationSubscriptionSearchStatus = "error";
+    platformNotificationSubscriptionSearchMessage = "Selected app is missing organization or app id.";
+    render();
+    return;
+  }
+
+  platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(form.elements.namedItem("target_type") instanceof HTMLSelectElement
+    ? (form.elements.namedItem("target_type") as HTMLSelectElement).value
+    : platformNotificationTestTargetType);
+  platformNotificationSubscriptionSearchField = normalizePlatformNotificationSubscriptionSearchField(
+    form.elements.namedItem("subscription_search_field") instanceof HTMLSelectElement
+      ? (form.elements.namedItem("subscription_search_field") as HTMLSelectElement).value
+      : platformNotificationSubscriptionSearchField,
+  );
+  platformNotificationSubscriptionSearchQuery = form.elements.namedItem("subscription_search_query") instanceof HTMLInputElement
+    ? (form.elements.namedItem("subscription_search_query") as HTMLInputElement).value.trim()
+    : platformNotificationSubscriptionSearchQuery;
+  platformNotificationSubscriptionSearchStatus = "searching";
+  platformNotificationSubscriptionSearchMessage = "Searching browser subscriptions...";
+  platformNotificationSubscriptionSearchResults = [];
+  platformNotificationTestBrowserSubscriptionId = "";
+  render();
+
+  try {
+    const response = await requestPlatformAction<unknown>(
+      platformManagementConfig.notificationBrowserSubscriptionSearchActionName ||
+        PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
+      {
+        body: {
+          query: platformNotificationSubscriptionSearchQuery,
+          field: platformNotificationSubscriptionSearchField,
+          organization_id: app.organization_id,
+          app_id: app.id,
+          status: "active",
+          limit: 25,
+        },
+      },
+    );
+    platformNotificationSubscriptionSearchResults = normalizePlatformNotificationBrowserSubscriptionSearchResults(response);
+    platformNotificationSubscriptionSearchStatus = "done";
+    platformNotificationSubscriptionSearchMessage = platformNotificationSubscriptionSearchResults.length
+      ? `Found ${platformNotificationSubscriptionSearchResults.length} active browser subscription(s).`
+      : "No active browser subscriptions matched this search.";
+  } catch (error) {
+    platformNotificationSubscriptionSearchStatus = "error";
+    platformNotificationSubscriptionSearchMessage = formatPlatformManagementError(error, "Unable to search browser subscriptions.");
+  } finally {
+    render();
+  }
+}
+
 function normalizePlatformNotificationTestTargetType(value: unknown): PlatformNotificationTestTargetType {
   const normalized = asString(value, "").trim();
   if (normalized === "browser_subscription" || normalized === "user") {
@@ -9608,9 +9754,9 @@ function createPlatformNotificationTestRecipient(
   userTarget: string,
   context: PlatformBrowserNotificationContext | null,
 ): Record<string, unknown> {
-  if (targetType === "browser_subscription") {
+  if (targetType !== "current_browser") {
     if (!subscriptionId) {
-      throw new Error("Browser subscription id is required.");
+      throw new Error("Search for and select a browser subscription before sending the test.");
     }
     return {
       type: "browser_subscription",
@@ -9618,22 +9764,7 @@ function createPlatformNotificationTestRecipient(
       channels: ["browser_push"],
       data: {
         notification_test_target_type: targetType,
-      },
-    };
-  }
-
-  if (targetType === "user") {
-    if (!userTarget) {
-      throw new Error("User id or email is required.");
-    }
-    const isEmail = userTarget.includes("@");
-    return {
-      type: isEmail ? "email" : "user",
-      id: isEmail ? undefined : userTarget,
-      address: isEmail ? userTarget : undefined,
-      channels: ["browser_push"],
-      data: {
-        notification_test_target_type: targetType,
+        lookup_target: userTarget || undefined,
       },
     };
   }
@@ -9714,7 +9845,11 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     asString(formData.get("body"), platformNotificationTestBody) || platformNotificationTestBody;
   platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(formData.get("target_type"));
   platformNotificationTestBrowserSubscriptionId = asString(formData.get("browser_subscription_id"), platformNotificationTestBrowserSubscriptionId);
-  platformNotificationTestUserTarget = asString(formData.get("user_target"), platformNotificationTestUserTarget);
+  platformNotificationSubscriptionSearchField = normalizePlatformNotificationSubscriptionSearchField(formData.get("subscription_search_field"));
+  platformNotificationSubscriptionSearchQuery = asString(formData.get("subscription_search_query"), platformNotificationSubscriptionSearchQuery);
+  platformNotificationTestUserTarget = platformNotificationTestTargetType === "user"
+    ? platformNotificationSubscriptionSearchQuery
+    : platformNotificationTestUserTarget;
   platformNotificationTestStatus = "sending";
   platformNotificationTestRequestId = "";
   platformNotificationTestCorrelationId = "";
@@ -12708,7 +12843,8 @@ function getPlatformNotificationTestStatusTone(): string {
 function createPlatformNotificationTestPanel(): HTMLElement {
   const app = getPlatformNotificationTestTargetApp();
   const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
-  const canSubmit = Boolean(app) && !isBusy;
+  const canSubmit = Boolean(app) && !isBusy &&
+    (platformNotificationTestTargetType === "current_browser" || Boolean(platformNotificationTestBrowserSubscriptionId));
   const targetLabel = getPlatformNotificationTestTargetLabel(app);
 
   return createElement("article", (panel) => {
@@ -12753,14 +12889,32 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               Current browser subscription
               <input name="current_subscription_id" type="text" readonly />
             </label>
-            <label data-notification-target-browser hidden>
-              Browser subscription ID
-              <input name="browser_subscription_id" type="text" autocomplete="off" />
+          </div>
+          <div class="organization-notification-test__lookup" data-notification-target-lookup hidden>
+            <div class="grid-two">
+              <label>
+                Search by
+                <select name="subscription_search_field">
+                  <option value="all">Any field</option>
+                  <option value="id">Subscription ID</option>
+                  <option value="user_id">User ID</option>
+                  <option value="email">Email</option>
+                  <option value="name">Name</option>
+                </select>
+              </label>
+              <label>
+                Lookup
+                <input name="subscription_search_query" type="search" autocomplete="off" placeholder="Type part of an id, name, or email" />
+              </label>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="secondary" data-notification-subscription-search>Search subscriptions</button>
+            </div>
+            <label>
+              Selected browser subscription
+              <input name="browser_subscription_id" type="text" readonly />
             </label>
-            <label data-notification-target-user hidden>
-              User ID or email
-              <input name="user_target" type="text" autocomplete="off" />
-            </label>
+            <div class="organization-notification-test__results" data-notification-subscription-results></div>
           </div>
           <div class="grid-two">
             <label>
@@ -12794,28 +12948,76 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           currentSubscriptionInput.value = platformNotificationTestContext?.browser_push.subscription_id || "";
           currentSubscriptionInput.placeholder = "Refresh status to load this browser";
         }
-        const browserSubscriptionInput = form.elements.namedItem("browser_subscription_id");
-        if (browserSubscriptionInput instanceof HTMLInputElement) {
-          browserSubscriptionInput.value = platformNotificationTestBrowserSubscriptionId;
-        }
-        const userTargetInput = form.elements.namedItem("user_target");
-        if (userTargetInput instanceof HTMLInputElement) {
-          userTargetInput.value = platformNotificationTestUserTarget;
-        }
         const currentTargetField = form.querySelector<HTMLElement>("[data-notification-target-current]");
-        const browserTargetField = form.querySelector<HTMLElement>("[data-notification-target-browser]");
-        const userTargetField = form.querySelector<HTMLElement>("[data-notification-target-user]");
+        const lookupTargetField = form.querySelector<HTMLElement>("[data-notification-target-lookup]");
         const syncTargetFields = () => {
           const targetType = targetSelect instanceof HTMLSelectElement
             ? normalizePlatformNotificationTestTargetType(targetSelect.value)
             : platformNotificationTestTargetType;
           if (currentTargetField) currentTargetField.hidden = targetType !== "current_browser";
-          if (browserTargetField) browserTargetField.hidden = targetType !== "browser_subscription";
-          if (userTargetField) userTargetField.hidden = targetType !== "user";
+          if (lookupTargetField) lookupTargetField.hidden = targetType === "current_browser";
         };
         syncTargetFields();
         if (targetSelect instanceof HTMLSelectElement) {
-          targetSelect.addEventListener("change", syncTargetFields);
+          targetSelect.addEventListener("change", () => {
+            platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(targetSelect.value);
+            if (platformNotificationTestTargetType === "current_browser") {
+              platformNotificationTestBrowserSubscriptionId = "";
+            }
+            render();
+          });
+        }
+        const searchFieldSelect = form.elements.namedItem("subscription_search_field");
+        if (searchFieldSelect instanceof HTMLSelectElement) {
+          searchFieldSelect.value = platformNotificationSubscriptionSearchField;
+        }
+        const searchQueryInput = form.elements.namedItem("subscription_search_query");
+        if (searchQueryInput instanceof HTMLInputElement) {
+          searchQueryInput.value = platformNotificationSubscriptionSearchQuery;
+        }
+        const browserSubscriptionInput = form.elements.namedItem("browser_subscription_id");
+        if (browserSubscriptionInput instanceof HTMLInputElement) {
+          browserSubscriptionInput.value = platformNotificationTestBrowserSubscriptionId;
+          browserSubscriptionInput.placeholder = "Search and select a subscription";
+        }
+        const searchButton = form.querySelector<HTMLButtonElement>("[data-notification-subscription-search]");
+        if (searchButton) {
+          searchButton.disabled = !app || platformNotificationSubscriptionSearchStatus === "searching";
+          searchButton.textContent = platformNotificationSubscriptionSearchStatus === "searching"
+            ? "Searching..."
+            : "Search subscriptions";
+          searchButton.addEventListener("click", () => {
+            void searchPlatformNotificationBrowserSubscriptions(form);
+          });
+        }
+        const resultsContainer = form.querySelector<HTMLElement>("[data-notification-subscription-results]");
+        if (resultsContainer) {
+          resultsContainer.textContent = "";
+          if (platformNotificationSubscriptionSearchMessage) {
+            resultsContainer.append(
+              createElement("p", (p) => {
+                p.className = "section-muted organization-notification-test__lookup-message";
+                p.textContent = platformNotificationSubscriptionSearchMessage;
+              }),
+            );
+          }
+          if (platformNotificationSubscriptionSearchResults.length) {
+            resultsContainer.append(
+              ...platformNotificationSubscriptionSearchResults.map((result) => createElement("button", (button) => {
+                button.type = "button";
+                button.className = result.id === platformNotificationTestBrowserSubscriptionId
+                  ? "organization-notification-test__result organization-notification-test__result--selected"
+                  : "organization-notification-test__result";
+                button.textContent = formatPlatformNotificationSubscriptionSearchResult(result);
+                button.addEventListener("click", () => {
+                  platformNotificationTestBrowserSubscriptionId = result.id;
+                  platformNotificationTestUserTarget = result.user_email || result.user_id || result.display_name;
+                  platformNotificationSubscriptionSearchMessage = `Selected ${result.id}.`;
+                  render();
+                });
+              })),
+            );
+          }
         }
         const refreshButton = form.querySelector<HTMLButtonElement>("[data-notification-test-refresh]");
         if (refreshButton) {
