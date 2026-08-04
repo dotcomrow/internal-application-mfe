@@ -13,6 +13,7 @@ type ViewId =
   | "settings"
   | "analytics"
   | "deployments"
+  | "notifications"
   | "templates"
   | "roles"
   | "tokens"
@@ -895,6 +896,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
   { id: "deployments", label: "Organization", summary: "Apps & deployment", icon: "▦" },
+  { id: "notifications", label: "Notifications", summary: "Browser delivery", icon: "🔔" },
   { id: "templates", label: "Templates", summary: "Template registry", icon: "🗂️" },
   { id: "roles", label: "Roles", summary: "Roles & permissions", icon: "🛡️" },
   { id: "tokens", label: "Tokens", summary: "Token admin", icon: "🎟️" },
@@ -2263,6 +2265,7 @@ function isView(value: unknown): value is ViewId {
     value === "settings" ||
     value === "analytics" ||
     value === "deployments" ||
+    value === "notifications" ||
     value === "templates" ||
     value === "roles" ||
     value === "tokens" ||
@@ -2686,6 +2689,7 @@ let platformNotificationTestCorrelationId = "";
 let platformNotificationTestContext: PlatformBrowserNotificationContext | null = null;
 let platformNotificationTestSubject = "Notification delivery test";
 let platformNotificationTestBody = "This is a test notification from the internal operations page.";
+let platformNotificationTargetAppId: string | null = null;
 let platformNotificationTestTargetType: PlatformNotificationTestTargetType = "current_browser";
 let platformNotificationTestBrowserSubscriptionId = "";
 let platformNotificationTestUserTarget = "";
@@ -8045,9 +8049,11 @@ function maybeLoadDataForActiveView(view: ViewId): void {
     return;
   }
 
-  if (view === "deployments") {
+  if (view === "deployments" || view === "notifications") {
     if (!platformManagementLoaded && !platformManagementLoading) {
       void loadPlatformManagement();
+    } else if (view === "notifications") {
+      ensurePlatformNotificationTargetAppFallback();
     } else {
       ensurePlatformManagementStatusPoll();
     }
@@ -8709,8 +8715,10 @@ function normalizePlatformOrganization(raw: unknown): PlatformOrganization {
 
 function normalizePlatformApp(raw: unknown): PlatformApp {
   const source = asRecord(raw) ?? {};
-  const organization = asRecord(source.organization_id);
-  const organizationId = organization ? asString(organization.id) : asString(source.organization_id);
+  const organization = asRecord(source.organization_id) ?? asRecord(source.organization);
+  const organizationId = organization
+    ? asString(organization.id, asString(organization.organization_id))
+    : asString(source.organization_id, asString(source.organizationId));
   const appKey = asString(source.app_key);
   const realm = normalizePlatformRealm(source.keycloak_realm);
   const domain = asString(source.domain, platformManagementConfig.defaultDomain);
@@ -8929,6 +8937,10 @@ async function refreshPlatformManagementStatus(): Promise<void> {
     if (selectedPlatformAppDetailId && !platformApps.some((app) => app.id === selectedPlatformAppDetailId)) {
       selectedPlatformAppDetailId = null;
     }
+    if (platformNotificationTargetAppId && !platformApps.some((app) => app.id === platformNotificationTargetAppId)) {
+      platformNotificationTargetAppId = null;
+      resetPlatformNotificationTestState();
+    }
   } catch (error) {
     platformManagementError = formatPlatformManagementError(error, "Failed to refresh platform deployment status.");
   } finally {
@@ -9003,6 +9015,10 @@ async function loadPlatformManagement(force = false): Promise<void> {
     }
     if (selectedPlatformAppDetailId && !platformApps.some((app) => app.id === selectedPlatformAppDetailId)) {
       selectedPlatformAppDetailId = null;
+    }
+    if (platformNotificationTargetAppId && !platformApps.some((app) => app.id === platformNotificationTargetAppId)) {
+      platformNotificationTargetAppId = null;
+      resetPlatformNotificationTestState();
     }
 
     setToast(`Loaded ${platformApps.length} app(s).`, "success");
@@ -9457,6 +9473,10 @@ async function upsertPlatformBrowserPushSubscription(
   operationType: PlatformOperationType,
   subscription: PushSubscription,
 ): Promise<void> {
+  const scope = getPlatformNotificationAppScope(app);
+  if (!scope) {
+    throw new Error("Selected app is missing app id or organization context.");
+  }
   const subscriptionJson = subscription.toJSON() as {
     endpoint?: string;
     expirationTime?: number | null;
@@ -9480,8 +9500,8 @@ async function upsertPlatformBrowserPushSubscription(
       user_id: context.user.user_id || undefined,
       user_email: context.user.email || undefined,
       user_phone: context.user.phone || undefined,
-      organization_id: app.organization_id,
-      app_id: app.id,
+      organization_id: scope.organizationId,
+      app_id: scope.appId,
       permission: context.browser_push.permission,
       supported: context.browser_push.supported,
       fallback_channels: context.fallback_channels,
@@ -9584,7 +9604,48 @@ async function resolvePlatformBrowserNotificationContext(
 }
 
 function getPlatformNotificationTestTargetApp(): PlatformApp | null {
+  if (platformNotificationTargetAppId) {
+    const selected = platformApps.find((app) => app.id === platformNotificationTargetAppId);
+    if (selected) {
+      return selected;
+    }
+  }
   return getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? platformApps[0] ?? null;
+}
+
+function getPlatformNotificationAppScope(app: PlatformApp | null): { organizationId: string; appId: string } | null {
+  const organizationId = app?.organization_id || getSelectedPlatformOrganization()?.id || "";
+  const appId = app?.id || "";
+  return organizationId && appId ? { organizationId, appId } : null;
+}
+
+function resetPlatformNotificationTestState(message = "Check this browser before sending a test notification."): void {
+  platformNotificationTestStatus = "idle";
+  platformNotificationTestMessage = message;
+  platformNotificationTestRequestId = "";
+  platformNotificationTestCorrelationId = "";
+  platformNotificationTestContext = null;
+  platformNotificationTestBrowserSubscriptionId = "";
+  platformNotificationTestUserTarget = "";
+  platformNotificationSubscriptionSearchStatus = "idle";
+  platformNotificationSubscriptionSearchMessage = "";
+  platformNotificationSubscriptionSearchResults = [];
+}
+
+function setPlatformNotificationTargetApp(appId: string): void {
+  const normalizedAppId = appId || null;
+  if (platformNotificationTargetAppId === normalizedAppId) {
+    return;
+  }
+  platformNotificationTargetAppId = normalizedAppId;
+  resetPlatformNotificationTestState("Check this browser for the selected app before sending a test notification.");
+}
+
+function ensurePlatformNotificationTargetAppFallback(): void {
+  if (platformNotificationTargetAppId && platformApps.some((app) => app.id === platformNotificationTargetAppId)) {
+    return;
+  }
+  platformNotificationTargetAppId = getSelectedPlatformDetailApp()?.id ?? getEditingPlatformApp()?.id ?? platformApps[0]?.id ?? null;
 }
 
 function getPlatformNotificationTestTargetLabel(app: PlatformApp | null): string {
@@ -9682,15 +9743,16 @@ function formatPlatformNotificationSubscriptionSearchResult(
 
 async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElement): Promise<void> {
   const app = getPlatformNotificationTestTargetApp();
+  const scope = getPlatformNotificationAppScope(app);
   if (!app) {
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = "Load or create a platform app before searching browser subscriptions.";
     render();
     return;
   }
-  if (!app.organization_id || !app.id) {
+  if (!scope) {
     platformNotificationSubscriptionSearchStatus = "error";
-    platformNotificationSubscriptionSearchMessage = "Selected app is missing organization or app id.";
+    platformNotificationSubscriptionSearchMessage = "Selected app is missing app id or organization context.";
     render();
     return;
   }
@@ -9720,8 +9782,8 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
         body: {
           query: platformNotificationSubscriptionSearchQuery,
           field: platformNotificationSubscriptionSearchField,
-          organization_id: app.organization_id,
-          app_id: app.id,
+          organization_id: scope.organizationId,
+          app_id: scope.appId,
           status: "active",
           limit: 25,
         },
@@ -9830,10 +9892,18 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     return;
   }
   const app = getPlatformNotificationTestTargetApp();
+  const scope = getPlatformNotificationAppScope(app);
   if (!app) {
     platformNotificationTestStatus = "unavailable";
     platformNotificationTestContext = null;
     platformNotificationTestMessage = "Load or create a platform app before testing browser notifications.";
+    render();
+    return;
+  }
+  if (!scope) {
+    platformNotificationTestStatus = "unavailable";
+    platformNotificationTestContext = null;
+    platformNotificationTestMessage = "Selected app is missing app id or organization context.";
     render();
     return;
   }
@@ -9894,8 +9964,8 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             source: "internal-application-mfe",
             severity: "info",
             priority: "normal",
-            organization_id: app.organization_id || undefined,
-            app_id: app.id || undefined,
+            organization_id: scope.organizationId,
+            app_id: scope.appId,
             actor_user_id: actorUser.user_id || undefined,
             channels: ["browser_push"],
             recipients: [recipient],
@@ -10341,6 +10411,10 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
     }
     if (selectedPlatformAppDetailId === app.id) {
       selectedPlatformAppDetailId = null;
+    }
+    if (platformNotificationTargetAppId === app.id) {
+      platformNotificationTargetAppId = null;
+      resetPlatformNotificationTestState();
     }
     setToast(`Deleted app ${app.keycloak_realm}/${app.app_key}.`, "success");
     await loadPlatformManagement(true);
@@ -11892,6 +11966,10 @@ async function removeCompletedDeletedPlatformApps(): Promise<void> {
       if (selectedPlatformAppDetailId === app.id) {
         selectedPlatformAppDetailId = null;
       }
+      if (platformNotificationTargetAppId === app.id) {
+        platformNotificationTargetAppId = null;
+        resetPlatformNotificationTestState();
+      }
     } catch (error) {
       console.warn(`Unable to remove completed deleted platform app ${app.app_key}.`, error);
     }
@@ -12840,6 +12918,191 @@ function getPlatformNotificationTestStatusTone(): string {
   }
 }
 
+function createPlatformNotificationsPage(): HTMLElement {
+  ensurePlatformNotificationTargetAppFallback();
+  const sortedApps = [...platformApps].sort((left, right) => {
+    const realmCompare = left.keycloak_realm.localeCompare(right.keycloak_realm);
+    return realmCompare !== 0 ? realmCompare : left.app_key.localeCompare(right.app_key);
+  });
+  const targetApp = getPlatformNotificationTestTargetApp();
+  const statusDescription = platformManagementLoading
+    ? "Loading platform app records..."
+    : platformManagementRefreshing
+      ? "Refreshing platform app records..."
+      : "Search browser subscriptions and send browser push delivery tests.";
+
+  return createElement("section", (section) => {
+    section.className = "section-card platform-notifications-page";
+    section.append(
+      createElement("div", (titleBar) => {
+        titleBar.className = "section-title-wrap section-title-wrap--inline";
+        titleBar.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h2", (h2) => {
+                h2.textContent = "Notifications";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = statusDescription;
+              }),
+              createElement("div", (chips) => {
+                chips.className = "inline-actions notification-status-strip";
+                chips.append(
+                  createPlatformChip(`${platformApps.length} apps`),
+                  createPlatformChip(targetApp ? getPlatformNotificationTestTargetLabel(targetApp) : "no app selected"),
+                  createPlatformChip(getPlatformNotificationTestStatusLabel(), getPlatformNotificationTestStatusTone()),
+                );
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = platformManagementLoading;
+                button.textContent = platformManagementLoading ? "Loading..." : "Reload";
+                button.addEventListener("click", () => {
+                  void loadPlatformManagement(true);
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = !targetApp;
+                button.textContent = "Open app";
+                button.addEventListener("click", () => {
+                  if (!targetApp) {
+                    return;
+                  }
+                  selectedPlatformAppDetailId = targetApp.id;
+                  setView("deployments");
+                });
+              }),
+            );
+          }),
+        );
+      }),
+    );
+
+    if (platformManagementError) {
+      section.append(
+        createElement("p", (notice) => {
+          notice.className = "section-muted organization-error";
+          notice.textContent = platformManagementError;
+        }),
+      );
+    }
+
+    if (platformManagementLoading && !platformManagementLoaded) {
+      section.append(createLoadingIndicator("Loading platform app records..."));
+    }
+
+    section.append(
+      createPlatformNotificationTargetPanel(sortedApps, targetApp),
+      createPlatformNotificationTestPanel(),
+    );
+  });
+}
+
+function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: PlatformApp | null): HTMLElement {
+  const scope = getPlatformNotificationAppScope(targetApp);
+  return createElement("article", (panel) => {
+    panel.className = "form-card platform-notifications-target";
+    panel.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap section-title-wrap--inline";
+        header.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Notification app";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = targetApp
+                  ? `${targetApp.display_name || targetApp.app_key} uses ${targetApp.production_hostname || targetApp.preview_hostname || targetApp.domain || "the selected domain"}.`
+                  : "Select a platform app before searching browser subscriptions.";
+              }),
+            );
+          }),
+          createElement("div", (chips) => {
+            chips.className = "inline-actions";
+            if (targetApp) {
+              chips.append(
+                createPlatformChip(targetApp.keycloak_realm),
+                createPlatformChip(targetApp.deployment_status.replace(/_/g, " "), getPlatformDeploymentTone(targetApp.deployment_status)),
+              );
+            } else {
+              chips.append(createPlatformChip("no app selected", "pending"));
+            }
+          }),
+        );
+      }),
+    );
+
+    if (apps.length === 0) {
+      panel.append(
+        createElement("p", (p) => {
+          p.className = "section-muted";
+          p.textContent = platformManagementLoading
+            ? "Loading apps..."
+            : "No platform apps are available for browser notification testing.";
+        }),
+      );
+      return panel;
+    }
+
+    panel.append(
+      createElement("div", (controls) => {
+        controls.className = "platform-notifications-target__controls";
+        controls.append(
+          createElement("label", (label) => {
+            label.textContent = "App";
+            label.append(
+              createElement("select", (select) => {
+                select.name = "notification_app_id";
+                select.value = targetApp?.id || "";
+                for (const app of apps) {
+                  select.append(
+                    createElement("option", (option) => {
+                      option.value = app.id;
+                      option.selected = app.id === targetApp?.id;
+                      option.textContent = `${app.keycloak_realm}/${app.app_key} - ${app.display_name || app.app_key}`;
+                    }),
+                  );
+                }
+                select.addEventListener("change", () => {
+                  setPlatformNotificationTargetApp(select.value);
+                  render();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+    );
+
+    if (scope) {
+      panel.append(
+        createElement("div", (meta) => {
+          meta.className = "platform-notifications-target__meta";
+          meta.append(
+            createElement("span", (item) => {
+              item.textContent = `Organization ${scope.organizationId}`;
+            }),
+            createElement("span", (item) => {
+              item.textContent = `App ${scope.appId}`;
+            }),
+          );
+        }),
+      );
+    }
+  });
+}
+
 function createPlatformNotificationTestPanel(): HTMLElement {
   const app = getPlatformNotificationTestTargetApp();
   const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
@@ -13167,8 +13430,6 @@ function createPlatformManagementPage(): HTMLElement {
     if (runningOperations.length > 0) {
       section.append(createPlatformManagementActivityPanel(runningOperations));
     }
-
-    section.append(createPlatformNotificationTestPanel());
 
     section.append(
       createElement("div", (layout) => {
@@ -17040,6 +17301,8 @@ function createContent(): HTMLElement {
       return createMfeManagementPage();
     case "deployments":
       return createPlatformManagementPage();
+    case "notifications":
+      return createPlatformNotificationsPage();
     case "overview":
       return createOverviewPage();
     case "settings":

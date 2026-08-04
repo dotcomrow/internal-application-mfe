@@ -1966,6 +1966,33 @@ button:disabled {
 .organization-status-strip {
   margin-top: 0.35rem;
 }
+.platform-notifications-page {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-anchor: none;
+}
+.notification-status-strip {
+  margin-top: 0.35rem;
+}
+.platform-notifications-target {
+  display: grid;
+  gap: 0.6rem;
+}
+.platform-notifications-target__controls {
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: minmax(16rem, 30rem);
+}
+.platform-notifications-target__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  color: var(--app-muted);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
 .organization-management-grid {
   display: grid;
   gap: 0.75rem;
