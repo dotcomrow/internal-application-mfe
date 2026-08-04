@@ -8051,7 +8051,8 @@ function maybeLoadDataForActiveView(view: ViewId): void {
   }
 
   if (view === "deployments" || view === "notifications") {
-    if (!platformManagementLoading && (!platformManagementLoaded || (view === "notifications" && platformOrganizations.length === 0))) {
+    const notificationOrganizationsLoaded = view !== "notifications" || getPlatformOrganizationOptions().length > 0;
+    if (!platformManagementLoading && (!platformManagementLoaded || !notificationOrganizationsLoaded)) {
       void loadPlatformManagement(platformManagementLoaded);
     } else if (view === "notifications") {
       ensurePlatformNotificationTargetAppFallback();
@@ -8680,15 +8681,67 @@ function normalizePlatformDeploySecretsPayload(payload: unknown): PlatformDeploy
 }
 
 function platformDirectusArray(payload: unknown): unknown[] {
-  const record = asRecord(payload);
-  const source = asRecord(record?.body) ?? record;
-  return asArray(source?.data ?? payload);
+  let current = payload;
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (typeof current === "string") {
+      const parsed = parseJsonPayload(current);
+      if (parsed === null) {
+        return [];
+      }
+      current = parsed;
+      continue;
+    }
+    if (Array.isArray(current)) {
+      return current;
+    }
+    const record = asRecord(current);
+    if (!record) {
+      return [];
+    }
+    for (const key of ["data", "items", "records", "rows", "browser_subscriptions", "browserSubscriptions"]) {
+      const value = record[key];
+      if (Array.isArray(value)) {
+        return value;
+      }
+    }
+    const next = record.body ?? record.response ?? record.result ?? record.payload ??
+      (asRecord(record.data) ? record.data : undefined) ??
+      (asRecord(record.items) ? record.items : undefined);
+    if (next === undefined || next === null || next === current) {
+      return [];
+    }
+    current = next;
+  }
+  return [];
 }
 
 function platformDirectusItem(payload: unknown): unknown {
-  const record = asRecord(payload);
-  const source = asRecord(record?.body) ?? record;
-  return source?.data ?? payload;
+  let current = payload;
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (typeof current === "string") {
+      const parsed = parseJsonPayload(current);
+      if (parsed === null) {
+        return current;
+      }
+      current = parsed;
+      continue;
+    }
+    const record = asRecord(current);
+    if (!record) {
+      return current;
+    }
+    const value = record.data ?? record.item;
+    if (value !== undefined && value !== null) {
+      current = value;
+      continue;
+    }
+    const next = record.body ?? record.response ?? record.result ?? record.payload;
+    if (next === undefined || next === null || next === current) {
+      return current;
+    }
+    current = next;
+  }
+  return current;
 }
 
 function formatPlatformManagementError(error: unknown, fallback: string): string {
@@ -9013,7 +9066,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
       editingPlatformOrganizationId = null;
     }
     if (!editingPlatformOrganizationId) {
-      editingPlatformOrganizationId = platformOrganizations[0]?.id ?? null;
+      editingPlatformOrganizationId = getPlatformOrganizationOptions()[0]?.id ?? null;
     }
     if (editingPlatformAppId && !platformApps.some((app) => app.id === editingPlatformAppId)) {
       editingPlatformAppId = null;
@@ -9046,13 +9099,14 @@ async function loadPlatformManagement(force = false): Promise<void> {
 }
 
 function getSelectedPlatformOrganization(): PlatformOrganization | null {
+  const organizationOptions = getPlatformOrganizationOptions();
   if (editingPlatformOrganizationId) {
-    const selected = platformOrganizations.find((entry) => entry.id === editingPlatformOrganizationId);
+    const selected = organizationOptions.find((entry) => entry.id === editingPlatformOrganizationId);
     if (selected) {
       return selected;
     }
   }
-  return platformOrganizations[0] ?? null;
+  return organizationOptions[0] ?? null;
 }
 
 function getEditingPlatformApp(): PlatformApp | null {
@@ -9715,6 +9769,39 @@ function ensurePlatformNotificationTargetAppFallback(): void {
   platformNotificationTargetOrganizationId = fallbackApp?.organization_id ?? getSelectedPlatformOrganization()?.id ?? null;
 }
 
+function getPlatformOrganizationOptions(): PlatformOrganization[] {
+  const organizationsById = new Map<string, PlatformOrganization>();
+  for (const organization of platformOrganizations) {
+    if (organization.id) {
+      organizationsById.set(organization.id, organization);
+    }
+  }
+  for (const app of platformApps) {
+    if (!app.organization_id || organizationsById.has(app.organization_id)) {
+      continue;
+    }
+    const label = app.organization_label || app.organization_id;
+    organizationsById.set(app.organization_id, {
+      id: app.organization_id,
+      organization_key: label,
+      name: label,
+      status: "active",
+      description: "",
+      default_domain: app.domain || platformManagementConfig.defaultDomain,
+      default_keycloak_realm: app.keycloak_realm,
+      default_cloud_provider: app.cloud_provider || platformManagementConfig.defaultCloudProvider,
+      settings_json: {},
+      date_created: app.date_created,
+      date_updated: app.date_updated,
+    });
+  }
+  return [...organizationsById.values()].sort((left, right) => {
+    const leftLabel = left.name || left.organization_key || left.id;
+    const rightLabel = right.name || right.organization_key || right.id;
+    return leftLabel.localeCompare(rightLabel);
+  });
+}
+
 function getPlatformNotificationTestTargetLabel(app: PlatformApp | null): string {
   if (!app) {
     return "no app selected";
@@ -9790,11 +9877,7 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
 function normalizePlatformNotificationBrowserSubscriptionSearchResults(payload: unknown): PlatformNotificationBrowserSubscriptionSearchResult[] {
   const envelope = asRecord(payload) ?? {};
   const source = asRecord(envelope.body) ?? envelope;
-  const rawItems = Array.isArray(source.browser_subscriptions)
-    ? source.browser_subscriptions
-    : Array.isArray(source.browserSubscriptions)
-      ? source.browserSubscriptions
-      : [];
+  const rawItems = platformDirectusArray(source);
   return rawItems
     .map(normalizePlatformNotificationBrowserSubscriptionSearchResult)
     .filter((entry): entry is PlatformNotificationBrowserSubscriptionSearchResult => Boolean(entry));
@@ -13081,6 +13164,7 @@ function createPlatformNotificationsPage(): HTMLElement {
 }
 
 function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: PlatformApp | null): HTMLElement {
+  const organizationOptions = getPlatformOrganizationOptions();
   const scope = getPlatformNotificationAppScope(targetApp);
   const selectedOrganizationId = getPlatformNotificationSelectedOrganizationId();
   return createElement("article", (panel) => {
@@ -13129,7 +13213,7 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
       return panel;
     }
 
-    if (platformOrganizations.length === 0) {
+    if (organizationOptions.length === 0) {
       panel.append(
         createElement("p", (p) => {
           p.className = "section-muted organization-notification-test__lookup-message";
@@ -13149,8 +13233,8 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
             label.append(
               createElement("select", (select) => {
                 select.name = "notification_organization_id";
-                select.disabled = platformOrganizations.length === 0;
-                if (platformOrganizations.length === 0) {
+                select.disabled = organizationOptions.length === 0;
+                if (organizationOptions.length === 0) {
                   select.append(
                     createElement("option", (option) => {
                       option.value = "";
@@ -13158,7 +13242,7 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
                     }),
                   );
                 }
-                for (const organization of platformOrganizations) {
+                for (const organization of organizationOptions) {
                   select.append(
                     createElement("option", (option) => {
                       option.value = organization.id;
