@@ -9603,9 +9603,31 @@ async function resolvePlatformBrowserNotificationContext(
   return finalizePlatformBrowserNotificationContext(context);
 }
 
-function getPlatformNotificationTestTargetApp(): PlatformApp | null {
-  if (platformNotificationTargetAppId) {
-    const selected = platformApps.find((app) => app.id === platformNotificationTargetAppId);
+function getPlatformNotificationFormValue(form: HTMLFormElement | null | undefined, name: string): string {
+  const control = form?.elements.namedItem(name);
+  if (
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement ||
+    control instanceof HTMLTextAreaElement
+  ) {
+    return control.value.trim();
+  }
+  return "";
+}
+
+function getPlatformNotificationSelectedAppId(form?: HTMLFormElement | null): string {
+  const formAppId = getPlatformNotificationFormValue(form, "notification_app_id");
+  if (formAppId) {
+    return formAppId;
+  }
+  const pageSelect = document.querySelector<HTMLSelectElement>(".platform-notifications-page select[name='notification_app_id']");
+  return pageSelect?.value || platformNotificationTargetAppId || selectedPlatformAppDetailId || editingPlatformAppId || "";
+}
+
+function getPlatformNotificationTestTargetApp(form?: HTMLFormElement | null): PlatformApp | null {
+  const selectedAppId = getPlatformNotificationSelectedAppId(form);
+  if (selectedAppId) {
+    const selected = platformApps.find((app) => app.id === selectedAppId);
     if (selected) {
       return selected;
     }
@@ -9613,9 +9635,15 @@ function getPlatformNotificationTestTargetApp(): PlatformApp | null {
   return getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? platformApps[0] ?? null;
 }
 
-function getPlatformNotificationAppScope(app: PlatformApp | null): { organizationId: string; appId: string } | null {
-  const organizationId = app?.organization_id || getSelectedPlatformOrganization()?.id || "";
-  const appId = app?.id || "";
+function getPlatformNotificationAppScope(
+  app: PlatformApp | null,
+  form?: HTMLFormElement | null,
+): { organizationId: string; appId: string } | null {
+  const organizationId = getPlatformNotificationFormValue(form, "notification_organization_id") ||
+    app?.organization_id ||
+    getSelectedPlatformOrganization()?.id ||
+    "";
+  const appId = getPlatformNotificationFormValue(form, "notification_app_id") || app?.id || "";
   return organizationId && appId ? { organizationId, appId } : null;
 }
 
@@ -9742,20 +9770,15 @@ function formatPlatformNotificationSubscriptionSearchResult(
 }
 
 async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElement): Promise<void> {
-  const app = getPlatformNotificationTestTargetApp();
-  const scope = getPlatformNotificationAppScope(app);
-  if (!app) {
-    platformNotificationSubscriptionSearchStatus = "error";
-    platformNotificationSubscriptionSearchMessage = "Load or create a platform app before searching browser subscriptions.";
-    render();
-    return;
-  }
+  const app = getPlatformNotificationTestTargetApp(form);
+  const scope = getPlatformNotificationAppScope(app, form);
   if (!scope) {
     platformNotificationSubscriptionSearchStatus = "error";
-    platformNotificationSubscriptionSearchMessage = "Selected app is missing app id or organization context.";
+    platformNotificationSubscriptionSearchMessage = "Select a notification app before searching browser subscriptions.";
     render();
     return;
   }
+  platformNotificationTargetAppId = scope.appId;
 
   platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(form.elements.namedItem("target_type") instanceof HTMLSelectElement
     ? (form.elements.namedItem("target_type") as HTMLSelectElement).value
@@ -9891,8 +9914,8 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
   if (platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending") {
     return;
   }
-  const app = getPlatformNotificationTestTargetApp();
-  const scope = getPlatformNotificationAppScope(app);
+  const app = getPlatformNotificationTestTargetApp(form);
+  const scope = getPlatformNotificationAppScope(app, form);
   if (!app) {
     platformNotificationTestStatus = "unavailable";
     platformNotificationTestContext = null;
@@ -9907,6 +9930,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     render();
     return;
   }
+  platformNotificationTargetAppId = scope.appId;
 
   const formData = new FormData(form);
   platformNotificationTestSubject =
@@ -13105,6 +13129,7 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
 
 function createPlatformNotificationTestPanel(): HTMLElement {
   const app = getPlatformNotificationTestTargetApp();
+  const scope = getPlatformNotificationAppScope(app);
   const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
   const canSubmit = Boolean(app) && !isBusy &&
     (platformNotificationTestTargetType === "current_browser" || Boolean(platformNotificationTestBrowserSubscriptionId));
@@ -13139,6 +13164,8 @@ function createPlatformNotificationTestPanel(): HTMLElement {
       createElement("form", (form) => {
         form.className = "organization-notification-test__form";
         form.innerHTML = `
+          <input name="notification_app_id" type="hidden" />
+          <input name="notification_organization_id" type="hidden" />
           <div class="grid-two organization-notification-test__target-grid">
             <label>
               Target
@@ -13202,6 +13229,14 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         if (bodyInput instanceof HTMLTextAreaElement) {
           bodyInput.value = platformNotificationTestBody;
         }
+        const appIdInput = form.elements.namedItem("notification_app_id");
+        if (appIdInput instanceof HTMLInputElement) {
+          appIdInput.value = scope?.appId || app?.id || platformNotificationTargetAppId || "";
+        }
+        const organizationIdInput = form.elements.namedItem("notification_organization_id");
+        if (organizationIdInput instanceof HTMLInputElement) {
+          organizationIdInput.value = scope?.organizationId || app?.organization_id || getSelectedPlatformOrganization()?.id || "";
+        }
         const targetSelect = form.elements.namedItem("target_type");
         if (targetSelect instanceof HTMLSelectElement) {
           targetSelect.value = platformNotificationTestTargetType;
@@ -13245,11 +13280,13 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         }
         const searchButton = form.querySelector<HTMLButtonElement>("[data-notification-subscription-search]");
         if (searchButton) {
-          searchButton.disabled = !app || platformNotificationSubscriptionSearchStatus === "searching";
+          searchButton.disabled = !scope || platformNotificationSubscriptionSearchStatus === "searching";
           searchButton.textContent = platformNotificationSubscriptionSearchStatus === "searching"
             ? "Searching..."
             : "Search subscriptions";
-          searchButton.addEventListener("click", () => {
+          searchButton.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
             void searchPlatformNotificationBrowserSubscriptions(form);
           });
         }
