@@ -8051,8 +8051,8 @@ function maybeLoadDataForActiveView(view: ViewId): void {
   }
 
   if (view === "deployments" || view === "notifications") {
-    if (!platformManagementLoaded && !platformManagementLoading) {
-      void loadPlatformManagement();
+    if (!platformManagementLoading && (!platformManagementLoaded || (view === "notifications" && platformOrganizations.length === 0))) {
+      void loadPlatformManagement(platformManagementLoaded);
     } else if (view === "notifications") {
       ensurePlatformNotificationTargetAppFallback();
     } else {
@@ -8681,11 +8681,14 @@ function normalizePlatformDeploySecretsPayload(payload: unknown): PlatformDeploy
 
 function platformDirectusArray(payload: unknown): unknown[] {
   const record = asRecord(payload);
-  return asArray(record?.data ?? payload);
+  const source = asRecord(record?.body) ?? record;
+  return asArray(source?.data ?? payload);
 }
 
 function platformDirectusItem(payload: unknown): unknown {
-  return asRecord(payload)?.data ?? payload;
+  const record = asRecord(payload);
+  const source = asRecord(record?.body) ?? record;
+  return source?.data ?? payload;
 }
 
 function formatPlatformManagementError(error: unknown, fallback: string): string {
@@ -13124,6 +13127,17 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
         }),
       );
       return panel;
+    }
+
+    if (platformOrganizations.length === 0) {
+      panel.append(
+        createElement("p", (p) => {
+          p.className = "section-muted organization-notification-test__lookup-message";
+          p.textContent = platformManagementLoading
+            ? "Loading organizations..."
+            : "No organizations were returned by the platform registry. Reload this view before searching subscriptions.";
+        }),
+      );
     }
 
     panel.append(
