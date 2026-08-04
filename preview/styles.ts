@@ -2015,6 +2015,9 @@ button:disabled {
   display: grid;
   gap: 0.55rem;
 }
+.organization-notification-test__target-grid label[hidden] {
+  display: none;
+}
 .organization-notification-test__message {
   margin: 0;
 }
