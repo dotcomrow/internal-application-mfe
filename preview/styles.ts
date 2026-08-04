@@ -1983,7 +1983,7 @@ button:disabled {
 .platform-notifications-target__controls {
   display: grid;
   gap: 0.55rem;
-  grid-template-columns: minmax(16rem, 30rem);
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 }
 .platform-notifications-target__meta {
   display: flex;
