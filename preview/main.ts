@@ -2690,6 +2690,7 @@ let platformNotificationTestContext: PlatformBrowserNotificationContext | null =
 let platformNotificationTestSubject = "Notification delivery test";
 let platformNotificationTestBody = "This is a test notification from the internal operations page.";
 let platformNotificationTargetAppId: string | null = null;
+let platformNotificationTargetOrganizationId: string | null = null;
 let platformNotificationTestTargetType: PlatformNotificationTestTargetType = "current_browser";
 let platformNotificationTestBrowserSubscriptionId = "";
 let platformNotificationTestUserTarget = "";
@@ -8939,6 +8940,7 @@ async function refreshPlatformManagementStatus(): Promise<void> {
     }
     if (platformNotificationTargetAppId && !platformApps.some((app) => app.id === platformNotificationTargetAppId)) {
       platformNotificationTargetAppId = null;
+      platformNotificationTargetOrganizationId = null;
       resetPlatformNotificationTestState();
     }
   } catch (error) {
@@ -9018,6 +9020,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
     }
     if (platformNotificationTargetAppId && !platformApps.some((app) => app.id === platformNotificationTargetAppId)) {
       platformNotificationTargetAppId = null;
+      platformNotificationTargetOrganizationId = null;
       resetPlatformNotificationTestState();
     }
 
@@ -9474,7 +9477,7 @@ async function upsertPlatformBrowserPushSubscription(
   subscription: PushSubscription,
 ): Promise<void> {
   const scope = getPlatformNotificationAppScope(app);
-  if (!scope) {
+  if (!scope?.organizationId) {
     throw new Error("Selected app is missing app id or organization context.");
   }
   const subscriptionJson = subscription.toJSON() as {
@@ -9641,10 +9644,11 @@ function getPlatformNotificationAppScope(
 ): { organizationId: string; appId: string } | null {
   const organizationId = getPlatformNotificationFormValue(form, "notification_organization_id") ||
     app?.organization_id ||
+    platformNotificationTargetOrganizationId ||
     getSelectedPlatformOrganization()?.id ||
     "";
   const appId = getPlatformNotificationFormValue(form, "notification_app_id") || app?.id || "";
-  return organizationId && appId ? { organizationId, appId } : null;
+  return appId ? { organizationId, appId } : null;
 }
 
 function resetPlatformNotificationTestState(message = "Check this browser before sending a test notification."): void {
@@ -9660,12 +9664,15 @@ function resetPlatformNotificationTestState(message = "Check this browser before
   platformNotificationSubscriptionSearchResults = [];
 }
 
-function setPlatformNotificationTargetApp(appId: string): void {
+function setPlatformNotificationTargetApp(appId: string, organizationId = ""): void {
   const normalizedAppId = appId || null;
+  const normalizedOrganizationId = organizationId || getSelectedPlatformOrganization()?.id || platformNotificationTargetOrganizationId || null;
   if (platformNotificationTargetAppId === normalizedAppId) {
+    platformNotificationTargetOrganizationId = normalizedOrganizationId;
     return;
   }
   platformNotificationTargetAppId = normalizedAppId;
+  platformNotificationTargetOrganizationId = normalizedOrganizationId;
   resetPlatformNotificationTestState("Check this browser for the selected app before sending a test notification.");
 }
 
@@ -9673,7 +9680,9 @@ function ensurePlatformNotificationTargetAppFallback(): void {
   if (platformNotificationTargetAppId && platformApps.some((app) => app.id === platformNotificationTargetAppId)) {
     return;
   }
-  platformNotificationTargetAppId = getSelectedPlatformDetailApp()?.id ?? getEditingPlatformApp()?.id ?? platformApps[0]?.id ?? null;
+  const fallbackApp = getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? platformApps[0] ?? null;
+  platformNotificationTargetAppId = fallbackApp?.id ?? null;
+  platformNotificationTargetOrganizationId = fallbackApp?.organization_id ?? getSelectedPlatformOrganization()?.id ?? null;
 }
 
 function getPlatformNotificationTestTargetLabel(app: PlatformApp | null): string {
@@ -9779,6 +9788,7 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
     return;
   }
   platformNotificationTargetAppId = scope.appId;
+  platformNotificationTargetOrganizationId = scope.organizationId || platformNotificationTargetOrganizationId;
 
   platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(form.elements.namedItem("target_type") instanceof HTMLSelectElement
     ? (form.elements.namedItem("target_type") as HTMLSelectElement).value
@@ -9802,14 +9812,14 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
       platformManagementConfig.notificationBrowserSubscriptionSearchActionName ||
         PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
       {
-        body: {
+        body: stripEmptyPlatformValues({
           query: platformNotificationSubscriptionSearchQuery,
           field: platformNotificationSubscriptionSearchField,
-          organization_id: scope.organizationId,
+          organization_id: scope.organizationId || undefined,
           app_id: scope.appId,
           status: "active",
           limit: 25,
-        },
+        }),
       },
     );
     platformNotificationSubscriptionSearchResults = normalizePlatformNotificationBrowserSubscriptionSearchResults(response);
@@ -9923,7 +9933,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     render();
     return;
   }
-  if (!scope) {
+  if (!scope?.organizationId) {
     platformNotificationTestStatus = "unavailable";
     platformNotificationTestContext = null;
     platformNotificationTestMessage = "Selected app is missing app id or organization context.";
@@ -9931,6 +9941,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     return;
   }
   platformNotificationTargetAppId = scope.appId;
+  platformNotificationTargetOrganizationId = scope.organizationId;
 
   const formData = new FormData(form);
   platformNotificationTestSubject =
@@ -10438,6 +10449,7 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
     }
     if (platformNotificationTargetAppId === app.id) {
       platformNotificationTargetAppId = null;
+      platformNotificationTargetOrganizationId = null;
       resetPlatformNotificationTestState();
     }
     setToast(`Deleted app ${app.keycloak_realm}/${app.app_key}.`, "success");
@@ -11992,6 +12004,7 @@ async function removeCompletedDeletedPlatformApps(): Promise<void> {
       }
       if (platformNotificationTargetAppId === app.id) {
         platformNotificationTargetAppId = null;
+        platformNotificationTargetOrganizationId = null;
         resetPlatformNotificationTestState();
       }
     } catch (error) {
@@ -13093,13 +13106,15 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
                   select.append(
                     createElement("option", (option) => {
                       option.value = app.id;
+                      option.dataset.organizationId = app.organization_id || "";
                       option.selected = app.id === targetApp?.id;
                       option.textContent = `${app.keycloak_realm}/${app.app_key} - ${app.display_name || app.app_key}`;
                     }),
                   );
                 }
                 select.addEventListener("change", () => {
-                  setPlatformNotificationTargetApp(select.value);
+                  const selectedOption = select.selectedOptions.item(0);
+                  setPlatformNotificationTargetApp(select.value, selectedOption?.dataset.organizationId || "");
                   render();
                 });
               }),
@@ -13115,7 +13130,9 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
           meta.className = "platform-notifications-target__meta";
           meta.append(
             createElement("span", (item) => {
-              item.textContent = `Organization ${scope.organizationId}`;
+              item.textContent = scope.organizationId
+                ? `Organization ${scope.organizationId}`
+                : "Organization context missing";
             }),
             createElement("span", (item) => {
               item.textContent = `App ${scope.appId}`;
@@ -13235,7 +13252,11 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         }
         const organizationIdInput = form.elements.namedItem("notification_organization_id");
         if (organizationIdInput instanceof HTMLInputElement) {
-          organizationIdInput.value = scope?.organizationId || app?.organization_id || getSelectedPlatformOrganization()?.id || "";
+          organizationIdInput.value = scope?.organizationId ||
+            app?.organization_id ||
+            platformNotificationTargetOrganizationId ||
+            getSelectedPlatformOrganization()?.id ||
+            "";
         }
         const targetSelect = form.elements.namedItem("target_type");
         if (targetSelect instanceof HTMLSelectElement) {
