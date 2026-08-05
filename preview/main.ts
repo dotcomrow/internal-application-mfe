@@ -9701,7 +9701,7 @@ function getPlatformNotificationTestTargetApp(form?: HTMLFormElement | null): Pl
       return selected;
     }
   }
-  return getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? platformApps[0] ?? null;
+  return getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? getPlatformNotificationCurrentHostApp() ?? platformApps[0] ?? null;
 }
 
 function getPlatformNotificationAppScope(
@@ -9764,9 +9764,36 @@ function ensurePlatformNotificationTargetAppFallback(): void {
     }
     return;
   }
-  const fallbackApp = getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? platformApps[0] ?? null;
+  const fallbackApp = getSelectedPlatformDetailApp() ?? getEditingPlatformApp() ?? getPlatformNotificationCurrentHostApp() ?? platformApps[0] ?? null;
   platformNotificationTargetAppId = fallbackApp?.id ?? null;
   platformNotificationTargetOrganizationId = fallbackApp?.organization_id ?? getSelectedPlatformOrganization()?.id ?? null;
+}
+
+function getPlatformNotificationCurrentHostApp(): PlatformApp | null {
+  const host = window.location.hostname.toLowerCase();
+  if (!host) {
+    return null;
+  }
+  return platformApps.find((app) => {
+    const productionHost = platformNotificationHostFromAppValue(app.production_hostname || app.production_url);
+    const previewHost = platformNotificationHostFromAppValue(app.preview_hostname || app.preview_url);
+    return productionHost === host || previewHost === host;
+  }) ?? null;
+}
+
+function platformNotificationHostFromAppValue(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return "";
+  }
+  if (!normalized.includes("://")) {
+    return normalized.split("/")[0];
+  }
+  try {
+    return new URL(normalized).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function getPlatformOrganizationOptions(): PlatformOrganization[] {
