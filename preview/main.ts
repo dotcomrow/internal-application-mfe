@@ -7723,6 +7723,7 @@ function persistPlatformManagementConfig(): void {
       notificationVapidPublicKeyActionName: platformManagementConfig.notificationVapidPublicKeyActionName,
       notificationServiceWorkerPath: platformManagementConfig.notificationServiceWorkerPath,
       notificationBrowserSubscriptionActionName: platformManagementConfig.notificationBrowserSubscriptionActionName,
+      notificationBrowserSubscriptionSearchActionName: platformManagementConfig.notificationBrowserSubscriptionSearchActionName,
       notificationQueueActionName: platformManagementConfig.notificationQueueActionName,
       notificationFallbackChannels: platformManagementConfig.notificationFallbackChannels,
     }),
