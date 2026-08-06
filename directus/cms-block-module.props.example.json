@@ -79,6 +79,8 @@
     "notificationServiceWorkerPath": "",
     "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
     "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
+    "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
+    "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
     "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
     "notificationFallbackChannels": ["email", "sms"]
   }

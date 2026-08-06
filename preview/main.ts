@@ -671,6 +671,8 @@ interface PlatformManagementConfig {
   notificationServiceWorkerPath: string;
   notificationBrowserSubscriptionActionName: string;
   notificationBrowserSubscriptionSearchActionName: string;
+  notificationBrowserSubscriptionBrowseActionName: string;
+  notificationBrowserSubscriptionStatsActionName: string;
   notificationQueueActionName: string;
   notificationFallbackChannels: PlatformNotificationFallbackChannel[];
 }
@@ -838,6 +840,12 @@ interface PlatformNotificationQueueResponse {
 
 type PlatformNotificationSubscriptionSearchField = "all" | "id" | "user_id" | "email" | "name";
 type PlatformNotificationSubscriptionSearchStatus = "idle" | "searching" | "done" | "error";
+type PlatformNotificationSubscriptionBrowseField = PlatformNotificationSubscriptionSearchField | "browser_installation_id" | "source";
+type PlatformNotificationSubscriptionBrowseStatus = "idle" | "loading" | "done" | "error";
+type PlatformNotificationSubscriptionDateField = "last_seen_at" | "date_created" | "date_updated" | "expiration_time";
+type PlatformNotificationSubscriptionDatePreset = "all" | "last_hour" | "last_24_hours" | "today" | "this_week" | "last_7_days" | "custom";
+type PlatformNotificationSubscriptionBooleanFilter = "any" | "yes" | "no";
+type PlatformNotificationSubscriptionDateBucket = "hour" | "day" | "week";
 
 interface PlatformNotificationBrowserSubscriptionSearchResult {
   id: string;
@@ -852,6 +860,75 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
   last_seen_at: string;
   date_created: string;
   date_updated: string;
+}
+
+interface PlatformNotificationBrowserSubscriptionBrowseResult extends PlatformNotificationBrowserSubscriptionSearchResult {
+  source: string;
+  user_agent: string;
+  has_endpoint: boolean;
+  endpoint_hash_prefix: string;
+  expiration_time: string;
+  fallback_channels: string[];
+  persistent: boolean | null;
+  notification_link: Record<string, unknown> | null;
+  capability_reason: string;
+  registration_status: string;
+  fallback_required: boolean | null;
+  disabled_by_user: boolean | null;
+}
+
+interface PlatformNotificationSubscriptionBrowseFilters {
+  query: string;
+  field: PlatformNotificationSubscriptionBrowseField;
+  namePrefix: string;
+  status: string;
+  permission: string;
+  persistent: PlatformNotificationSubscriptionBooleanFilter;
+  hasEndpoint: PlatformNotificationSubscriptionBooleanFilter;
+  dateField: PlatformNotificationSubscriptionDateField;
+  datePreset: PlatformNotificationSubscriptionDatePreset;
+  dateStart: string;
+  dateEnd: string;
+  bucket: PlatformNotificationSubscriptionDateBucket;
+  limit: number;
+  scanLimit: number;
+}
+
+interface PlatformNotificationSubscriptionStats {
+  total_records: number;
+  matching_records: number;
+  matching_records_exact: boolean;
+  scanned_records: number;
+  scan_limit: number;
+  scan_truncated: boolean;
+  unique_display_names: number;
+  unique_browser_installations: number;
+  unique_user_ids: number;
+  unique_user_emails: number;
+  status_counts: Record<string, number>;
+  permission_counts: Record<string, number>;
+  source_counts: Record<string, number>;
+  persistent_counts: {
+    persistent: number;
+    non_persistent: number;
+    unknown: number;
+  };
+  display_name_initial_counts: Record<string, number>;
+  date_buckets: Record<string, number>;
+}
+
+interface PlatformNotificationSubscriptionBrowseResponse {
+  browser_subscriptions: PlatformNotificationBrowserSubscriptionBrowseResult[];
+  total_records: number;
+  matching_records: number;
+  matching_records_exact: boolean;
+  count: number;
+  limit: number;
+  offset: number;
+  next_offset: number | null;
+  scanned_records: number;
+  scan_limit: number;
+  scan_truncated: boolean;
 }
 
 interface OperationsState {
@@ -1028,6 +1105,8 @@ const PLATFORM_DEPLOY_ACTIONS = {
 const PLATFORM_NOTIFICATION_ACTIONS = {
   upsertBrowserSubscription: "gravitee_platform_notification_api_upsertbrowsersubscription",
   searchBrowserSubscriptions: "gravitee_platform_notification_api_searchbrowsersubscriptions",
+  browseBrowserSubscriptions: "gravitee_platform_notification_api_browsebrowsersubscriptions",
+  getBrowserSubscriptionStats: "gravitee_platform_notification_api_getbrowsersubscriptionstats",
   getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
   queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
@@ -1089,6 +1168,8 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   notificationServiceWorkerPath: "",
   notificationBrowserSubscriptionActionName: PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription,
   notificationBrowserSubscriptionSearchActionName: PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
+  notificationBrowserSubscriptionBrowseActionName: PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
+  notificationBrowserSubscriptionStatsActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserSubscriptionStats,
   notificationQueueActionName: PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
   notificationFallbackChannels: ["email", "sms"],
 };
@@ -2018,6 +2099,20 @@ function parsePlatformManagementConfigFromSource(
       ),
       defaults.notificationBrowserSubscriptionSearchActionName,
     ),
+    notificationBrowserSubscriptionBrowseActionName: normalizeGraphQLActionName(
+      asString(
+        parsed.notificationBrowserSubscriptionBrowseActionName,
+        asString(parsed.notification_browser_subscription_browse_action_name, defaults.notificationBrowserSubscriptionBrowseActionName),
+      ),
+      defaults.notificationBrowserSubscriptionBrowseActionName,
+    ),
+    notificationBrowserSubscriptionStatsActionName: normalizeGraphQLActionName(
+      asString(
+        parsed.notificationBrowserSubscriptionStatsActionName,
+        asString(parsed.notification_browser_subscription_stats_action_name, defaults.notificationBrowserSubscriptionStatsActionName),
+      ),
+      defaults.notificationBrowserSubscriptionStatsActionName,
+    ),
     notificationQueueActionName: normalizeGraphQLActionName(
       asString(
         parsed.notificationQueueActionName,
@@ -2682,6 +2777,22 @@ let platformManagementConfig =
   DEFAULT_PLATFORM_MANAGEMENT_CONFIG;
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
 type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user";
+const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
+  query: "",
+  field: "all",
+  namePrefix: "",
+  status: "",
+  permission: "",
+  persistent: "any",
+  hasEndpoint: "any",
+  dateField: "last_seen_at",
+  datePreset: "last_24_hours",
+  dateStart: "",
+  dateEnd: "",
+  bucket: "hour",
+  limit: 50,
+  scanLimit: 5000,
+};
 let platformNotificationTestStatus: PlatformNotificationTestStatus = "idle";
 let platformNotificationTestMessage = "Check this browser before sending a test notification.";
 let platformNotificationTestRequestId = "";
@@ -2699,6 +2810,19 @@ let platformNotificationSubscriptionSearchQuery = "";
 let platformNotificationSubscriptionSearchStatus: PlatformNotificationSubscriptionSearchStatus = "idle";
 let platformNotificationSubscriptionSearchMessage = "";
 let platformNotificationSubscriptionSearchResults: PlatformNotificationBrowserSubscriptionSearchResult[] = [];
+let platformNotificationSubscriptionBrowseFilters: PlatformNotificationSubscriptionBrowseFilters = {
+  ...DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS,
+};
+let platformNotificationSubscriptionBrowseStatus: PlatformNotificationSubscriptionBrowseStatus = "idle";
+let platformNotificationSubscriptionBrowseMessage = "Load subscription stats or browse records for the selected app.";
+let platformNotificationSubscriptionBrowseResults: PlatformNotificationBrowserSubscriptionBrowseResult[] = [];
+let platformNotificationSubscriptionBrowseStats: PlatformNotificationSubscriptionStats | null = null;
+let platformNotificationSubscriptionBrowseOffset = 0;
+let platformNotificationSubscriptionBrowseNextOffset: number | null = null;
+let platformNotificationSubscriptionBrowseTotalRecords = 0;
+let platformNotificationSubscriptionBrowseMatchingRecords = 0;
+let platformNotificationSubscriptionBrowseMatchingExact = true;
+let platformNotificationSubscriptionBrowseScanTruncated = false;
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -7391,6 +7515,10 @@ type PlatformDeployProps = {
   notification_browser_subscription_action_name?: string;
   notificationBrowserSubscriptionSearchActionName?: string;
   notification_browser_subscription_search_action_name?: string;
+  notificationBrowserSubscriptionBrowseActionName?: string;
+  notification_browser_subscription_browse_action_name?: string;
+  notificationBrowserSubscriptionStatsActionName?: string;
+  notification_browser_subscription_stats_action_name?: string;
   notificationQueueActionName?: string;
   notification_queue_action_name?: string;
   notificationFallbackChannels?: string | string[];
@@ -7724,6 +7852,8 @@ function persistPlatformManagementConfig(): void {
       notificationServiceWorkerPath: platformManagementConfig.notificationServiceWorkerPath,
       notificationBrowserSubscriptionActionName: platformManagementConfig.notificationBrowserSubscriptionActionName,
       notificationBrowserSubscriptionSearchActionName: platformManagementConfig.notificationBrowserSubscriptionSearchActionName,
+      notificationBrowserSubscriptionBrowseActionName: platformManagementConfig.notificationBrowserSubscriptionBrowseActionName,
+      notificationBrowserSubscriptionStatsActionName: platformManagementConfig.notificationBrowserSubscriptionStatsActionName,
       notificationQueueActionName: platformManagementConfig.notificationQueueActionName,
       notificationFallbackChannels: platformManagementConfig.notificationFallbackChannels,
     }),
@@ -8999,6 +9129,7 @@ async function refreshPlatformManagementStatus(): Promise<void> {
       platformNotificationTargetAppId = null;
       platformNotificationTargetOrganizationId = null;
       resetPlatformNotificationTestState();
+      clearPlatformNotificationSubscriptionBrowserState("Load subscription stats or browse records for the selected app.");
     }
   } catch (error) {
     platformManagementError = formatPlatformManagementError(error, "Failed to refresh platform deployment status.");
@@ -9079,6 +9210,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
       platformNotificationTargetAppId = null;
       platformNotificationTargetOrganizationId = null;
       resetPlatformNotificationTestState();
+      clearPlatformNotificationSubscriptionBrowserState("Load subscription stats or browse records for the selected app.");
     }
 
     setToast(`Loaded ${platformApps.length} app(s).`, "success");
@@ -9744,6 +9876,7 @@ function setPlatformNotificationTargetApp(appId: string, organizationId = ""): v
   platformNotificationTargetAppId = normalizedAppId;
   platformNotificationTargetOrganizationId = normalizedOrganizationId;
   resetPlatformNotificationTestState("Check this browser for the selected app before sending a test notification.");
+  clearPlatformNotificationSubscriptionBrowserState("Load subscription stats or browse records for the selected app.");
 }
 
 function setPlatformNotificationTargetOrganization(organizationId: string): void {
@@ -9753,6 +9886,7 @@ function setPlatformNotificationTargetOrganization(organizationId: string): void
   }
   platformNotificationTargetOrganizationId = normalizedOrganizationId;
   resetPlatformNotificationTestState("Check this browser for the selected organization before sending a test notification.");
+  clearPlatformNotificationSubscriptionBrowserState("Load subscription stats or browse records for the selected organization.");
 }
 
 function ensurePlatformNotificationTargetAppFallback(): void {
@@ -9880,6 +10014,61 @@ function normalizePlatformNotificationSubscriptionSearchField(value: unknown): P
   return "all";
 }
 
+function normalizePlatformNotificationSubscriptionBrowseField(value: unknown): PlatformNotificationSubscriptionBrowseField {
+  const normalized = asString(value, "").trim();
+  if (
+    normalized === "id" ||
+    normalized === "user_id" ||
+    normalized === "email" ||
+    normalized === "name" ||
+    normalized === "browser_installation_id" ||
+    normalized === "source"
+  ) {
+    return normalized;
+  }
+  return "all";
+}
+
+function normalizePlatformNotificationSubscriptionDateField(value: unknown): PlatformNotificationSubscriptionDateField {
+  const normalized = asString(value, "").trim();
+  if (normalized === "date_created" || normalized === "date_updated" || normalized === "expiration_time") {
+    return normalized;
+  }
+  return "last_seen_at";
+}
+
+function normalizePlatformNotificationSubscriptionDatePreset(value: unknown): PlatformNotificationSubscriptionDatePreset {
+  const normalized = asString(value, "").trim();
+  if (
+    normalized === "all" ||
+    normalized === "last_hour" ||
+    normalized === "last_24_hours" ||
+    normalized === "today" ||
+    normalized === "this_week" ||
+    normalized === "last_7_days" ||
+    normalized === "custom"
+  ) {
+    return normalized;
+  }
+  return "last_24_hours";
+}
+
+function normalizePlatformNotificationSubscriptionBooleanFilter(value: unknown): PlatformNotificationSubscriptionBooleanFilter {
+  const normalized = asString(value, "").trim();
+  if (normalized === "yes" || normalized === "no") {
+    return normalized;
+  }
+  return "any";
+}
+
+function normalizePlatformNotificationSubscriptionDateBucket(value: unknown): PlatformNotificationSubscriptionDateBucket {
+  const normalized = asString(value, "").trim();
+  if (normalized === "day" || normalized === "week") {
+    return normalized;
+  }
+  return "hour";
+}
+
 function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unknown): PlatformNotificationBrowserSubscriptionSearchResult | null {
   const source = asRecord(value);
   const id = asString(source?.id);
@@ -9902,6 +10091,31 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
   };
 }
 
+function normalizePlatformNotificationBrowserSubscriptionBrowseResult(value: unknown): PlatformNotificationBrowserSubscriptionBrowseResult | null {
+  const source = asRecord(value);
+  const base = normalizePlatformNotificationBrowserSubscriptionSearchResult(source);
+  if (!base || !source) {
+    return null;
+  }
+  const fallbackChannels = asStringList(source.fallback_channels);
+  const notificationLink = asRecord(source.notification_link);
+  return {
+    ...base,
+    source: asString(source.source),
+    user_agent: asString(source.user_agent),
+    has_endpoint: asBooleanValue(source.has_endpoint) ?? false,
+    endpoint_hash_prefix: asString(source.endpoint_hash_prefix),
+    expiration_time: asString(source.expiration_time),
+    fallback_channels: fallbackChannels,
+    persistent: asBooleanValue(source.persistent),
+    notification_link: notificationLink,
+    capability_reason: asString(source.capability_reason),
+    registration_status: asString(source.registration_status),
+    fallback_required: asBooleanValue(source.fallback_required),
+    disabled_by_user: asBooleanValue(source.disabled_by_user),
+  };
+}
+
 function normalizePlatformNotificationBrowserSubscriptionSearchResults(payload: unknown): PlatformNotificationBrowserSubscriptionSearchResult[] {
   const envelope = asRecord(payload) ?? {};
   const source = asRecord(envelope.body) ?? envelope;
@@ -9909,6 +10123,68 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResults(payload: 
   return rawItems
     .map(normalizePlatformNotificationBrowserSubscriptionSearchResult)
     .filter((entry): entry is PlatformNotificationBrowserSubscriptionSearchResult => Boolean(entry));
+}
+
+function unwrapPlatformActionPayload(payload: unknown): Record<string, unknown> {
+  const envelope = asRecord(payload) ?? {};
+  return asRecord(envelope.body) ?? envelope;
+}
+
+function normalizePlatformNotificationSubscriptionBrowseResponse(payload: unknown): PlatformNotificationSubscriptionBrowseResponse {
+  const source = unwrapPlatformActionPayload(payload);
+  const rawItems = platformDirectusArray(source);
+  return {
+    browser_subscriptions: rawItems
+      .map(normalizePlatformNotificationBrowserSubscriptionBrowseResult)
+      .filter((entry): entry is PlatformNotificationBrowserSubscriptionBrowseResult => Boolean(entry)),
+    total_records: Math.max(0, Math.floor(asNumberValue(source.total_records, 0))),
+    matching_records: Math.max(0, Math.floor(asNumberValue(source.matching_records, 0))),
+    matching_records_exact: asBooleanValue(source.matching_records_exact) ?? true,
+    count: Math.max(0, Math.floor(asNumberValue(source.count, rawItems.length))),
+    limit: Math.max(1, Math.floor(asNumberValue(source.limit, platformNotificationSubscriptionBrowseFilters.limit))),
+    offset: Math.max(0, Math.floor(asNumberValue(source.offset, platformNotificationSubscriptionBrowseOffset))),
+    next_offset: source.next_offset === null || source.next_offset === undefined
+      ? null
+      : Math.max(0, Math.floor(asNumberValue(source.next_offset, 0))),
+    scanned_records: Math.max(0, Math.floor(asNumberValue(source.scanned_records, rawItems.length))),
+    scan_limit: Math.max(1, Math.floor(asNumberValue(source.scan_limit, platformNotificationSubscriptionBrowseFilters.scanLimit))),
+    scan_truncated: asBooleanValue(source.scan_truncated) ?? false,
+  };
+}
+
+function normalizeNumberRecord(value: unknown): Record<string, number> {
+  const source = asRecord(value) ?? {};
+  return Object.fromEntries(
+    Object.entries(source)
+      .map(([key, entry]) => [key, Math.max(0, Math.floor(asNumberValue(entry, 0)))]),
+  );
+}
+
+function normalizePlatformNotificationSubscriptionStats(payload: unknown): PlatformNotificationSubscriptionStats {
+  const source = asRecord(unwrapPlatformActionPayload(payload).stats) ?? unwrapPlatformActionPayload(payload);
+  const persistentCounts = asRecord(source.persistent_counts) ?? {};
+  return {
+    total_records: Math.max(0, Math.floor(asNumberValue(source.total_records, 0))),
+    matching_records: Math.max(0, Math.floor(asNumberValue(source.matching_records, 0))),
+    matching_records_exact: asBooleanValue(source.matching_records_exact) ?? true,
+    scanned_records: Math.max(0, Math.floor(asNumberValue(source.scanned_records, 0))),
+    scan_limit: Math.max(1, Math.floor(asNumberValue(source.scan_limit, platformNotificationSubscriptionBrowseFilters.scanLimit))),
+    scan_truncated: asBooleanValue(source.scan_truncated) ?? false,
+    unique_display_names: Math.max(0, Math.floor(asNumberValue(source.unique_display_names, 0))),
+    unique_browser_installations: Math.max(0, Math.floor(asNumberValue(source.unique_browser_installations, 0))),
+    unique_user_ids: Math.max(0, Math.floor(asNumberValue(source.unique_user_ids, 0))),
+    unique_user_emails: Math.max(0, Math.floor(asNumberValue(source.unique_user_emails, 0))),
+    status_counts: normalizeNumberRecord(source.status_counts),
+    permission_counts: normalizeNumberRecord(source.permission_counts),
+    source_counts: normalizeNumberRecord(source.source_counts),
+    persistent_counts: {
+      persistent: Math.max(0, Math.floor(asNumberValue(persistentCounts.persistent, 0))),
+      non_persistent: Math.max(0, Math.floor(asNumberValue(persistentCounts.non_persistent, 0))),
+      unknown: Math.max(0, Math.floor(asNumberValue(persistentCounts.unknown, 0))),
+    },
+    display_name_initial_counts: normalizeNumberRecord(source.display_name_initial_counts),
+    date_buckets: normalizeNumberRecord(source.date_buckets),
+  };
 }
 
 function formatPlatformNotificationSubscriptionSearchResult(
@@ -9977,6 +10253,220 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
   } catch (error) {
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = formatPlatformManagementError(error, "Unable to search browser subscriptions.");
+  } finally {
+    render();
+  }
+}
+
+function clearPlatformNotificationSubscriptionBrowserState(message = "Load subscription stats or browse records for the selected app."): void {
+  platformNotificationSubscriptionBrowseStatus = "idle";
+  platformNotificationSubscriptionBrowseMessage = message;
+  platformNotificationSubscriptionBrowseResults = [];
+  platformNotificationSubscriptionBrowseStats = null;
+  platformNotificationSubscriptionBrowseOffset = 0;
+  platformNotificationSubscriptionBrowseNextOffset = null;
+  platformNotificationSubscriptionBrowseTotalRecords = 0;
+  platformNotificationSubscriptionBrowseMatchingRecords = 0;
+  platformNotificationSubscriptionBrowseMatchingExact = true;
+  platformNotificationSubscriptionBrowseScanTruncated = false;
+}
+
+function readPlatformNotificationSubscriptionBrowseFilters(form: HTMLFormElement): PlatformNotificationSubscriptionBrowseFilters {
+  const readValue = (name: string) => {
+    const control = form.elements.namedItem(name);
+    return control instanceof HTMLInputElement || control instanceof HTMLSelectElement
+      ? control.value.trim()
+      : "";
+  };
+  return {
+    query: readValue("subscription_browse_query"),
+    field: normalizePlatformNotificationSubscriptionBrowseField(readValue("subscription_browse_field")),
+    namePrefix: readValue("subscription_browse_name_prefix"),
+    status: readValue("subscription_browse_status"),
+    permission: readValue("subscription_browse_permission"),
+    persistent: normalizePlatformNotificationSubscriptionBooleanFilter(readValue("subscription_browse_persistent")),
+    hasEndpoint: normalizePlatformNotificationSubscriptionBooleanFilter(readValue("subscription_browse_has_endpoint")),
+    dateField: normalizePlatformNotificationSubscriptionDateField(readValue("subscription_browse_date_field")),
+    datePreset: normalizePlatformNotificationSubscriptionDatePreset(readValue("subscription_browse_date_preset")),
+    dateStart: readValue("subscription_browse_date_start"),
+    dateEnd: readValue("subscription_browse_date_end"),
+    bucket: normalizePlatformNotificationSubscriptionDateBucket(readValue("subscription_browse_bucket")),
+    limit: Math.max(1, Math.min(250, asPositiveIntegerValue(readValue("subscription_browse_limit"), platformNotificationSubscriptionBrowseFilters.limit))),
+    scanLimit: Math.max(1, Math.min(20000, asPositiveIntegerValue(readValue("subscription_browse_scan_limit"), platformNotificationSubscriptionBrowseFilters.scanLimit))),
+  };
+}
+
+function localDatetimeValueToIso(value: string): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : undefined;
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function startOfLocalWeek(date: Date): Date {
+  const day = date.getDay();
+  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const start = startOfLocalDay(date);
+  start.setDate(start.getDate() + mondayOffset);
+  return start;
+}
+
+function resolvePlatformNotificationBrowseDateRange(
+  filters: PlatformNotificationSubscriptionBrowseFilters,
+): { date_start?: string; date_end?: string } {
+  const now = new Date();
+  if (filters.datePreset === "all") {
+    return {};
+  }
+  if (filters.datePreset === "custom") {
+    return {
+      date_start: localDatetimeValueToIso(filters.dateStart),
+      date_end: localDatetimeValueToIso(filters.dateEnd),
+    };
+  }
+  if (filters.datePreset === "last_hour") {
+    return {
+      date_start: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+      date_end: now.toISOString(),
+    };
+  }
+  if (filters.datePreset === "today") {
+    const start = startOfLocalDay(now);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return { date_start: start.toISOString(), date_end: end.toISOString() };
+  }
+  if (filters.datePreset === "this_week") {
+    const start = startOfLocalWeek(now);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    return { date_start: start.toISOString(), date_end: end.toISOString() };
+  }
+  const days = filters.datePreset === "last_7_days" ? 7 : 1;
+  return {
+    date_start: new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString(),
+    date_end: now.toISOString(),
+  };
+}
+
+function booleanFilterToPayload(value: PlatformNotificationSubscriptionBooleanFilter): boolean | undefined {
+  if (value === "yes") {
+    return true;
+  }
+  if (value === "no") {
+    return false;
+  }
+  return undefined;
+}
+
+function buildPlatformNotificationSubscriptionBrowseInput(
+  scope: { organizationId: string; appId: string },
+  filters: PlatformNotificationSubscriptionBrowseFilters,
+  offset: number,
+): Record<string, unknown> {
+  const dateRange = resolvePlatformNotificationBrowseDateRange(filters);
+  return stripEmptyPlatformValues({
+    query: filters.query || undefined,
+    field: filters.field,
+    name_prefix: filters.namePrefix || undefined,
+    organization_id: scope.organizationId,
+    app_id: scope.appId,
+    status: filters.status || undefined,
+    permission: filters.permission || undefined,
+    persistent: booleanFilterToPayload(filters.persistent),
+    has_endpoint: booleanFilterToPayload(filters.hasEndpoint),
+    date_field: filters.dateField,
+    date_start: dateRange.date_start,
+    date_end: dateRange.date_end,
+    sort: `${filters.dateField === "date_created" ? "created" : filters.dateField === "date_updated" ? "updated" : "last_seen_at"}_desc`,
+    limit: filters.limit,
+    offset,
+    scan_limit: filters.scanLimit,
+  });
+}
+
+function buildPlatformNotificationSubscriptionStatsInput(
+  scope: { organizationId: string; appId: string },
+  filters: PlatformNotificationSubscriptionBrowseFilters,
+): Record<string, unknown> {
+  const browseInput = buildPlatformNotificationSubscriptionBrowseInput(scope, filters, 0);
+  delete browseInput.limit;
+  delete browseInput.offset;
+  delete browseInput.sort;
+  return {
+    ...browseInput,
+    bucket: filters.bucket,
+  };
+}
+
+async function loadPlatformNotificationSubscriptionBrowser(
+  form: HTMLFormElement,
+  offset = 0,
+): Promise<void> {
+  if (platformNotificationSubscriptionBrowseStatus === "loading") {
+    return;
+  }
+  const app = getPlatformNotificationTestTargetApp(form);
+  const scope = getPlatformNotificationAppScope(app, form);
+  if (!scope?.organizationId) {
+    platformNotificationSubscriptionBrowseStatus = "error";
+    platformNotificationSubscriptionBrowseMessage = "Select an app with organization context before loading browser subscriptions.";
+    render();
+    return;
+  }
+
+  const filters = readPlatformNotificationSubscriptionBrowseFilters(form);
+  platformNotificationSubscriptionBrowseFilters = filters;
+  platformNotificationTargetAppId = scope.appId;
+  platformNotificationTargetOrganizationId = scope.organizationId;
+  platformNotificationSubscriptionBrowseOffset = offset;
+  platformNotificationSubscriptionBrowseNextOffset = null;
+  platformNotificationSubscriptionBrowseResults = [];
+  platformNotificationSubscriptionBrowseStats = null;
+  platformNotificationSubscriptionBrowseTotalRecords = 0;
+  platformNotificationSubscriptionBrowseMatchingRecords = 0;
+  platformNotificationSubscriptionBrowseMatchingExact = true;
+  platformNotificationSubscriptionBrowseScanTruncated = false;
+  platformNotificationSubscriptionBrowseStatus = "loading";
+  platformNotificationSubscriptionBrowseMessage = "Loading browser subscription stats and records...";
+  render();
+
+  try {
+    const browseInput = buildPlatformNotificationSubscriptionBrowseInput(scope, filters, offset);
+    const statsInput = buildPlatformNotificationSubscriptionStatsInput(scope, filters);
+    const [statsPayload, browsePayload] = await Promise.all([
+      requestPlatformAction<unknown>(
+        platformManagementConfig.notificationBrowserSubscriptionStatsActionName ||
+          PLATFORM_NOTIFICATION_ACTIONS.getBrowserSubscriptionStats,
+        { body: statsInput },
+      ),
+      requestPlatformAction<unknown>(
+        platformManagementConfig.notificationBrowserSubscriptionBrowseActionName ||
+          PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
+        { body: browseInput },
+      ),
+    ]);
+    const browse = normalizePlatformNotificationSubscriptionBrowseResponse(browsePayload);
+    platformNotificationSubscriptionBrowseStats = normalizePlatformNotificationSubscriptionStats(statsPayload);
+    platformNotificationSubscriptionBrowseResults = browse.browser_subscriptions;
+    platformNotificationSubscriptionBrowseOffset = browse.offset;
+    platformNotificationSubscriptionBrowseNextOffset = browse.next_offset;
+    platformNotificationSubscriptionBrowseTotalRecords = browse.total_records;
+    platformNotificationSubscriptionBrowseMatchingRecords = browse.matching_records;
+    platformNotificationSubscriptionBrowseMatchingExact = browse.matching_records_exact;
+    platformNotificationSubscriptionBrowseScanTruncated = browse.scan_truncated || Boolean(platformNotificationSubscriptionBrowseStats.scan_truncated);
+    platformNotificationSubscriptionBrowseStatus = "done";
+    platformNotificationSubscriptionBrowseMessage = browse.browser_subscriptions.length
+      ? `Showing ${browse.browser_subscriptions.length} of ${browse.matching_records_exact ? browse.matching_records : `${browse.matching_records}+`} matching subscription(s).`
+      : "No browser subscriptions matched the selected filters.";
+  } catch (error) {
+    platformNotificationSubscriptionBrowseStatus = "error";
+    platformNotificationSubscriptionBrowseMessage = formatPlatformManagementError(error, "Unable to load browser subscription data.");
   } finally {
     render();
   }
@@ -10598,6 +11088,7 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
       platformNotificationTargetAppId = null;
       platformNotificationTargetOrganizationId = null;
       resetPlatformNotificationTestState();
+      clearPlatformNotificationSubscriptionBrowserState("Load subscription stats or browse records for the selected app.");
     }
     setToast(`Deleted app ${app.keycloak_realm}/${app.app_key}.`, "success");
     await loadPlatformManagement(true);
@@ -12153,6 +12644,7 @@ async function removeCompletedDeletedPlatformApps(): Promise<void> {
         platformNotificationTargetAppId = null;
         platformNotificationTargetOrganizationId = null;
         resetPlatformNotificationTestState();
+        clearPlatformNotificationSubscriptionBrowserState("Load subscription stats or browse records for the selected app.");
       }
     } catch (error) {
       console.warn(`Unable to remove completed deleted platform app ${app.app_key}.`, error);
@@ -13102,6 +13594,569 @@ function getPlatformNotificationTestStatusTone(): string {
   }
 }
 
+function formatPlatformNotificationInteger(value: number): string {
+  return Math.max(0, Math.floor(value)).toLocaleString();
+}
+
+function formatPlatformNotificationMatchingCount(value: number, exact: boolean): string {
+  const formatted = formatPlatformNotificationInteger(value);
+  return exact ? formatted : `${formatted}+`;
+}
+
+function formatPlatformNotificationDateTime(value: string): string {
+  return value ? formatStamp(value) : "Unset";
+}
+
+function formatPlatformNotificationMapCounts(values: Record<string, number>, limit = 5): string {
+  const entries = Object.entries(values)
+    .filter(([, count]) => count > 0)
+    .sort(([leftKey, leftCount], [rightKey, rightCount]) => rightCount - leftCount || leftKey.localeCompare(rightKey))
+    .slice(0, limit);
+  if (entries.length === 0) {
+    return "No data";
+  }
+  return entries
+    .map(([key, count]) => `${key || "unknown"}: ${formatPlatformNotificationInteger(count)}`)
+    .join(", ");
+}
+
+function getPlatformNotificationSubscriptionStatusTone(status: string): string {
+  const normalized = status.toLowerCase();
+  if (normalized === "active" || normalized === "registered") {
+    return "success";
+  }
+  if (
+    normalized.includes("missing") ||
+    normalized.includes("error") ||
+    normalized.includes("failed") ||
+    normalized.includes("invalid") ||
+    normalized === "denied"
+  ) {
+    return "error";
+  }
+  if (normalized.includes("expired") || normalized.includes("stale") || normalized.includes("superseded")) {
+    return "warning";
+  }
+  if (normalized === "disabled" || normalized === "inactive") {
+    return "pending";
+  }
+  return normalized ? "" : "pending";
+}
+
+function getPlatformNotificationSubscriptionPermissionTone(permission: string): string {
+  const normalized = permission.toLowerCase();
+  if (normalized === "granted") {
+    return "success";
+  }
+  if (normalized === "denied") {
+    return "error";
+  }
+  if (normalized === "default" || normalized === "unsupported") {
+    return "pending";
+  }
+  return "";
+}
+
+function createPlatformNotificationSubscriptionMetric(
+  label: string,
+  value: string,
+  detail: string,
+  tone: "neutral" | "success" | "warning" | "error" = "neutral",
+): HTMLElement {
+  return createElement("article", (card) => {
+    card.className = `metric-card platform-notifications-subscriptions__metric platform-notifications-subscriptions__metric--${tone}`;
+    card.append(
+      createElement("h3", (heading) => {
+        heading.textContent = label;
+      }),
+      createElement("p", (amount) => {
+        amount.textContent = value;
+      }),
+      createElement("p", (description) => {
+        description.className = "section-muted";
+        description.textContent = detail;
+      }),
+    );
+  });
+}
+
+function createPlatformNotificationSubscriptionStatsView(stats: PlatformNotificationSubscriptionStats): HTMLElement {
+  return createElement("div", (container) => {
+    container.className = "platform-notifications-subscriptions__stats";
+    container.append(
+      createPlatformNotificationSubscriptionMetric(
+        "Total records",
+        formatPlatformNotificationInteger(stats.total_records),
+        `${formatPlatformNotificationInteger(stats.scanned_records)} scanned`,
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Matching",
+        formatPlatformNotificationMatchingCount(stats.matching_records, stats.matching_records_exact),
+        stats.scan_truncated ? `Scan capped at ${formatPlatformNotificationInteger(stats.scan_limit)}` : "Exact for the current filters",
+        stats.scan_truncated ? "warning" : "neutral",
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Unique names",
+        formatPlatformNotificationInteger(stats.unique_display_names),
+        `${formatPlatformNotificationInteger(stats.unique_browser_installations)} browser installation(s)`,
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Persistent links",
+        formatPlatformNotificationInteger(stats.persistent_counts.persistent),
+        `${formatPlatformNotificationInteger(stats.persistent_counts.non_persistent)} non-persistent, ${formatPlatformNotificationInteger(stats.persistent_counts.unknown)} unknown`,
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Statuses",
+        formatPlatformNotificationMapCounts(stats.status_counts),
+        "Top status values",
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Permissions",
+        formatPlatformNotificationMapCounts(stats.permission_counts),
+        "Top browser permission values",
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Sources",
+        formatPlatformNotificationMapCounts(stats.source_counts),
+        "Top source values",
+      ),
+      createPlatformNotificationSubscriptionMetric(
+        "Date buckets",
+        formatPlatformNotificationMapCounts(stats.date_buckets),
+        "Top buckets for the selected date field",
+      ),
+    );
+  });
+}
+
+function selectPlatformNotificationBrowserSubscription(result: PlatformNotificationBrowserSubscriptionBrowseResult): void {
+  platformNotificationTestTargetType = "browser_subscription";
+  platformNotificationTestBrowserSubscriptionId = result.id;
+  platformNotificationTestUserTarget = result.user_email || result.user_id || result.display_name || result.browser_installation_id;
+  platformNotificationSubscriptionSearchMessage = `Selected ${result.id}.`;
+  platformNotificationTestMessage = `Selected ${result.display_name || result.user_email || result.browser_installation_id || result.id} for the browser notification test.`;
+  render();
+}
+
+function createPlatformNotificationSubscriptionTextBlock(primary: string, secondary: string, extra = ""): HTMLElement {
+  return createElement("div", (block) => {
+    block.className = "platform-notifications-subscriptions__text-block";
+    block.append(
+      createElement("strong", (label) => {
+        label.textContent = primary;
+      }),
+    );
+    if (secondary) {
+      block.append(
+        createElement("span", (meta) => {
+          meta.className = "section-muted platform-notifications-subscriptions__mono";
+          meta.textContent = secondary;
+        }),
+      );
+    }
+    if (extra) {
+      block.append(
+        createElement("span", (meta) => {
+          meta.className = "section-muted";
+          meta.textContent = extra;
+        }),
+      );
+    }
+  });
+}
+
+function createPlatformNotificationSubscriptionFlags(result: PlatformNotificationBrowserSubscriptionBrowseResult): HTMLElement {
+  return createElement("div", (flags) => {
+    flags.className = "platform-notifications-subscriptions__flags";
+    flags.append(
+      createPlatformChip(result.persistent === true ? "persistent" : result.persistent === false ? "non-persistent" : "persistent unknown"),
+      createPlatformChip(result.has_endpoint ? "endpoint" : "no endpoint", result.has_endpoint ? "success" : "warning"),
+    );
+    if (result.fallback_required === true) {
+      flags.append(createPlatformChip("fallback required", "warning"));
+    }
+    if (result.disabled_by_user === true) {
+      flags.append(createPlatformChip("disabled by user", "error"));
+    }
+    if (result.fallback_channels.length > 0) {
+      flags.append(createPlatformChip(`fallback ${result.fallback_channels.join(",")}`));
+    }
+  });
+}
+
+function createPlatformNotificationSubscriptionTable(results: PlatformNotificationBrowserSubscriptionBrowseResult[]): HTMLElement {
+  if (results.length === 0) {
+    return createElement("p", (message) => {
+      message.className = "section-muted platform-notifications-subscriptions__empty";
+      message.textContent = platformNotificationSubscriptionBrowseStatus === "done"
+        ? "No subscriptions matched the current filters."
+        : "Load subscriptions to populate the table.";
+    });
+  }
+
+  return createElement("div", (tableWrap) => {
+    tableWrap.className = "platform-notifications-subscriptions__table-wrap";
+    const table = createElement("table", (tableElement) => {
+      tableElement.className = "platform-notifications-subscriptions__table";
+      tableElement.append(
+        createElement("thead", (thead) => {
+          thead.innerHTML = `
+            <tr>
+              <th>Name</th>
+              <th>Status</th>
+              <th>Browser</th>
+              <th>Source</th>
+              <th>Last Seen</th>
+              <th>Flags</th>
+              <th>Action</th>
+            </tr>
+          `;
+        }),
+        createElement("tbody", (tbody) => {
+          for (const result of results) {
+            const linkDisplayName = asString(result.notification_link?.display_name);
+            const owner = result.display_name || linkDisplayName || result.user_email || result.user_id || "Unnamed browser";
+            const actionDisabled = !result.id || result.status !== "active" || !result.has_endpoint;
+            tbody.append(
+              createElement("tr", (row) => {
+                if (result.id === platformNotificationTestBrowserSubscriptionId) {
+                  row.className = "platform-notifications-subscriptions__row--selected";
+                }
+                row.append(
+                  createElement("td", (cell) => {
+                    cell.append(
+                      createPlatformNotificationSubscriptionTextBlock(
+                        owner,
+                        result.id,
+                        result.user_email || result.user_id || "",
+                      ),
+                    );
+                  }),
+                  createElement("td", (cell) => {
+                    cell.append(
+                      createElement("div", (statusList) => {
+                        statusList.className = "platform-notifications-subscriptions__status-list";
+                        statusList.append(
+                          createPlatformChip(result.status || "status unknown", getPlatformNotificationSubscriptionStatusTone(result.status)),
+                          createPlatformChip(result.permission || "permission unknown", getPlatformNotificationSubscriptionPermissionTone(result.permission)),
+                        );
+                        if (result.registration_status) {
+                          statusList.append(createPlatformChip(result.registration_status));
+                        }
+                      }),
+                    );
+                  }),
+                  createElement("td", (cell) => {
+                    cell.append(
+                      createPlatformNotificationSubscriptionTextBlock(
+                        result.browser_installation_id || "No browser installation",
+                        result.endpoint_hash_prefix ? `endpoint ${result.endpoint_hash_prefix}` : "",
+                      ),
+                    );
+                  }),
+                  createElement("td", (cell) => {
+                    cell.append(
+                      createPlatformNotificationSubscriptionTextBlock(
+                        result.source || "Unknown source",
+                        result.organization_id ? `org ${result.organization_id}` : "",
+                        result.app_id ? `app ${result.app_id}` : "",
+                      ),
+                    );
+                  }),
+                  createElement("td", (cell) => {
+                    cell.append(
+                      createPlatformNotificationSubscriptionTextBlock(
+                        formatPlatformNotificationDateTime(result.last_seen_at),
+                        result.date_updated ? `updated ${formatPlatformNotificationDateTime(result.date_updated)}` : "",
+                        result.expiration_time ? `expires ${formatPlatformNotificationDateTime(result.expiration_time)}` : "",
+                      ),
+                    );
+                  }),
+                  createElement("td", (cell) => {
+                    cell.append(createPlatformNotificationSubscriptionFlags(result));
+                  }),
+                  createElement("td", (cell) => {
+                    cell.append(
+                      createElement("button", (button) => {
+                        button.type = "button";
+                        button.className = "secondary platform-notifications-subscriptions__select";
+                        button.disabled = actionDisabled;
+                        button.title = actionDisabled
+                          ? "Only active subscriptions with an endpoint can be used for a browser push test."
+                          : "Use this subscription as the browser notification test target.";
+                        button.textContent = result.id === platformNotificationTestBrowserSubscriptionId ? "Selected" : "Use for test";
+                        button.addEventListener("click", () => {
+                          selectPlatformNotificationBrowserSubscription(result);
+                        });
+                      }),
+                    );
+                  }),
+                );
+              }),
+            );
+          }
+        }),
+      );
+    });
+    tableWrap.append(table);
+  });
+}
+
+function setPlatformNotificationBrowseControlValue(form: HTMLFormElement, name: string, value: string | number): void {
+  const control = form.elements.namedItem(name);
+  if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+    control.value = String(value);
+  }
+}
+
+function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
+  const app = getPlatformNotificationTestTargetApp();
+  const scope = getPlatformNotificationAppScope(app);
+  const filters = platformNotificationSubscriptionBrowseFilters;
+  const isLoading = platformNotificationSubscriptionBrowseStatus === "loading";
+  const previousOffset = Math.max(0, platformNotificationSubscriptionBrowseOffset - filters.limit);
+  const matchingLabel = platformNotificationSubscriptionBrowseStatus === "done"
+    ? `${formatPlatformNotificationMatchingCount(platformNotificationSubscriptionBrowseMatchingRecords, platformNotificationSubscriptionBrowseMatchingExact)} matching`
+    : "not loaded";
+
+  return createElement("article", (panel) => {
+    panel.className = "form-card platform-notifications-subscriptions";
+    panel.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap section-title-wrap--inline";
+        header.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Browser subscriptions";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = "Browse subscription records and rollups for the selected notification app.";
+              }),
+            );
+          }),
+          createElement("div", (chips) => {
+            chips.className = "inline-actions";
+            chips.append(
+              createPlatformChip(scope?.appId ? getPlatformNotificationTestTargetLabel(app) : "no app selected", scope?.appId ? "" : "pending"),
+              createPlatformChip(matchingLabel, platformNotificationSubscriptionBrowseStatus === "error" ? "error" : ""),
+              createPlatformChip(`${formatPlatformNotificationInteger(platformNotificationSubscriptionBrowseTotalRecords)} total`),
+            );
+            if (platformNotificationSubscriptionBrowseScanTruncated) {
+              chips.append(createPlatformChip("scan capped", "warning"));
+            }
+          }),
+        );
+      }),
+      createElement("form", (form) => {
+        form.className = "platform-notifications-subscriptions__form";
+        form.innerHTML = `
+          <input name="notification_app_id" type="hidden" />
+          <input name="notification_organization_id" type="hidden" />
+          <div class="platform-notifications-subscriptions__filters">
+            <label>
+              Search by
+              <select name="subscription_browse_field">
+                <option value="all">Any field</option>
+                <option value="id">Subscription ID</option>
+                <option value="browser_installation_id">Browser installation ID</option>
+                <option value="user_id">User ID</option>
+                <option value="email">Email</option>
+                <option value="name">Name</option>
+                <option value="source">Source</option>
+              </select>
+            </label>
+            <label>
+              Search
+              <input name="subscription_browse_query" type="search" autocomplete="off" placeholder="ID, browser, email, name, source" />
+            </label>
+            <label>
+              Name starts with
+              <input name="subscription_browse_name_prefix" type="text" maxlength="32" autocomplete="off" placeholder="A" />
+            </label>
+            <label>
+              Status
+              <select name="subscription_browse_status">
+                <option value="">All statuses</option>
+                <option value="active">Active</option>
+                <option value="disabled">Disabled</option>
+                <option value="missing_subscription">Missing subscription</option>
+                <option value="expired">Expired</option>
+                <option value="superseded">Superseded</option>
+                <option value="stale">Stale</option>
+                <option value="error">Error</option>
+              </select>
+            </label>
+            <label>
+              Permission
+              <select name="subscription_browse_permission">
+                <option value="">All permissions</option>
+                <option value="granted">Granted</option>
+                <option value="default">Ask/default</option>
+                <option value="denied">Denied</option>
+                <option value="unsupported">Unsupported</option>
+              </select>
+            </label>
+            <label>
+              Persistent link
+              <select name="subscription_browse_persistent">
+                <option value="any">Any</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+            <label>
+              Endpoint
+              <select name="subscription_browse_has_endpoint">
+                <option value="any">Any</option>
+                <option value="yes">Has endpoint</option>
+                <option value="no">Missing endpoint</option>
+              </select>
+            </label>
+            <label>
+              Date field
+              <select name="subscription_browse_date_field">
+                <option value="last_seen_at">Last seen</option>
+                <option value="date_created">Created</option>
+                <option value="date_updated">Updated</option>
+                <option value="expiration_time">Expiration</option>
+              </select>
+            </label>
+            <label>
+              Date range
+              <select name="subscription_browse_date_preset">
+                <option value="all">All time</option>
+                <option value="last_hour">Last hour</option>
+                <option value="last_24_hours">Last 24 hours</option>
+                <option value="today">Today</option>
+                <option value="this_week">This week</option>
+                <option value="last_7_days">Last 7 days</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <label data-subscription-custom-date>
+              From
+              <input name="subscription_browse_date_start" type="datetime-local" />
+            </label>
+            <label data-subscription-custom-date>
+              To
+              <input name="subscription_browse_date_end" type="datetime-local" />
+            </label>
+            <label>
+              Bucket
+              <select name="subscription_browse_bucket">
+                <option value="hour">Hour</option>
+                <option value="day">Day</option>
+                <option value="week">Week</option>
+              </select>
+            </label>
+            <label>
+              Page size
+              <input name="subscription_browse_limit" type="number" min="1" max="250" step="1" />
+            </label>
+            <label>
+              Scan limit
+              <input name="subscription_browse_scan_limit" type="number" min="1" max="20000" step="100" />
+            </label>
+          </div>
+          <div class="inline-actions form-actions platform-notifications-subscriptions__actions">
+            <button type="submit" data-subscription-browse-load>Load</button>
+            <button type="button" class="secondary" data-subscription-browse-prev>Previous</button>
+            <button type="button" class="secondary" data-subscription-browse-next>Next</button>
+            <button type="button" class="secondary" data-subscription-browse-reset>Reset filters</button>
+          </div>
+        `;
+        setPlatformNotificationBrowseControlValue(form, "notification_app_id", scope?.appId || app?.id || platformNotificationTargetAppId || "");
+        setPlatformNotificationBrowseControlValue(form, "notification_organization_id", scope?.organizationId || getPlatformNotificationSelectedOrganizationId() || "");
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_field", filters.field);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_query", filters.query);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_name_prefix", filters.namePrefix);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_status", filters.status);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_permission", filters.permission);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_persistent", filters.persistent);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_has_endpoint", filters.hasEndpoint);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_date_field", filters.dateField);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_date_preset", filters.datePreset);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_date_start", filters.dateStart);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_date_end", filters.dateEnd);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_bucket", filters.bucket);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_limit", filters.limit);
+        setPlatformNotificationBrowseControlValue(form, "subscription_browse_scan_limit", filters.scanLimit);
+
+        const syncCustomDateFields = () => {
+          const nextFilters = readPlatformNotificationSubscriptionBrowseFilters(form);
+          const isCustom = nextFilters.datePreset === "custom";
+          form.querySelectorAll<HTMLInputElement>("[data-subscription-custom-date] input").forEach((input) => {
+            input.disabled = !isCustom;
+          });
+        };
+        syncCustomDateFields();
+
+        form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[name^='subscription_browse_'], select[name^='subscription_browse_']").forEach((control) => {
+          const eventName = control instanceof HTMLInputElement && control.type !== "checkbox" ? "input" : "change";
+          control.addEventListener(eventName, () => {
+            platformNotificationSubscriptionBrowseFilters = readPlatformNotificationSubscriptionBrowseFilters(form);
+            if (control.name === "subscription_browse_date_preset") {
+              syncCustomDateFields();
+            }
+          });
+        });
+
+        const loadButton = form.querySelector<HTMLButtonElement>("[data-subscription-browse-load]");
+        if (loadButton) {
+          loadButton.disabled = !scope?.organizationId || isLoading;
+          loadButton.textContent = isLoading ? "Loading..." : "Load";
+        }
+        const previousButton = form.querySelector<HTMLButtonElement>("[data-subscription-browse-prev]");
+        if (previousButton) {
+          previousButton.disabled = !scope?.organizationId || isLoading || platformNotificationSubscriptionBrowseOffset <= 0;
+          previousButton.addEventListener("click", () => {
+            void loadPlatformNotificationSubscriptionBrowser(form, previousOffset);
+          });
+        }
+        const nextButton = form.querySelector<HTMLButtonElement>("[data-subscription-browse-next]");
+        if (nextButton) {
+          nextButton.disabled = !scope?.organizationId || isLoading || platformNotificationSubscriptionBrowseNextOffset === null;
+          nextButton.addEventListener("click", () => {
+            if (platformNotificationSubscriptionBrowseNextOffset !== null) {
+              void loadPlatformNotificationSubscriptionBrowser(form, platformNotificationSubscriptionBrowseNextOffset);
+            }
+          });
+        }
+        const resetButton = form.querySelector<HTMLButtonElement>("[data-subscription-browse-reset]");
+        if (resetButton) {
+          resetButton.addEventListener("click", () => {
+            platformNotificationSubscriptionBrowseFilters = {
+              ...DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS,
+            };
+            clearPlatformNotificationSubscriptionBrowserState();
+            render();
+          });
+        }
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          void loadPlatformNotificationSubscriptionBrowser(form, 0);
+        });
+      }),
+      createElement("p", (message) => {
+        message.className = platformNotificationSubscriptionBrowseStatus === "error"
+          ? "section-muted organization-error platform-notifications-subscriptions__message"
+          : "section-muted platform-notifications-subscriptions__message";
+        message.textContent = platformNotificationSubscriptionBrowseMessage;
+      }),
+    );
+
+    if (isLoading) {
+      panel.append(createLoadingIndicator("Loading browser subscriptions..."));
+    }
+    if (platformNotificationSubscriptionBrowseStats) {
+      panel.append(createPlatformNotificationSubscriptionStatsView(platformNotificationSubscriptionBrowseStats));
+    }
+    panel.append(createPlatformNotificationSubscriptionTable(platformNotificationSubscriptionBrowseResults));
+  });
+}
+
 function createPlatformNotificationsPage(): HTMLElement {
   ensurePlatformNotificationTargetAppFallback();
   const sortedApps = [...platformApps].sort((left, right) => {
@@ -13186,6 +14241,7 @@ function createPlatformNotificationsPage(): HTMLElement {
 
     section.append(
       createPlatformNotificationTargetPanel(sortedApps, targetApp),
+      createPlatformNotificationSubscriptionBrowserPanel(),
       createPlatformNotificationTestPanel(),
     );
   });

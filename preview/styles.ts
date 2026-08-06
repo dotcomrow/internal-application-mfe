@@ -1993,6 +1993,101 @@ button:disabled {
   font-size: 0.76rem;
   overflow-wrap: anywhere;
 }
+.platform-notifications-subscriptions {
+  display: grid;
+  gap: 0.7rem;
+}
+.platform-notifications-subscriptions__form {
+  display: grid;
+  gap: 0.6rem;
+}
+.platform-notifications-subscriptions__filters {
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+}
+.platform-notifications-subscriptions__filters input:disabled,
+.platform-notifications-subscriptions__filters select:disabled {
+  opacity: 0.55;
+}
+.platform-notifications-subscriptions__actions {
+  align-items: center;
+}
+.platform-notifications-subscriptions__message,
+.platform-notifications-subscriptions__empty {
+  margin: 0;
+}
+.platform-notifications-subscriptions__stats {
+  display: grid;
+  gap: 0.55rem;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+}
+.platform-notifications-subscriptions__metric {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.platform-notifications-subscriptions__metric--success {
+  border-color: color-mix(in srgb, var(--app-success), var(--app-border) 42%);
+}
+.platform-notifications-subscriptions__metric--warning {
+  border-color: color-mix(in srgb, var(--app-warning), var(--app-border) 35%);
+}
+.platform-notifications-subscriptions__metric--error {
+  border-color: color-mix(in srgb, var(--app-error), var(--app-border) 30%);
+}
+.platform-notifications-subscriptions__table-wrap {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.platform-notifications-subscriptions__table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.platform-notifications-subscriptions__table th,
+.platform-notifications-subscriptions__table td {
+  border-bottom: 1px solid var(--app-border);
+  padding: 0.55rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+.platform-notifications-subscriptions__table th {
+  color: var(--app-muted);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.platform-notifications-subscriptions__table tr:last-child td {
+  border-bottom: 0;
+}
+.platform-notifications-subscriptions__row--selected {
+  background: color-mix(in srgb, var(--app-brand), transparent 92%);
+}
+.platform-notifications-subscriptions__text-block {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.platform-notifications-subscriptions__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 0.72rem;
+}
+.platform-notifications-subscriptions__flags,
+.platform-notifications-subscriptions__status-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.platform-notifications-subscriptions__select {
+  white-space: nowrap;
+}
 .organization-management-grid {
   display: grid;
   gap: 0.75rem;

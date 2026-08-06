@@ -83,6 +83,8 @@
       "notificationServiceWorkerPath": "",
       "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
       "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
+      "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
+      "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
       "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
       "notificationFallbackChannels": ["email", "sms"]
     }
@@ -505,6 +507,8 @@
             "notificationServiceWorkerPath": "",
             "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
             "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
+            "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
+            "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
             "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
             "notificationFallbackChannels": ["email", "sms"]
           },
@@ -585,6 +589,16 @@
               "type": "string",
               "title": "Browser Push Subscription Search Action",
               "default": "gravitee_platform_notification_api_searchbrowsersubscriptions"
+            },
+            "notificationBrowserSubscriptionBrowseActionName": {
+              "type": "string",
+              "title": "Browser Push Subscription Browse Action",
+              "default": "gravitee_platform_notification_api_browsebrowsersubscriptions"
+            },
+            "notificationBrowserSubscriptionStatsActionName": {
+              "type": "string",
+              "title": "Browser Push Subscription Stats Action",
+              "default": "gravitee_platform_notification_api_getbrowsersubscriptionstats"
             },
             "notificationQueueActionName": {
               "type": "string",
