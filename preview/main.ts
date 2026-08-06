@@ -846,6 +846,9 @@ type PlatformNotificationSubscriptionDateField = "last_seen_at" | "date_created"
 type PlatformNotificationSubscriptionDatePreset = "all" | "last_hour" | "last_24_hours" | "today" | "this_week" | "last_7_days" | "custom";
 type PlatformNotificationSubscriptionBooleanFilter = "any" | "yes" | "no";
 type PlatformNotificationSubscriptionDateBucket = "hour" | "day" | "week";
+type PlatformNotificationTemplateStatus = "draft" | "published" | "active" | "archived";
+type PlatformNotificationTemplateLoadStatus = "idle" | "loading" | "ready" | "saving" | "error";
+type PlatformNotificationTemplateFormMode = "existing" | "new";
 
 interface PlatformNotificationBrowserSubscriptionSearchResult {
   id: string;
@@ -929,6 +932,30 @@ interface PlatformNotificationSubscriptionBrowseResponse {
   scanned_records: number;
   scan_limit: number;
   scan_truncated: boolean;
+}
+
+interface PlatformNotificationTemplateRecord {
+  id: string;
+  notification_key: string;
+  name: string;
+  description: string;
+  status: PlatformNotificationTemplateStatus;
+  locale: string;
+  channels_json: string[];
+  required_parameters_json: unknown[] | Record<string, unknown>;
+  sample_parameters_json: Record<string, unknown>;
+  subject_template: string;
+  title_template: string;
+  body_template: string;
+  text_template: string;
+  html_template: string;
+  data_template_json: Record<string, unknown>;
+  options_template_json: Record<string, unknown>;
+  assets_json: unknown[] | Record<string, unknown>;
+  stylesheets_json: unknown[] | Record<string, unknown>;
+  metadata_json: Record<string, unknown>;
+  date_created: string;
+  date_updated: string | null;
 }
 
 interface OperationsState {
@@ -1095,6 +1122,15 @@ const PLATFORM_DIRECTUS_ACTIONS = {
   readOperations: "gravitee_directus_api_readitemsplatformappoperations",
   createOperation: "gravitee_directus_api_createitemsplatformappoperations",
   readOperationSteps: "gravitee_directus_api_readitemsplatformappoperationsteps",
+  readBrowserSubscriptions: "gravitee_directus_api_readitemsplatformnotificationbrowsersubscriptions",
+  readNotificationTemplates: "gravitee_directus_api_readitemsplatformnotificationtemplates",
+  createNotificationTemplate: "gravitee_directus_api_createitemsplatformnotificationtemplates",
+  updateNotificationTemplate: "gravitee_directus_api_updatesingleitemsplatformnotificationtemplates",
+  deleteNotificationTemplate: "gravitee_directus_api_deletesingleitemsplatformnotificationtemplates",
+  readNotificationTemplateAssets: "gravitee_directus_api_readitemsplatformnotificationtemplateassets",
+  createNotificationTemplateAsset: "gravitee_directus_api_createitemsplatformnotificationtemplateassets",
+  updateNotificationTemplateAsset: "gravitee_directus_api_updatesingleitemsplatformnotificationtemplateassets",
+  deleteNotificationTemplateAsset: "gravitee_directus_api_deletesingleitemsplatformnotificationtemplateassets",
 } as const;
 const PLATFORM_DEPLOY_ACTIONS = {
   queueDeploy: "gravitee_platform_deploy_api_queuedeploy",
@@ -1110,6 +1146,7 @@ const PLATFORM_NOTIFICATION_ACTIONS = {
   getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
   queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
+const PLATFORM_NOTIFICATION_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
@@ -2791,7 +2828,7 @@ const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotific
   dateEnd: "",
   bucket: "hour",
   limit: 50,
-  scanLimit: 5000,
+  scanLimit: 500,
 };
 let platformNotificationTestStatus: PlatformNotificationTestStatus = "idle";
 let platformNotificationTestMessage = "Check this browser before sending a test notification.";
@@ -2823,6 +2860,12 @@ let platformNotificationSubscriptionBrowseTotalRecords = 0;
 let platformNotificationSubscriptionBrowseMatchingRecords = 0;
 let platformNotificationSubscriptionBrowseMatchingExact = true;
 let platformNotificationSubscriptionBrowseScanTruncated = false;
+let platformNotificationTemplates: PlatformNotificationTemplateRecord[] = [];
+let platformNotificationTemplatesLoaded = false;
+let platformNotificationTemplatesStatus: PlatformNotificationTemplateLoadStatus = "idle";
+let platformNotificationTemplatesMessage = "Load notification templates to review Directus-backed content.";
+let platformNotificationTemplateFormMode: PlatformNotificationTemplateFormMode = "existing";
+let selectedPlatformNotificationTemplateId: string | null = null;
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -8183,6 +8226,9 @@ function maybeLoadDataForActiveView(view: ViewId): void {
 
   if (view === "deployments" || view === "notifications") {
     const notificationOrganizationsLoaded = view !== "notifications" || getPlatformOrganizationOptions().length > 0;
+    if (view === "notifications" && !platformNotificationTemplatesLoaded && platformNotificationTemplatesStatus !== "loading") {
+      void loadPlatformNotificationTemplates();
+    }
     if (!platformManagementLoading && (!platformManagementLoaded || !notificationOrganizationsLoaded)) {
       void loadPlatformManagement(platformManagementLoaded);
     } else if (view === "notifications") {
@@ -8619,6 +8665,9 @@ const PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS = [
   "platform_apps",
   "platform_app_operations",
   "platform_app_operation_steps",
+  "platform_notification_browser_subscriptions",
+  "platform_notification_templates",
+  "platform_notification_template_assets",
 ];
 const PLATFORM_MANAGEMENT_STATUS_POLL_MS = 5_000;
 
@@ -8718,6 +8767,51 @@ const PLATFORM_OPERATION_STEP_DIRECTUS_FIELDS = [
   "started_at",
   "finished_at",
   "duration_ms",
+  "date_created",
+  "date_updated",
+].join(",");
+
+const PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS = [
+  "id",
+  "source",
+  "browser_installation_id",
+  "endpoint_hash",
+  "expiration_time",
+  "user_id",
+  "user_email",
+  "organization_id",
+  "app_id",
+  "permission",
+  "capabilities_json",
+  "fallback_channels_json",
+  "user_agent",
+  "metadata_json",
+  "status",
+  "last_seen_at",
+  "date_created",
+  "date_updated",
+].join(",");
+
+const PLATFORM_NOTIFICATION_TEMPLATE_DIRECTUS_FIELDS = [
+  "id",
+  "notification_key",
+  "name",
+  "description",
+  "status",
+  "locale",
+  "channels_json",
+  "required_parameters_json",
+  "sample_parameters_json",
+  "subject_template",
+  "title_template",
+  "body_template",
+  "text_template",
+  "html_template",
+  "data_template_json",
+  "options_template_json",
+  "assets_json",
+  "stylesheets_json",
+  "metadata_json",
   "date_created",
   "date_updated",
 ].join(",");
@@ -9010,6 +9104,112 @@ function normalizePlatformOperationStep(raw: unknown): PlatformAppOperationStep 
   };
 }
 
+function normalizePlatformNotificationTemplateStatus(value: unknown): PlatformNotificationTemplateStatus {
+  const normalized = asString(value, "draft").toLowerCase();
+  if (normalized === "published" || normalized === "active" || normalized === "archived") {
+    return normalized;
+  }
+  return "draft";
+}
+
+function normalizeTemplateJsonValue(value: unknown, fallback: unknown[] | Record<string, unknown>): unknown[] | Record<string, unknown> {
+  let current = value;
+  if (typeof current === "string") {
+    const parsed = parseJsonPayload(current);
+    current = parsed === null ? fallback : parsed;
+  }
+  if (Array.isArray(current)) {
+    return current;
+  }
+  const record = asRecord(current);
+  return record ?? fallback;
+}
+
+function normalizeTemplateJsonObject(value: unknown): Record<string, unknown> {
+  return asRecord(normalizeTemplateJsonValue(value, {})) ?? {};
+}
+
+function normalizeTemplateJsonArrayOrObject(value: unknown, fallback: unknown[] | Record<string, unknown> = []): unknown[] | Record<string, unknown> {
+  return normalizeTemplateJsonValue(value, fallback);
+}
+
+function normalizeTemplateStringArray(value: unknown): string[] {
+  const normalized = normalizeTemplateJsonValue(value, []);
+  return dedupePreserveOrder(asStringList(normalized));
+}
+
+function normalizePlatformNotificationTemplateRecord(raw: unknown): PlatformNotificationTemplateRecord {
+  const source = asRecord(raw) ?? {};
+  const notificationKey = asString(source.notification_key);
+  return {
+    id: asString(source.id),
+    notification_key: notificationKey,
+    name: asString(source.name, notificationKey || "Notification template"),
+    description: asString(source.description),
+    status: normalizePlatformNotificationTemplateStatus(source.status),
+    locale: asString(source.locale, "en"),
+    channels_json: normalizeTemplateStringArray(source.channels_json),
+    required_parameters_json: normalizeTemplateJsonArrayOrObject(source.required_parameters_json, []),
+    sample_parameters_json: normalizeTemplateJsonObject(source.sample_parameters_json),
+    subject_template: asString(source.subject_template),
+    title_template: asString(source.title_template),
+    body_template: asString(source.body_template),
+    text_template: asString(source.text_template),
+    html_template: asString(source.html_template),
+    data_template_json: normalizeTemplateJsonObject(source.data_template_json),
+    options_template_json: normalizeTemplateJsonObject(source.options_template_json),
+    assets_json: normalizeTemplateJsonArrayOrObject(source.assets_json, []),
+    stylesheets_json: normalizeTemplateJsonArrayOrObject(source.stylesheets_json, []),
+    metadata_json: normalizeTemplateJsonObject(source.metadata_json),
+    date_created: asString(source.date_created, nowStamp()),
+    date_updated: asString(source.date_updated) || null,
+  };
+}
+
+function getDefaultPlatformNotificationTemplateDraft(): PlatformNotificationTemplateRecord {
+  return {
+    id: "",
+    notification_key: "platform.deploy.operation-step",
+    name: "Platform deployment step",
+    description: "",
+    status: "draft",
+    locale: "en",
+    channels_json: ["browser_push", "email", "sms"],
+    required_parameters_json: ["operation_id", "operation_type", "step_label", "status", "message"],
+    sample_parameters_json: {
+      operation_id: "sample-operation-id",
+      operation_type: "redeploy",
+      step_key: "deploy",
+      step_label: "Deploy application",
+      status: "succeeded",
+      message: "Deploy application completed.",
+    },
+    subject_template: "Platform {{operation_type}}: {{step_label}} {{status}}",
+    title_template: "Platform {{operation_type}}: {{step_label}} {{status}}",
+    body_template: "{{message}}",
+    text_template: "{{message}}",
+    html_template: "",
+    data_template_json: {
+      operation_id: "{{operation_id}}",
+      operation_type: "{{operation_type}}",
+      app_id: "{{app_id}}",
+      step_key: "{{step_key}}",
+      status: "{{status}}",
+    },
+    options_template_json: {
+      tag: "platform-deploy-{{operation_id}}-{{step_key}}-{{status}}",
+      ttl_seconds: 3600,
+      urgency: "normal",
+      renotify: true,
+    },
+    assets_json: [],
+    stylesheets_json: [],
+    metadata_json: {},
+    date_created: nowStamp(),
+    date_updated: null,
+  };
+}
+
 function isPlatformDeploymentBusy(status: PlatformDeploymentStatus): boolean {
   return status === "queued" || status === "deploying" || status === "destroying";
 }
@@ -9228,6 +9428,237 @@ async function loadPlatformManagement(force = false): Promise<void> {
     platformManagementLoading = false;
     render();
     ensurePlatformManagementStatusPoll();
+  }
+}
+
+function sortPlatformNotificationTemplates(templates: PlatformNotificationTemplateRecord[]): PlatformNotificationTemplateRecord[] {
+  return [...templates].sort((left, right) => {
+    const keyCompare = left.notification_key.localeCompare(right.notification_key);
+    if (keyCompare !== 0) {
+      return keyCompare;
+    }
+    const localeCompare = left.locale.localeCompare(right.locale);
+    if (localeCompare !== 0) {
+      return localeCompare;
+    }
+    return left.status.localeCompare(right.status);
+  });
+}
+
+function ensurePlatformNotificationTemplateSelection(): void {
+  if (platformNotificationTemplateFormMode === "new") {
+    return;
+  }
+  if (selectedPlatformNotificationTemplateId && platformNotificationTemplates.some((template) => template.id === selectedPlatformNotificationTemplateId)) {
+    return;
+  }
+  selectedPlatformNotificationTemplateId = platformNotificationTemplates[0]?.id ?? null;
+  if (!selectedPlatformNotificationTemplateId) {
+    platformNotificationTemplateFormMode = "new";
+  }
+}
+
+function getSelectedPlatformNotificationTemplate(): PlatformNotificationTemplateRecord | null {
+  if (platformNotificationTemplateFormMode === "new") {
+    return null;
+  }
+  ensurePlatformNotificationTemplateSelection();
+  return platformNotificationTemplates.find((template) => template.id === selectedPlatformNotificationTemplateId) ?? null;
+}
+
+function getEditingPlatformNotificationTemplate(): PlatformNotificationTemplateRecord {
+  return getSelectedPlatformNotificationTemplate() ?? getDefaultPlatformNotificationTemplateDraft();
+}
+
+async function loadPlatformNotificationTemplates(force = false): Promise<void> {
+  if (platformNotificationTemplatesStatus === "loading" || (platformNotificationTemplatesStatus === "saving" && !force)) {
+    return;
+  }
+  if (platformNotificationTemplatesLoaded && !force) {
+    ensurePlatformNotificationTemplateSelection();
+    return;
+  }
+
+  platformNotificationTemplatesStatus = "loading";
+  platformNotificationTemplatesMessage = "Loading notification templates from Directus...";
+  render();
+
+  try {
+    const payload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readNotificationTemplates, {
+      query: {
+        fields: PLATFORM_NOTIFICATION_TEMPLATE_DIRECTUS_FIELDS,
+        sort: "notification_key,locale,-date_updated,-date_created",
+        limit: 200,
+      },
+    });
+    platformNotificationTemplates = sortPlatformNotificationTemplates(
+      platformDirectusArray(payload).map(normalizePlatformNotificationTemplateRecord),
+    );
+    platformNotificationTemplatesLoaded = true;
+    platformNotificationTemplatesStatus = "ready";
+    platformNotificationTemplateFormMode = platformNotificationTemplates.length ? platformNotificationTemplateFormMode : "new";
+    ensurePlatformNotificationTemplateSelection();
+    platformNotificationTemplatesMessage = platformNotificationTemplates.length
+      ? `Loaded ${platformNotificationTemplates.length} notification template(s).`
+      : "No notification templates were returned from Directus.";
+  } catch (error) {
+    platformNotificationTemplatesStatus = "error";
+    platformNotificationTemplatesLoaded = false;
+    platformNotificationTemplatesMessage = formatPlatformManagementError(error, "Unable to load notification templates.");
+  } finally {
+    render();
+  }
+}
+
+function stringifyTemplateJson(value: unknown[] | Record<string, unknown>): string {
+  return JSON.stringify(value, null, 2);
+}
+
+function parsePlatformNotificationTemplateJsonField(
+  raw: string,
+  field: string,
+  expected: "array" | "object" | "array-or-object",
+): unknown[] | Record<string, unknown> {
+  const trimmed = raw.trim();
+  const fallback = expected === "array" ? [] : {};
+  if (!trimmed) {
+    return fallback;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed) as unknown;
+  } catch {
+    throw new Error(`${field} must be valid JSON.`);
+  }
+  const isArray = Array.isArray(parsed);
+  const isObject = Boolean(asRecord(parsed));
+  if (expected === "array" && !isArray) {
+    throw new Error(`${field} must be a JSON array.`);
+  }
+  if (expected === "object" && !isObject) {
+    throw new Error(`${field} must be a JSON object.`);
+  }
+  if (expected === "array-or-object" && !isArray && !isObject) {
+    throw new Error(`${field} must be a JSON array or object.`);
+  }
+  return parsed as unknown[] | Record<string, unknown>;
+}
+
+function parsePlatformNotificationTemplateObjectField(raw: string, field: string): Record<string, unknown> {
+  return parsePlatformNotificationTemplateJsonField(raw, field, "object") as Record<string, unknown>;
+}
+
+function parsePlatformNotificationTemplateArrayField(raw: string, field: string): unknown[] {
+  return parsePlatformNotificationTemplateJsonField(raw, field, "array") as unknown[];
+}
+
+function parsePlatformNotificationTemplateStringArrayField(raw: string, field: string): string[] {
+  return dedupePreserveOrder(
+    parsePlatformNotificationTemplateArrayField(raw, field)
+      .map((entry) => asString(entry))
+      .filter(Boolean),
+  );
+}
+
+function buildPlatformNotificationTemplatePayload(form: HTMLFormElement): Record<string, unknown> {
+  const notificationKey = getValue(form, "notification_key");
+  if (!notificationKey) {
+    throw new Error("notification_key is required.");
+  }
+  const name = getValue(form, "name") || notificationKey;
+  return {
+    notification_key: notificationKey,
+    name,
+    description: getValue(form, "description"),
+    status: normalizePlatformNotificationTemplateStatus(getValue(form, "status")),
+    locale: getValue(form, "locale") || "en",
+    channels_json: parsePlatformNotificationTemplateStringArrayField(getValue(form, "channels_json"), "channels_json"),
+    required_parameters_json: parsePlatformNotificationTemplateJsonField(
+      getValue(form, "required_parameters_json"),
+      "required_parameters_json",
+      "array-or-object",
+    ),
+    sample_parameters_json: parsePlatformNotificationTemplateObjectField(getValue(form, "sample_parameters_json"), "sample_parameters_json"),
+    subject_template: getValue(form, "subject_template"),
+    title_template: getValue(form, "title_template"),
+    body_template: getValue(form, "body_template"),
+    text_template: getValue(form, "text_template"),
+    html_template: getValue(form, "html_template"),
+    data_template_json: parsePlatformNotificationTemplateObjectField(getValue(form, "data_template_json"), "data_template_json"),
+    options_template_json: parsePlatformNotificationTemplateObjectField(getValue(form, "options_template_json"), "options_template_json"),
+    assets_json: parsePlatformNotificationTemplateJsonField(getValue(form, "assets_json"), "assets_json", "array-or-object"),
+    stylesheets_json: parsePlatformNotificationTemplateJsonField(getValue(form, "stylesheets_json"), "stylesheets_json", "array-or-object"),
+    metadata_json: parsePlatformNotificationTemplateObjectField(getValue(form, "metadata_json"), "metadata_json"),
+  };
+}
+
+async function savePlatformNotificationTemplateFromForm(form: HTMLFormElement): Promise<void> {
+  if (platformNotificationTemplatesStatus === "saving") {
+    return;
+  }
+  const existing = getSelectedPlatformNotificationTemplate();
+  platformNotificationTemplatesStatus = "saving";
+  platformNotificationTemplatesMessage = existing?.id ? "Updating notification template..." : "Creating notification template...";
+  render();
+
+  try {
+    const payload = buildPlatformNotificationTemplatePayload(form);
+    let savedId = existing?.id ?? "";
+    if (existing?.id) {
+      const response = await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateNotificationTemplate, {
+        path: { id: existing.id },
+        body: payload,
+      });
+      const saved = asRecord(platformDirectusItem(response));
+      savedId = asString(saved?.id, existing.id);
+      setToast(`Updated notification template ${asString(payload.notification_key)}.`, "success");
+    } else {
+      const id = createUuid();
+      const response = await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.createNotificationTemplate, {
+        body: { id, ...payload },
+      });
+      const saved = asRecord(platformDirectusItem(response));
+      savedId = asString(saved?.id, id);
+      setToast(`Created notification template ${asString(payload.notification_key)}.`, "success");
+    }
+    platformNotificationTemplateFormMode = "existing";
+    selectedPlatformNotificationTemplateId = savedId;
+    await loadPlatformNotificationTemplates(true);
+    if (savedId && platformNotificationTemplates.some((template) => template.id === savedId)) {
+      selectedPlatformNotificationTemplateId = savedId;
+    }
+    ensurePlatformNotificationTemplateSelection();
+    platformNotificationTemplatesStatus = "ready";
+  } catch (error) {
+    platformNotificationTemplatesStatus = "error";
+    platformNotificationTemplatesMessage = formatPlatformManagementError(error, "Unable to save notification template.");
+    setToast(platformNotificationTemplatesMessage, "error");
+    render();
+  }
+}
+
+async function archiveSelectedPlatformNotificationTemplate(): Promise<void> {
+  const existing = getSelectedPlatformNotificationTemplate();
+  if (!existing?.id || platformNotificationTemplatesStatus === "saving") {
+    return;
+  }
+  platformNotificationTemplatesStatus = "saving";
+  platformNotificationTemplatesMessage = `Archiving ${existing.notification_key}...`;
+  render();
+
+  try {
+    await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.updateNotificationTemplate, {
+      path: { id: existing.id },
+      body: { status: "archived" },
+    });
+    setToast(`Archived notification template ${existing.notification_key}.`, "success");
+    await loadPlatformNotificationTemplates(true);
+    platformNotificationTemplatesStatus = "ready";
+  } catch (error) {
+    platformNotificationTemplatesStatus = "error";
+    platformNotificationTemplatesMessage = formatPlatformManagementError(error, "Unable to archive notification template.");
+    setToast(platformNotificationTemplatesMessage, "error");
+    render();
   }
 }
 
@@ -10069,6 +10500,34 @@ function normalizePlatformNotificationSubscriptionDateBucket(value: unknown): Pl
   return "hour";
 }
 
+function platformDirectusRelationId(value: unknown): string {
+  const relation = asRecord(value);
+  return relation ? asString(relation.id) : asString(value);
+}
+
+function platformNotificationSubscriptionMetadata(value: unknown): Record<string, unknown> {
+  return asRecord(asRecord(value)?.metadata_json) ?? {};
+}
+
+function platformNotificationSubscriptionCapabilities(value: unknown): Record<string, unknown> {
+  return asRecord(asRecord(value)?.capabilities_json) ?? {};
+}
+
+function platformNotificationSubscriptionLink(value: unknown): Record<string, unknown> | null {
+  const source = asRecord(value);
+  const direct = asRecord(source?.notification_link);
+  if (direct) {
+    return direct;
+  }
+  return asRecord(platformNotificationSubscriptionMetadata(value).notification_link);
+}
+
+function platformNotificationSubscriptionDisplayName(value: unknown): string {
+  const source = asRecord(value);
+  const link = platformNotificationSubscriptionLink(value);
+  return asString(source?.display_name) || asString(link?.display_name);
+}
+
 function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unknown): PlatformNotificationBrowserSubscriptionSearchResult | null {
   const source = asRecord(value);
   const id = asString(source?.id);
@@ -10080,9 +10539,9 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
     browser_installation_id: asString(source.browser_installation_id),
     user_id: asString(source.user_id),
     user_email: asString(source.user_email),
-    display_name: asString(source.display_name),
-    organization_id: asString(source.organization_id),
-    app_id: asString(source.app_id),
+    display_name: platformNotificationSubscriptionDisplayName(source),
+    organization_id: platformDirectusRelationId(source.organization_id),
+    app_id: platformDirectusRelationId(source.app_id),
     status: asString(source.status),
     permission: asString(source.permission),
     last_seen_at: asString(source.last_seen_at),
@@ -10097,22 +10556,24 @@ function normalizePlatformNotificationBrowserSubscriptionBrowseResult(value: unk
   if (!base || !source) {
     return null;
   }
-  const fallbackChannels = asStringList(source.fallback_channels);
-  const notificationLink = asRecord(source.notification_link);
+  const fallbackChannels = asStringList(source.fallback_channels ?? source.fallback_channels_json);
+  const notificationLink = platformNotificationSubscriptionLink(source);
+  const capabilities = platformNotificationSubscriptionCapabilities(source);
+  const endpointHash = asString(source.endpoint_hash);
   return {
     ...base,
     source: asString(source.source),
     user_agent: asString(source.user_agent),
-    has_endpoint: asBooleanValue(source.has_endpoint) ?? false,
-    endpoint_hash_prefix: asString(source.endpoint_hash_prefix),
+    has_endpoint: asBooleanValue(source.has_endpoint) ?? Boolean(endpointHash),
+    endpoint_hash_prefix: asString(source.endpoint_hash_prefix) || endpointHash.slice(0, 12),
     expiration_time: asString(source.expiration_time),
     fallback_channels: fallbackChannels,
-    persistent: asBooleanValue(source.persistent),
+    persistent: asBooleanValue(source.persistent) ?? asBooleanValue(notificationLink?.persistent),
     notification_link: notificationLink,
-    capability_reason: asString(source.capability_reason),
-    registration_status: asString(source.registration_status),
-    fallback_required: asBooleanValue(source.fallback_required),
-    disabled_by_user: asBooleanValue(source.disabled_by_user),
+    capability_reason: asString(source.capability_reason) || asString(capabilities.reason),
+    registration_status: asString(source.registration_status) || asString(capabilities.registration_status),
+    fallback_required: asBooleanValue(source.fallback_required) ?? asBooleanValue(capabilities.fallback_required),
+    disabled_by_user: asBooleanValue(source.disabled_by_user) ?? asBooleanValue(capabilities.disabled_by_user),
   };
 }
 
@@ -10184,6 +10645,172 @@ function normalizePlatformNotificationSubscriptionStats(payload: unknown): Platf
     },
     display_name_initial_counts: normalizeNumberRecord(source.display_name_initial_counts),
     date_buckets: normalizeNumberRecord(source.date_buckets),
+  };
+}
+
+function platformDirectusMeta(payload: unknown): Record<string, unknown> {
+  let current = payload;
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (typeof current === "string") {
+      const parsed = parseJsonPayload(current);
+      if (parsed === null) {
+        return {};
+      }
+      current = parsed;
+      continue;
+    }
+    const record = asRecord(current);
+    if (!record) {
+      return {};
+    }
+    const meta = asRecord(record.meta);
+    if (meta) {
+      return meta;
+    }
+    const next = record.body ?? record.response ?? record.result ?? record.payload;
+    if (next === undefined || next === null || next === current) {
+      return {};
+    }
+    current = next;
+  }
+  return {};
+}
+
+function platformDirectusMetaNumber(payload: unknown, keys: string[], fallback: number): number {
+  const meta = platformDirectusMeta(payload);
+  for (const key of keys) {
+    const value = meta[key];
+    const count = Math.floor(asNumberValue(value, Number.NaN));
+    if (Number.isFinite(count) && count >= 0) {
+      return count;
+    }
+  }
+  return fallback;
+}
+
+function platformNotificationSubscriptionDateValue(
+  result: PlatformNotificationBrowserSubscriptionBrowseResult,
+  field: PlatformNotificationSubscriptionDateField,
+): string {
+  if (field === "date_created") {
+    return result.date_created;
+  }
+  if (field === "date_updated") {
+    return result.date_updated;
+  }
+  if (field === "expiration_time") {
+    return result.expiration_time;
+  }
+  return result.last_seen_at;
+}
+
+function platformNotificationDateBucket(
+  value: string,
+  bucket: PlatformNotificationSubscriptionDateBucket,
+): string | null {
+  if (!value) {
+    return null;
+  }
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return null;
+  }
+  if (bucket === "hour") {
+    date.setUTCMinutes(0, 0, 0);
+    return date.toISOString();
+  }
+  if (bucket === "day") {
+    date.setUTCHours(0, 0, 0, 0);
+    return date.toISOString().slice(0, 10);
+  }
+  const day = date.getUTCDay();
+  const mondayOffset = day === 0 ? -6 : 1 - day;
+  date.setUTCDate(date.getUTCDate() + mondayOffset);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.toISOString().slice(0, 10);
+}
+
+function incrementPlatformNotificationCount(counts: Record<string, number>, key: string): void {
+  counts[key] = (counts[key] ?? 0) + 1;
+}
+
+function platformNotificationDisplayInitial(displayName: string): string {
+  const first = displayName.trim()[0]?.toUpperCase();
+  if (!first) {
+    return "(blank)";
+  }
+  return /^[A-Z0-9]$/.test(first) ? first : "#";
+}
+
+function buildPlatformNotificationSubscriptionStatsFromRecords(
+  records: PlatformNotificationBrowserSubscriptionBrowseResult[],
+  matchingRecords: number,
+  filters: PlatformNotificationSubscriptionBrowseFilters,
+): PlatformNotificationSubscriptionStats {
+  const uniqueDisplayNames = new Set<string>();
+  const uniqueBrowserInstallations = new Set<string>();
+  const uniqueUserIds = new Set<string>();
+  const uniqueUserEmails = new Set<string>();
+  const statusCounts: Record<string, number> = {};
+  const permissionCounts: Record<string, number> = {};
+  const sourceCounts: Record<string, number> = {};
+  const displayNameInitialCounts: Record<string, number> = {};
+  const dateBuckets: Record<string, number> = {};
+  const persistentCounts = { persistent: 0, non_persistent: 0, unknown: 0 };
+
+  for (const record of records) {
+    if (record.display_name) {
+      uniqueDisplayNames.add(record.display_name.toLowerCase());
+    }
+    if (record.browser_installation_id) {
+      uniqueBrowserInstallations.add(record.browser_installation_id);
+    }
+    if (record.user_id) {
+      uniqueUserIds.add(record.user_id);
+    }
+    if (record.user_email) {
+      uniqueUserEmails.add(record.user_email.toLowerCase());
+    }
+    incrementPlatformNotificationCount(statusCounts, record.status || "(blank)");
+    incrementPlatformNotificationCount(permissionCounts, record.permission || "(blank)");
+    incrementPlatformNotificationCount(sourceCounts, record.source || "(blank)");
+    incrementPlatformNotificationCount(displayNameInitialCounts, platformNotificationDisplayInitial(record.display_name));
+
+    if (record.persistent === true) {
+      persistentCounts.persistent += 1;
+    } else if (record.persistent === false) {
+      persistentCounts.non_persistent += 1;
+    } else {
+      persistentCounts.unknown += 1;
+    }
+
+    const bucketKey = platformNotificationDateBucket(
+      platformNotificationSubscriptionDateValue(record, filters.dateField),
+      filters.bucket,
+    );
+    if (bucketKey) {
+      incrementPlatformNotificationCount(dateBuckets, bucketKey);
+    }
+  }
+
+  const scanTruncated = matchingRecords > records.length;
+  return {
+    total_records: matchingRecords,
+    matching_records: matchingRecords,
+    matching_records_exact: !scanTruncated,
+    scanned_records: records.length,
+    scan_limit: filters.scanLimit,
+    scan_truncated: scanTruncated,
+    unique_display_names: uniqueDisplayNames.size,
+    unique_browser_installations: uniqueBrowserInstallations.size,
+    unique_user_ids: uniqueUserIds.size,
+    unique_user_emails: uniqueUserEmails.size,
+    status_counts: statusCounts,
+    permission_counts: permissionCounts,
+    source_counts: sourceCounts,
+    persistent_counts: persistentCounts,
+    display_name_initial_counts: displayNameInitialCounts,
+    date_buckets: dateBuckets,
   };
 }
 
@@ -10292,7 +10919,7 @@ function readPlatformNotificationSubscriptionBrowseFilters(form: HTMLFormElement
     dateEnd: readValue("subscription_browse_date_end"),
     bucket: normalizePlatformNotificationSubscriptionDateBucket(readValue("subscription_browse_bucket")),
     limit: Math.max(1, Math.min(250, asPositiveIntegerValue(readValue("subscription_browse_limit"), platformNotificationSubscriptionBrowseFilters.limit))),
-    scanLimit: Math.max(1, Math.min(20000, asPositiveIntegerValue(readValue("subscription_browse_scan_limit"), platformNotificationSubscriptionBrowseFilters.scanLimit))),
+    scanLimit: Math.max(250, Math.min(5000, asPositiveIntegerValue(readValue("subscription_browse_scan_limit"), platformNotificationSubscriptionBrowseFilters.scanLimit))),
   };
 }
 
@@ -10364,44 +10991,121 @@ function booleanFilterToPayload(value: PlatformNotificationSubscriptionBooleanFi
   return undefined;
 }
 
-function buildPlatformNotificationSubscriptionBrowseInput(
+function setPlatformNotificationDirectusFilter(
+  query: Record<string, unknown>,
+  path: string[],
+  operator: string,
+  value: unknown,
+): void {
+  query[`filter[${path.join("][")}][${operator}]`] = value;
+}
+
+function setPlatformNotificationDirectusOrFilter(
+  query: Record<string, unknown>,
+  index: number,
+  path: string[],
+  operator: string,
+  value: unknown,
+): void {
+  query[`filter[_or][${index}][${path.join("][")}][${operator}]`] = value;
+}
+
+function platformNotificationSubscriptionDirectusSearchPath(
+  field: PlatformNotificationSubscriptionBrowseField,
+): string[] | null {
+  if (field === "id") {
+    return ["id"];
+  }
+  if (field === "browser_installation_id") {
+    return ["browser_installation_id"];
+  }
+  if (field === "user_id") {
+    return ["user_id"];
+  }
+  if (field === "email") {
+    return ["user_email"];
+  }
+  if (field === "name") {
+    return ["metadata_json", "notification_link", "display_name"];
+  }
+  if (field === "source") {
+    return ["source"];
+  }
+  return null;
+}
+
+function platformNotificationSubscriptionDirectusSort(filters: PlatformNotificationSubscriptionBrowseFilters): string {
+  if (filters.dateField === "date_created") {
+    return "-date_created,-last_seen_at,-date_updated";
+  }
+  if (filters.dateField === "date_updated") {
+    return "-date_updated,-last_seen_at,-date_created";
+  }
+  if (filters.dateField === "expiration_time") {
+    return "-expiration_time,-last_seen_at,-date_updated";
+  }
+  return "-last_seen_at,-date_updated,-date_created";
+}
+
+function buildPlatformNotificationSubscriptionDirectusQuery(
   scope: { organizationId: string; appId: string },
   filters: PlatformNotificationSubscriptionBrowseFilters,
+  limit: number,
   offset: number,
 ): Record<string, unknown> {
   const dateRange = resolvePlatformNotificationBrowseDateRange(filters);
-  return stripEmptyPlatformValues({
-    query: filters.query || undefined,
-    field: filters.field,
-    name_prefix: filters.namePrefix || undefined,
-    organization_id: scope.organizationId,
-    app_id: scope.appId,
-    status: filters.status || undefined,
-    permission: filters.permission || undefined,
-    persistent: booleanFilterToPayload(filters.persistent),
-    has_endpoint: booleanFilterToPayload(filters.hasEndpoint),
-    date_field: filters.dateField,
-    date_start: dateRange.date_start,
-    date_end: dateRange.date_end,
-    sort: `${filters.dateField === "date_created" ? "created" : filters.dateField === "date_updated" ? "updated" : "last_seen_at"}_desc`,
-    limit: filters.limit,
+  const query: Record<string, unknown> = {
+    fields: PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS,
+    sort: platformNotificationSubscriptionDirectusSort(filters),
+    limit,
     offset,
-    scan_limit: filters.scanLimit,
-  });
-}
-
-function buildPlatformNotificationSubscriptionStatsInput(
-  scope: { organizationId: string; appId: string },
-  filters: PlatformNotificationSubscriptionBrowseFilters,
-): Record<string, unknown> {
-  const browseInput = buildPlatformNotificationSubscriptionBrowseInput(scope, filters, 0);
-  delete browseInput.limit;
-  delete browseInput.offset;
-  delete browseInput.sort;
-  return {
-    ...browseInput,
-    bucket: filters.bucket,
+    meta: "filter_count,total_count",
   };
+
+  setPlatformNotificationDirectusFilter(query, ["organization_id"], "_eq", scope.organizationId);
+  setPlatformNotificationDirectusFilter(query, ["app_id"], "_eq", scope.appId);
+  if (filters.status) {
+    setPlatformNotificationDirectusFilter(query, ["status"], "_eq", filters.status);
+  }
+  if (filters.permission) {
+    setPlatformNotificationDirectusFilter(query, ["permission"], "_eq", filters.permission);
+  }
+  if (filters.persistent !== "any") {
+    setPlatformNotificationDirectusFilter(query, ["metadata_json", "notification_link", "persistent"], "_eq", booleanFilterToPayload(filters.persistent));
+  }
+  if (filters.hasEndpoint === "yes") {
+    setPlatformNotificationDirectusFilter(query, ["endpoint_hash"], "_nnull", true);
+  } else if (filters.hasEndpoint === "no") {
+    setPlatformNotificationDirectusFilter(query, ["endpoint_hash"], "_null", true);
+  }
+  if (dateRange.date_start) {
+    setPlatformNotificationDirectusFilter(query, [filters.dateField], "_gte", dateRange.date_start);
+  }
+  if (dateRange.date_end) {
+    setPlatformNotificationDirectusFilter(query, [filters.dateField], "_lt", dateRange.date_end);
+  }
+
+  if (filters.query) {
+    const searchPath = platformNotificationSubscriptionDirectusSearchPath(filters.field);
+    if (searchPath) {
+      setPlatformNotificationDirectusFilter(query, searchPath, "_icontains", filters.query);
+    } else {
+      [
+        ["id"],
+        ["browser_installation_id"],
+        ["user_id"],
+        ["user_email"],
+        ["source"],
+        ["metadata_json", "notification_link", "display_name"],
+      ].forEach((path, index) => {
+        setPlatformNotificationDirectusOrFilter(query, index, path, "_icontains", filters.query);
+      });
+    }
+  } else if (filters.namePrefix && filters.field === "name") {
+    setPlatformNotificationDirectusFilter(query, ["metadata_json", "notification_link", "display_name"], "_starts_with", filters.namePrefix);
+  }
+
+  return stripEmptyPlatformValues(query);
 }
 
 async function loadPlatformNotificationSubscriptionBrowser(
@@ -10437,32 +11141,45 @@ async function loadPlatformNotificationSubscriptionBrowser(
   render();
 
   try {
-    const browseInput = buildPlatformNotificationSubscriptionBrowseInput(scope, filters, offset);
-    const statsInput = buildPlatformNotificationSubscriptionStatsInput(scope, filters);
     const [statsPayload, browsePayload] = await Promise.all([
-      requestPlatformAction<unknown>(
-        platformManagementConfig.notificationBrowserSubscriptionStatsActionName ||
-          PLATFORM_NOTIFICATION_ACTIONS.getBrowserSubscriptionStats,
-        { body: statsInput },
-      ),
-      requestPlatformAction<unknown>(
-        platformManagementConfig.notificationBrowserSubscriptionBrowseActionName ||
-          PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
-        { body: browseInput },
-      ),
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBrowserSubscriptions, {
+        query: buildPlatformNotificationSubscriptionDirectusQuery(scope, filters, filters.scanLimit, 0),
+      }),
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBrowserSubscriptions, {
+        query: buildPlatformNotificationSubscriptionDirectusQuery(scope, filters, filters.limit, offset),
+      }),
     ]);
-    const browse = normalizePlatformNotificationSubscriptionBrowseResponse(browsePayload);
-    platformNotificationSubscriptionBrowseStats = normalizePlatformNotificationSubscriptionStats(statsPayload);
-    platformNotificationSubscriptionBrowseResults = browse.browser_subscriptions;
-    platformNotificationSubscriptionBrowseOffset = browse.offset;
-    platformNotificationSubscriptionBrowseNextOffset = browse.next_offset;
-    platformNotificationSubscriptionBrowseTotalRecords = browse.total_records;
-    platformNotificationSubscriptionBrowseMatchingRecords = browse.matching_records;
-    platformNotificationSubscriptionBrowseMatchingExact = browse.matching_records_exact;
-    platformNotificationSubscriptionBrowseScanTruncated = browse.scan_truncated || Boolean(platformNotificationSubscriptionBrowseStats.scan_truncated);
+    const browseRaw = platformDirectusArray(browsePayload);
+    const statsRaw = platformDirectusArray(statsPayload);
+    const browseResults = browseRaw
+      .map(normalizePlatformNotificationBrowserSubscriptionBrowseResult)
+      .filter((entry): entry is PlatformNotificationBrowserSubscriptionBrowseResult => Boolean(entry));
+    const statsResults = statsRaw
+      .map(normalizePlatformNotificationBrowserSubscriptionBrowseResult)
+      .filter((entry): entry is PlatformNotificationBrowserSubscriptionBrowseResult => Boolean(entry));
+    const browseMeta = platformDirectusMeta(browsePayload);
+    const matchingRecords = platformDirectusMetaNumber(browsePayload, ["filter_count", "total_count"], offset + browseResults.length);
+    const totalRecords = platformDirectusMetaNumber(browsePayload, ["total_count", "filter_count"], matchingRecords);
+    const matchingExact = "filter_count" in browseMeta || "total_count" in browseMeta;
+    const nextOffset = offset + browseResults.length < matchingRecords || (!matchingExact && browseResults.length >= filters.limit)
+      ? offset + browseResults.length
+      : null;
+
+    platformNotificationSubscriptionBrowseStats = buildPlatformNotificationSubscriptionStatsFromRecords(
+      statsResults,
+      matchingRecords,
+      filters,
+    );
+    platformNotificationSubscriptionBrowseResults = browseResults;
+    platformNotificationSubscriptionBrowseOffset = offset;
+    platformNotificationSubscriptionBrowseNextOffset = nextOffset;
+    platformNotificationSubscriptionBrowseTotalRecords = totalRecords;
+    platformNotificationSubscriptionBrowseMatchingRecords = matchingRecords;
+    platformNotificationSubscriptionBrowseMatchingExact = matchingExact;
+    platformNotificationSubscriptionBrowseScanTruncated = Boolean(platformNotificationSubscriptionBrowseStats.scan_truncated);
     platformNotificationSubscriptionBrowseStatus = "done";
-    platformNotificationSubscriptionBrowseMessage = browse.browser_subscriptions.length
-      ? `Showing ${browse.browser_subscriptions.length} of ${browse.matching_records_exact ? browse.matching_records : `${browse.matching_records}+`} matching subscription(s).`
+    platformNotificationSubscriptionBrowseMessage = browseResults.length
+      ? `Showing ${browseResults.length} of ${matchingExact ? matchingRecords : `${matchingRecords}+`} matching subscription(s).`
       : "No browser subscriptions matched the selected filters.";
   } catch (error) {
     platformNotificationSubscriptionBrowseStatus = "error";
@@ -10639,10 +11356,19 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             organization_id: scope.organizationId,
             app_id: scope.appId,
             actor_user_id: actorUser.user_id || undefined,
+            notification_key: PLATFORM_NOTIFICATION_TEST_TEMPLATE_KEY,
             channels: ["browser_push"],
             recipients: [recipient],
-            subject: platformNotificationTestSubject,
-            body: platformNotificationTestBody,
+            parameters: {
+              subject: platformNotificationTestSubject,
+              body: platformNotificationTestBody,
+              test: true,
+              app_key: app.app_key,
+              realm: app.keycloak_realm,
+              target_type: platformNotificationTestTargetType,
+              sent_from_url: window.location.href,
+              requested_at: nowStamp(),
+            },
             data: {
               test: true,
               app_key: app.app_key,
@@ -13955,110 +14681,141 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
           <input name="notification_app_id" type="hidden" />
           <input name="notification_organization_id" type="hidden" />
           <div class="platform-notifications-subscriptions__filters">
-            <label>
-              Search by
-              <select name="subscription_browse_field">
-                <option value="all">Any field</option>
-                <option value="id">Subscription ID</option>
-                <option value="browser_installation_id">Browser installation ID</option>
-                <option value="user_id">User ID</option>
-                <option value="email">Email</option>
-                <option value="name">Name</option>
-                <option value="source">Source</option>
-              </select>
-            </label>
-            <label>
-              Search
-              <input name="subscription_browse_query" type="search" autocomplete="off" placeholder="ID, browser, email, name, source" />
-            </label>
-            <label>
-              Name starts with
-              <input name="subscription_browse_name_prefix" type="text" maxlength="32" autocomplete="off" placeholder="A" />
-            </label>
-            <label>
-              Status
-              <select name="subscription_browse_status">
-                <option value="">All statuses</option>
-                <option value="active">Active</option>
-                <option value="disabled">Disabled</option>
-                <option value="missing_subscription">Missing subscription</option>
-                <option value="expired">Expired</option>
-                <option value="superseded">Superseded</option>
-                <option value="stale">Stale</option>
-                <option value="error">Error</option>
-              </select>
-            </label>
-            <label>
-              Permission
-              <select name="subscription_browse_permission">
-                <option value="">All permissions</option>
-                <option value="granted">Granted</option>
-                <option value="default">Ask/default</option>
-                <option value="denied">Denied</option>
-                <option value="unsupported">Unsupported</option>
-              </select>
-            </label>
-            <label>
-              Persistent link
-              <select name="subscription_browse_persistent">
-                <option value="any">Any</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </label>
-            <label>
-              Endpoint
-              <select name="subscription_browse_has_endpoint">
-                <option value="any">Any</option>
-                <option value="yes">Has endpoint</option>
-                <option value="no">Missing endpoint</option>
-              </select>
-            </label>
-            <label>
-              Date field
-              <select name="subscription_browse_date_field">
-                <option value="last_seen_at">Last seen</option>
-                <option value="date_created">Created</option>
-                <option value="date_updated">Updated</option>
-                <option value="expiration_time">Expiration</option>
-              </select>
-            </label>
-            <label>
-              Date range
-              <select name="subscription_browse_date_preset">
-                <option value="all">All time</option>
-                <option value="last_hour">Last hour</option>
-                <option value="last_24_hours">Last 24 hours</option>
-                <option value="today">Today</option>
-                <option value="this_week">This week</option>
-                <option value="last_7_days">Last 7 days</option>
-                <option value="custom">Custom</option>
-              </select>
-            </label>
-            <label data-subscription-custom-date>
-              From
-              <input name="subscription_browse_date_start" type="datetime-local" />
-            </label>
-            <label data-subscription-custom-date>
-              To
-              <input name="subscription_browse_date_end" type="datetime-local" />
-            </label>
-            <label>
-              Bucket
-              <select name="subscription_browse_bucket">
-                <option value="hour">Hour</option>
-                <option value="day">Day</option>
-                <option value="week">Week</option>
-              </select>
-            </label>
-            <label>
-              Page size
-              <input name="subscription_browse_limit" type="number" min="1" max="250" step="1" />
-            </label>
-            <label>
-              Scan limit
-              <input name="subscription_browse_scan_limit" type="number" min="1" max="20000" step="100" />
-            </label>
+            <fieldset class="platform-notifications-subscriptions__filter-group">
+              <legend>Value</legend>
+              <div class="platform-notifications-subscriptions__filter-grid">
+                <label>
+                  Search by
+                  <select name="subscription_browse_field">
+                    <option value="all">Any field</option>
+                    <option value="id">Subscription ID</option>
+                    <option value="browser_installation_id">Browser installation ID</option>
+                    <option value="user_id">User ID</option>
+                    <option value="email">Email</option>
+                    <option value="name">Saved name</option>
+                    <option value="source">Source</option>
+                  </select>
+                </label>
+                <label data-subscription-search-query>
+                  Search
+                  <input name="subscription_browse_query" type="search" autocomplete="off" placeholder="Type a value" />
+                </label>
+                <label data-subscription-name-prefix>
+                  Name starts with
+                  <input name="subscription_browse_name_prefix" type="text" maxlength="32" autocomplete="off" placeholder="A" />
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="platform-notifications-subscriptions__filter-group">
+              <legend>State</legend>
+              <div class="platform-notifications-subscriptions__filter-grid">
+                <label>
+                  Status
+                  <select name="subscription_browse_status">
+                    <option value="">All statuses</option>
+                    <option value="active">Active</option>
+                    <option value="disabled">Disabled</option>
+                    <option value="missing_subscription">Missing subscription</option>
+                    <option value="expired">Expired</option>
+                    <option value="superseded">Superseded</option>
+                    <option value="stale">Stale</option>
+                    <option value="error">Error</option>
+                  </select>
+                </label>
+                <label>
+                  Permission
+                  <select name="subscription_browse_permission">
+                    <option value="">All permissions</option>
+                    <option value="granted">Granted</option>
+                    <option value="default">Ask/default</option>
+                    <option value="denied">Denied</option>
+                    <option value="unsupported">Unsupported</option>
+                  </select>
+                </label>
+                <label>
+                  Persistent link
+                  <select name="subscription_browse_persistent">
+                    <option value="any">Any</option>
+                    <option value="yes">Yes</option>
+                    <option value="no">No</option>
+                  </select>
+                </label>
+                <label>
+                  Endpoint
+                  <select name="subscription_browse_has_endpoint">
+                    <option value="any">Any</option>
+                    <option value="yes">Has endpoint</option>
+                    <option value="no">Missing endpoint</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="platform-notifications-subscriptions__filter-group">
+              <legend>Date</legend>
+              <div class="platform-notifications-subscriptions__filter-grid">
+                <label>
+                  Date field
+                  <select name="subscription_browse_date_field">
+                    <option value="last_seen_at">Last seen</option>
+                    <option value="date_created">Created</option>
+                    <option value="date_updated">Updated</option>
+                    <option value="expiration_time">Expiration</option>
+                  </select>
+                </label>
+                <label>
+                  Range
+                  <select name="subscription_browse_date_preset">
+                    <option value="all">All time</option>
+                    <option value="last_hour">Last hour</option>
+                    <option value="last_24_hours">Last 24 hours</option>
+                    <option value="today">Today</option>
+                    <option value="this_week">This week</option>
+                    <option value="last_7_days">Last 7 days</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                <label data-subscription-custom-date>
+                  From
+                  <input name="subscription_browse_date_start" type="datetime-local" />
+                </label>
+                <label data-subscription-custom-date>
+                  To
+                  <input name="subscription_browse_date_end" type="datetime-local" />
+                </label>
+                <label>
+                  Bucket
+                  <select name="subscription_browse_bucket">
+                    <option value="hour">Hour</option>
+                    <option value="day">Day</option>
+                    <option value="week">Week</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="platform-notifications-subscriptions__filter-group">
+              <legend>Results</legend>
+              <div class="platform-notifications-subscriptions__filter-grid platform-notifications-subscriptions__filter-grid--compact">
+                <label>
+                  Page size
+                  <select name="subscription_browse_limit">
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                    <option value="250">250</option>
+                  </select>
+                </label>
+                <label>
+                  Stats sample
+                  <select name="subscription_browse_scan_limit">
+                    <option value="250">250</option>
+                    <option value="500">500</option>
+                    <option value="1000">1,000</option>
+                    <option value="2500">2,500</option>
+                    <option value="5000">5,000</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
           </div>
           <div class="inline-actions form-actions platform-notifications-subscriptions__actions">
             <button type="submit" data-subscription-browse-load>Load</button>
@@ -14084,21 +14841,47 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
         setPlatformNotificationBrowseControlValue(form, "subscription_browse_limit", filters.limit);
         setPlatformNotificationBrowseControlValue(form, "subscription_browse_scan_limit", filters.scanLimit);
 
-        const syncCustomDateFields = () => {
+        const syncSubscriptionFilterVisibility = () => {
           const nextFilters = readPlatformNotificationSubscriptionBrowseFilters(form);
           const isCustom = nextFilters.datePreset === "custom";
-          form.querySelectorAll<HTMLInputElement>("[data-subscription-custom-date] input").forEach((input) => {
-            input.disabled = !isCustom;
+          form.querySelectorAll<HTMLElement>("[data-subscription-custom-date]").forEach((field) => {
+            field.hidden = !isCustom;
+            field.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
+              input.disabled = !isCustom;
+            });
           });
+          const namePrefixField = form.querySelector<HTMLElement>("[data-subscription-name-prefix]");
+          const namePrefixInput = form.elements.namedItem("subscription_browse_name_prefix");
+          const showNamePrefix = nextFilters.field === "name" && !nextFilters.query;
+          if (namePrefixField) {
+            namePrefixField.hidden = !showNamePrefix;
+          }
+          if (namePrefixInput instanceof HTMLInputElement) {
+            namePrefixInput.disabled = !showNamePrefix;
+          }
+          const queryField = form.querySelector<HTMLElement>("[data-subscription-search-query]");
+          const queryInput = form.elements.namedItem("subscription_browse_query");
+          if (queryField) {
+            queryField.hidden = false;
+          }
+          if (queryInput instanceof HTMLInputElement) {
+            queryInput.placeholder = nextFilters.field === "all"
+              ? "ID, browser, email, name, source"
+              : `Search ${nextFilters.field.replace(/_/g, " ")}`;
+          }
         };
-        syncCustomDateFields();
+        syncSubscriptionFilterVisibility();
 
         form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[name^='subscription_browse_'], select[name^='subscription_browse_']").forEach((control) => {
           const eventName = control instanceof HTMLInputElement && control.type !== "checkbox" ? "input" : "change";
           control.addEventListener(eventName, () => {
             platformNotificationSubscriptionBrowseFilters = readPlatformNotificationSubscriptionBrowseFilters(form);
-            if (control.name === "subscription_browse_date_preset") {
-              syncCustomDateFields();
+            if (
+              control.name === "subscription_browse_date_preset" ||
+              control.name === "subscription_browse_field" ||
+              control.name === "subscription_browse_query"
+            ) {
+              syncSubscriptionFilterVisibility();
             }
           });
         });
@@ -14154,6 +14937,346 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
       panel.append(createPlatformNotificationSubscriptionStatsView(platformNotificationSubscriptionBrowseStats));
     }
     panel.append(createPlatformNotificationSubscriptionTable(platformNotificationSubscriptionBrowseResults));
+  });
+}
+
+function getPlatformNotificationTemplateStatusTone(status: PlatformNotificationTemplateStatus): string {
+  if (status === "published" || status === "active") {
+    return "success";
+  }
+  if (status === "archived") {
+    return "error";
+  }
+  return "pending";
+}
+
+function platformNotificationTemplateParameterLabels(value: unknown[] | Record<string, unknown>): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => asString(entry) || (asRecord(entry) ? JSON.stringify(entry) : ""))
+      .filter(Boolean);
+  }
+  return Object.keys(value);
+}
+
+function createPlatformNotificationTemplateParameterSummary(template: PlatformNotificationTemplateRecord): HTMLElement {
+  const required = platformNotificationTemplateParameterLabels(template.required_parameters_json);
+  const sampleKeys = Object.keys(template.sample_parameters_json);
+  return createElement("div", (summary) => {
+    summary.className = "platform-notification-templates__params";
+    summary.append(
+      createElement("div", (group) => {
+        group.append(
+          createElement("strong", (label) => {
+            label.textContent = "Required parameters";
+          }),
+          createElement("div", (chips) => {
+            chips.className = "inline-actions";
+            if (required.length) {
+              chips.append(...required.slice(0, 16).map((entry) => createPlatformChip(entry)));
+              if (required.length > 16) {
+                chips.append(createPlatformChip(`+${required.length - 16} more`));
+              }
+            } else {
+              chips.append(createPlatformChip("none declared", "pending"));
+            }
+          }),
+        );
+      }),
+      createElement("div", (group) => {
+        group.append(
+          createElement("strong", (label) => {
+            label.textContent = "Sample keys";
+          }),
+          createElement("div", (chips) => {
+            chips.className = "inline-actions";
+            if (sampleKeys.length) {
+              chips.append(...sampleKeys.slice(0, 16).map((entry) => createPlatformChip(entry)));
+              if (sampleKeys.length > 16) {
+                chips.append(createPlatformChip(`+${sampleKeys.length - 16} more`));
+              }
+            } else {
+              chips.append(createPlatformChip("none", "pending"));
+            }
+          }),
+        );
+      }),
+    );
+  });
+}
+
+function createPlatformNotificationTemplateList(): HTMLElement {
+  return createElement("div", (list) => {
+    list.className = "platform-notification-templates__list";
+    if (!platformNotificationTemplates.length) {
+      list.append(
+        createElement("p", (p) => {
+          p.className = "section-muted platform-notification-templates__empty";
+          p.textContent = platformNotificationTemplatesLoaded
+            ? "No notification templates are stored in Directus yet."
+            : "Load templates to populate this list.";
+        }),
+      );
+      return;
+    }
+    for (const template of platformNotificationTemplates) {
+      list.append(
+        createElement("button", (button) => {
+          button.type = "button";
+          button.className = template.id === selectedPlatformNotificationTemplateId && platformNotificationTemplateFormMode === "existing"
+            ? "platform-notification-templates__item platform-notification-templates__item--selected"
+            : "platform-notification-templates__item";
+          button.addEventListener("click", () => {
+            selectedPlatformNotificationTemplateId = template.id;
+            platformNotificationTemplateFormMode = "existing";
+            render();
+          });
+          button.append(
+            createElement("span", (name) => {
+              name.className = "platform-notification-templates__item-name";
+              name.textContent = template.name || template.notification_key;
+            }),
+            createElement("span", (key) => {
+              key.className = "platform-notification-templates__mono section-muted";
+              key.textContent = template.notification_key;
+            }),
+            createElement("span", (meta) => {
+              meta.className = "inline-actions";
+              meta.append(
+                createPlatformChip(template.status, getPlatformNotificationTemplateStatusTone(template.status)),
+                createPlatformChip(template.locale || "default"),
+                createPlatformChip(`${platformNotificationTemplateParameterLabels(template.required_parameters_json).length} params`),
+              );
+            }),
+          );
+        }),
+      );
+    }
+  });
+}
+
+function setPlatformNotificationTemplateFormValues(form: HTMLFormElement, template: PlatformNotificationTemplateRecord): void {
+  setValue(form, "notification_key", template.notification_key);
+  setValue(form, "name", template.name);
+  setValue(form, "status", template.status);
+  setValue(form, "locale", template.locale);
+  setValue(form, "description", template.description);
+  setValue(form, "channels_json", stringifyTemplateJson(template.channels_json));
+  setValue(form, "required_parameters_json", stringifyTemplateJson(template.required_parameters_json));
+  setValue(form, "sample_parameters_json", stringifyTemplateJson(template.sample_parameters_json));
+  setValue(form, "subject_template", template.subject_template);
+  setValue(form, "title_template", template.title_template);
+  setValue(form, "body_template", template.body_template);
+  setValue(form, "text_template", template.text_template);
+  setValue(form, "html_template", template.html_template);
+  setValue(form, "data_template_json", stringifyTemplateJson(template.data_template_json));
+  setValue(form, "options_template_json", stringifyTemplateJson(template.options_template_json));
+  setValue(form, "assets_json", stringifyTemplateJson(template.assets_json));
+  setValue(form, "stylesheets_json", stringifyTemplateJson(template.stylesheets_json));
+  setValue(form, "metadata_json", stringifyTemplateJson(template.metadata_json));
+}
+
+function createPlatformNotificationTemplatesPanel(): HTMLElement {
+  ensurePlatformNotificationTemplateSelection();
+  const selected = getSelectedPlatformNotificationTemplate();
+  const template = getEditingPlatformNotificationTemplate();
+  const isBusy = platformNotificationTemplatesStatus === "loading" || platformNotificationTemplatesStatus === "saving";
+  const activeCount = platformNotificationTemplates.filter((entry) => entry.status === "active" || entry.status === "published").length;
+  const uniqueKeyCount = new Set(platformNotificationTemplates.map((entry) => entry.notification_key).filter(Boolean)).size;
+  const modeLabel = platformNotificationTemplateFormMode === "new" ? "new template" : selected?.notification_key || "no template selected";
+
+  return createElement("article", (panel) => {
+    panel.className = "form-card platform-notification-templates";
+    panel.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap section-title-wrap--inline";
+        header.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Notification templates";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = "Manage Directus-backed notification content, render parameters, and template assets.";
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions";
+            actions.append(
+              createPlatformChip(`${platformNotificationTemplates.length} templates`),
+              createPlatformChip(`${uniqueKeyCount} keys`),
+              createPlatformChip(`${activeCount} active`, activeCount ? "success" : "pending"),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = isBusy;
+                button.textContent = platformNotificationTemplatesStatus === "loading" ? "Loading..." : "Reload";
+                button.addEventListener("click", () => {
+                  void loadPlatformNotificationTemplates(true);
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = isBusy;
+                button.textContent = "New";
+                button.addEventListener("click", () => {
+                  platformNotificationTemplateFormMode = "new";
+                  selectedPlatformNotificationTemplateId = null;
+                  render();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+      createElement("p", (message) => {
+        message.className = platformNotificationTemplatesStatus === "error"
+          ? "section-muted organization-error platform-notification-templates__message"
+          : "section-muted platform-notification-templates__message";
+        message.textContent = platformNotificationTemplatesMessage;
+      }),
+      createElement("div", (layout) => {
+        layout.className = "platform-notification-templates__layout";
+        layout.append(
+          createPlatformNotificationTemplateList(),
+          createElement("form", (form) => {
+            form.className = "platform-notification-templates__form";
+            form.innerHTML = `
+              <div class="platform-notification-templates__form-header">
+                <strong data-template-mode-label></strong>
+              </div>
+              <div class="grid-two">
+                <label>
+                  Notification key
+                  <input name="notification_key" type="text" autocomplete="off" required />
+                </label>
+                <label>
+                  Name
+                  <input name="name" type="text" autocomplete="off" required />
+                </label>
+                <label>
+                  Status
+                  <select name="status">
+                    <option value="draft">Draft</option>
+                    <option value="published">Published</option>
+                    <option value="active">Active</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </label>
+                <label>
+                  Locale
+                  <input name="locale" type="text" autocomplete="off" />
+                </label>
+              </div>
+              <label>
+                Description
+                <textarea name="description" rows="2"></textarea>
+              </label>
+              <div class="grid-two">
+                <label>
+                  Channels JSON
+                  <textarea name="channels_json" rows="4" spellcheck="false"></textarea>
+                </label>
+                <label>
+                  Required parameters JSON
+                  <textarea name="required_parameters_json" rows="4" spellcheck="false"></textarea>
+                </label>
+              </div>
+              <label>
+                Sample parameters JSON
+                <textarea name="sample_parameters_json" rows="5" spellcheck="false"></textarea>
+              </label>
+              <div class="grid-two">
+                <label>
+                  Subject template
+                  <input name="subject_template" type="text" autocomplete="off" />
+                </label>
+                <label>
+                  Title template
+                  <input name="title_template" type="text" autocomplete="off" />
+                </label>
+              </div>
+              <div class="grid-two">
+                <label>
+                  Body template
+                  <textarea name="body_template" rows="4"></textarea>
+                </label>
+                <label>
+                  Text template
+                  <textarea name="text_template" rows="4"></textarea>
+                </label>
+              </div>
+              <label>
+                HTML template
+                <textarea name="html_template" rows="6" spellcheck="false"></textarea>
+              </label>
+              <div class="grid-two">
+                <label>
+                  Data template JSON
+                  <textarea name="data_template_json" rows="6" spellcheck="false"></textarea>
+                </label>
+                <label>
+                  Options template JSON
+                  <textarea name="options_template_json" rows="6" spellcheck="false"></textarea>
+                </label>
+              </div>
+              <div class="grid-two">
+                <label>
+                  Assets JSON
+                  <textarea name="assets_json" rows="5" spellcheck="false"></textarea>
+                </label>
+                <label>
+                  Stylesheets JSON
+                  <textarea name="stylesheets_json" rows="5" spellcheck="false"></textarea>
+                </label>
+              </div>
+              <label>
+                Metadata JSON
+                <textarea name="metadata_json" rows="4" spellcheck="false"></textarea>
+              </label>
+              <div class="inline-actions form-actions">
+                <button type="submit">${platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template"}</button>
+                <button type="button" class="secondary" data-template-archive>Archive</button>
+              </div>
+            `;
+            const modeLabelElement = form.querySelector<HTMLElement>("[data-template-mode-label]");
+            if (modeLabelElement) {
+              modeLabelElement.textContent = modeLabel;
+            }
+            setPlatformNotificationTemplateFormValues(form, template);
+            form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select").forEach((control) => {
+              control.disabled = isBusy;
+            });
+            const submitButton = form.querySelector<HTMLButtonElement>("button[type='submit']");
+            if (submitButton) {
+              submitButton.disabled = isBusy;
+              submitButton.textContent = platformNotificationTemplatesStatus === "saving"
+                ? "Saving..."
+                : platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template";
+            }
+            const archiveButton = form.querySelector<HTMLButtonElement>("[data-template-archive]");
+            if (archiveButton) {
+              archiveButton.disabled = isBusy || !selected?.id || platformNotificationTemplateFormMode === "new" || selected.status === "archived";
+              archiveButton.addEventListener("click", () => {
+                void archiveSelectedPlatformNotificationTemplate();
+              });
+            }
+            form.addEventListener("submit", (event) => {
+              event.preventDefault();
+              void savePlatformNotificationTemplateFromForm(form);
+            });
+          }),
+        );
+      }),
+    );
+
+    if (isBusy) {
+      panel.append(createLoadingIndicator(platformNotificationTemplatesStatus === "saving" ? "Saving template..." : "Loading templates..."));
+    }
+    panel.append(createPlatformNotificationTemplateParameterSummary(template));
   });
 }
 
@@ -14241,6 +15364,7 @@ function createPlatformNotificationsPage(): HTMLElement {
 
     section.append(
       createPlatformNotificationTargetPanel(sortedApps, targetApp),
+      createPlatformNotificationTemplatesPanel(),
       createPlatformNotificationSubscriptionBrowserPanel(),
       createPlatformNotificationTestPanel(),
     );
