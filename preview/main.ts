@@ -1088,6 +1088,7 @@ const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "";
 const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
 const VM_STATS_TOKEN_EXCHANGE_LEGACY_AUDIENCE_ALIAS = "graphql-api";
+const PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER = "https://auth.suncoast.systems/realms/internal";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 const PLATFORM_APP_LIST_LIMIT = 500;
 const PLATFORM_OPERATION_LIST_LIMIT = 80;
@@ -3106,6 +3107,20 @@ function tokenContainsHasuraClaims(token: string): boolean {
   return false;
 }
 
+function normalizeJwtIssuerFromToken(token: string): string {
+  const payload = parseJwtPayload(token);
+  return asString(payload.iss).trim().replace(/\/+$/g, "");
+}
+
+function tokenIssuedBy(token: string, issuer: string): boolean {
+  const normalizedIssuer = issuer.trim().replace(/\/+$/g, "");
+  return Boolean(normalizedIssuer) && normalizeJwtIssuerFromToken(token) === normalizedIssuer;
+}
+
+function tokenContainsPlatformManagementHasuraClaims(token: string): boolean {
+  return tokenContainsHasuraClaims(token) && tokenIssuedBy(token, PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER);
+}
+
 function normalizeVmStatsTokenExchangeAppSlug(): string {
   const shellGlobal = typeof window !== "undefined"
     ? asRecord((window as { __SUNCOAST_RUNTIME__?: Record<string, unknown> }).__SUNCOAST_RUNTIME__)
@@ -3436,20 +3451,35 @@ async function resolvePlatformGraphqlAuthToken(): Promise<string> {
   const shellToken = await readShellAuthTokenWithRetry();
   const graphqlToken = readShellGraphqlAuthToken();
 
-  if (tokenContainsHasuraClaims(graphqlToken)) {
+  if (tokenContainsPlatformManagementHasuraClaims(graphqlToken)) {
     return graphqlToken;
   }
-  if (tokenContainsHasuraClaims(shellToken)) {
+  if (tokenContainsPlatformManagementHasuraClaims(shellToken)) {
     return shellToken;
   }
 
-  const sourceToken = shellToken || graphqlToken;
-  if (!sourceToken) {
-    return "";
+  const tokenExchangeConfig = readVmStatsTokenExchangeConfig();
+  const sourceTokens = [shellToken, graphqlToken].filter(
+    (token, index, tokens) => token && tokens.indexOf(token) === index,
+  );
+  for (const sourceToken of sourceTokens) {
+    const exchangedToken = await requestVmStatsHasuraToken(sourceToken, tokenExchangeConfig);
+    if (tokenContainsPlatformManagementHasuraClaims(exchangedToken)) {
+      return exchangedToken;
+    }
   }
 
-  const exchangedToken = await requestVmStatsHasuraToken(sourceToken, readVmStatsTokenExchangeConfig());
-  return exchangedToken || sourceToken;
+  const hasWrongRealmHasuraToken = sourceTokens.some((token) => tokenContainsHasuraClaims(token));
+  if (hasWrongRealmHasuraToken) {
+    const tokenIssuer = sourceTokens
+      .map((token) => normalizeJwtIssuerFromToken(token))
+      .find(Boolean) || "unknown";
+    throw new Error(
+      `Platform management requires an internal-realm GraphQL token from ${PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER}; current token issuer is ${tokenIssuer}. Sign out and back in through the internal app login.`,
+    );
+  }
+
+  return sourceTokens[0] || "";
 }
 
 async function buildVmStatsHeaders(useHasuraClaims = false): Promise<Headers> {
