@@ -1147,7 +1147,8 @@ const PLATFORM_NOTIFICATION_ACTIONS = {
   getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
   queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
-const PLATFORM_NOTIFICATION_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
+const PLATFORM_NOTIFICATION_BROWSER_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
+const PLATFORM_NOTIFICATION_EMAIL_TEST_TEMPLATE_KEY = "platform.notification.test.email";
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
@@ -2814,7 +2815,7 @@ let platformManagementConfig =
   parsePlatformManagementManagerState(readStorageState(PLATFORM_MANAGEMENT_CONFIG_STATE_KEY)) ??
   DEFAULT_PLATFORM_MANAGEMENT_CONFIG;
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
-type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user";
+type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user" | "email";
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
   query: "",
   field: "all",
@@ -2843,6 +2844,7 @@ let platformNotificationTargetOrganizationId: string | null = null;
 let platformNotificationTestTargetType: PlatformNotificationTestTargetType = "current_browser";
 let platformNotificationTestBrowserSubscriptionId = "";
 let platformNotificationTestUserTarget = "";
+let platformNotificationTestEmailTarget = "";
 let platformNotificationSubscriptionSearchField: PlatformNotificationSubscriptionSearchField = "all";
 let platformNotificationSubscriptionSearchQuery = "";
 let platformNotificationSubscriptionSearchStatus: PlatformNotificationSubscriptionSearchStatus = "idle";
@@ -11221,18 +11223,38 @@ async function loadPlatformNotificationSubscriptionBrowser(
 
 function normalizePlatformNotificationTestTargetType(value: unknown): PlatformNotificationTestTargetType {
   const normalized = asString(value, "").trim();
-  if (normalized === "browser_subscription" || normalized === "user") {
+  if (normalized === "browser_subscription" || normalized === "user" || normalized === "email") {
     return normalized;
   }
   return "current_browser";
+}
+
+function isPlatformNotificationEmailTest(targetType: PlatformNotificationTestTargetType): boolean {
+  return targetType === "email";
 }
 
 function createPlatformNotificationTestRecipient(
   targetType: PlatformNotificationTestTargetType,
   subscriptionId: string,
   userTarget: string,
+  emailTarget: string,
   context: PlatformBrowserNotificationContext | null,
 ): Record<string, unknown> {
+  if (isPlatformNotificationEmailTest(targetType)) {
+    const address = emailTarget.trim();
+    if (!address) {
+      throw new Error("Enter an email address before sending the test.");
+    }
+    return {
+      type: "email",
+      address,
+      channels: ["email"],
+      data: {
+        notification_test_target_type: targetType,
+      },
+    };
+  }
+
   if (targetType !== "current_browser") {
     if (!subscriptionId) {
       throw new Error("Search for and select a browser subscription before sending the test.");
@@ -11272,7 +11294,7 @@ async function refreshPlatformNotificationTestContext(): Promise<void> {
   if (!app) {
     platformNotificationTestStatus = "unavailable";
     platformNotificationTestContext = null;
-    platformNotificationTestMessage = "Load or create a platform app before testing browser notifications.";
+    platformNotificationTestMessage = "Load or create a platform app before testing notifications.";
     render();
     return;
   }
@@ -11313,7 +11335,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
   if (!app) {
     platformNotificationTestStatus = "unavailable";
     platformNotificationTestContext = null;
-    platformNotificationTestMessage = "Load or create a platform app before testing browser notifications.";
+    platformNotificationTestMessage = "Load or create a platform app before testing notifications.";
     render();
     return;
   }
@@ -11334,6 +11356,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     asString(formData.get("body"), platformNotificationTestBody) || platformNotificationTestBody;
   platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(formData.get("target_type"));
   platformNotificationTestBrowserSubscriptionId = asString(formData.get("browser_subscription_id"), platformNotificationTestBrowserSubscriptionId);
+  platformNotificationTestEmailTarget = asString(formData.get("email_target"), platformNotificationTestEmailTarget);
   platformNotificationSubscriptionSearchField = normalizePlatformNotificationSubscriptionSearchField(formData.get("subscription_search_field"));
   platformNotificationSubscriptionSearchQuery = asString(formData.get("subscription_search_query"), platformNotificationSubscriptionSearchQuery);
   platformNotificationTestUserTarget = platformNotificationTestTargetType === "user"
@@ -11344,7 +11367,9 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
   platformNotificationTestCorrelationId = "";
   platformNotificationTestMessage = platformNotificationTestTargetType === "current_browser"
     ? `Checking browser push registration for ${getPlatformNotificationTestTargetLabel(app)}...`
-    : "Preparing browser push test target...";
+    : isPlatformNotificationEmailTest(platformNotificationTestTargetType)
+      ? "Preparing email test target..."
+      : "Preparing browser push test target...";
   render();
 
   try {
@@ -11358,6 +11383,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
       platformNotificationTestTargetType,
       platformNotificationTestBrowserSubscriptionId,
       platformNotificationTestUserTarget,
+      platformNotificationTestEmailTarget,
       context,
     );
     if (platformNotificationTestTargetType === "current_browser" && (!context?.browser_push.available || !context.browser_push.subscription_id)) {
@@ -11370,8 +11396,14 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     const actorUser = context?.user ?? readPlatformNotificationUserHint();
 
     const correlationId = `internal-notification-test:${createUuid()}`;
+    const testChannel: PlatformNotificationChannel = isPlatformNotificationEmailTest(platformNotificationTestTargetType)
+      ? "email"
+      : "browser_push";
+    const notificationKey = testChannel === "email"
+      ? PLATFORM_NOTIFICATION_EMAIL_TEST_TEMPLATE_KEY
+      : PLATFORM_NOTIFICATION_BROWSER_TEST_TEMPLATE_KEY;
     platformNotificationTestCorrelationId = correlationId;
-    platformNotificationTestMessage = "Queueing browser push test notification...";
+    platformNotificationTestMessage = `Queueing ${testChannel === "email" ? "email" : "browser push"} test notification...`;
     render();
 
     const response = normalizePlatformNotificationQueueResponse(
@@ -11379,15 +11411,15 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
         platformManagementConfig.notificationQueueActionName || PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
         {
           body: stripEmptyPlatformValues({
-            event_key: "platform.notification.test.browser_push",
+            event_key: testChannel === "email" ? "platform.notification.test.email" : "platform.notification.test.browser_push",
             source: "internal-application-mfe",
             severity: "info",
             priority: "normal",
             organization_id: scope.organizationId,
             app_id: scope.appId,
             actor_user_id: actorUser.user_id || undefined,
-            notification_key: PLATFORM_NOTIFICATION_TEST_TEMPLATE_KEY,
-            channels: ["browser_push"],
+            notification_key: notificationKey,
+            channels: [testChannel],
             recipients: [recipient],
             parameters: {
               subject: platformNotificationTestSubject,
@@ -11409,11 +11441,15 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             },
             metadata: {
               source: "internal-application-mfe",
-              purpose: "browser_notification_delivery_test",
+              purpose: testChannel === "email" ? "email_notification_delivery_test" : "browser_notification_delivery_test",
+              channel: testChannel,
               target_type: platformNotificationTestTargetType,
               notification_context_id: context?.context_id,
               notification_thread_id: context?.thread_id,
               fallback_channels: context?.fallback_channels ?? getPlatformNotificationFallbackChannels(),
+              email: isPlatformNotificationEmailTest(platformNotificationTestTargetType)
+                ? { target_domain: platformNotificationTestEmailTarget.split("@").pop() || undefined }
+                : undefined,
               browser_push: {
                 permission: context?.browser_push.permission,
                 subscription_id: context?.browser_push.subscription_id,
@@ -11441,7 +11477,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
       : "Notification service returned a response without ok=true.";
   } catch (error) {
     platformNotificationTestStatus = "error";
-    platformNotificationTestMessage = formatPlatformManagementError(error, "Failed to send browser notification test.");
+    platformNotificationTestMessage = formatPlatformManagementError(error, "Failed to send notification test.");
   } finally {
     render();
   }
@@ -15445,7 +15481,7 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
           p.className = "section-muted";
           p.textContent = platformManagementLoading
             ? "Loading apps..."
-            : "No platform apps are available for browser notification testing.";
+            : "No platform apps are available for notification testing.";
         }),
       );
       return panel;
@@ -15550,9 +15586,15 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
 function createPlatformNotificationTestPanel(): HTMLElement {
   const app = getPlatformNotificationTestTargetApp();
   const scope = getPlatformNotificationAppScope(app);
+  const userHint = readPlatformNotificationUserHint();
+  const effectiveEmailTarget = platformNotificationTestEmailTarget || userHint.email;
   const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
   const canSubmit = Boolean(app) && !isBusy &&
-    (platformNotificationTestTargetType === "current_browser" || Boolean(platformNotificationTestBrowserSubscriptionId));
+    (
+      platformNotificationTestTargetType === "current_browser" ||
+      Boolean(platformNotificationTestBrowserSubscriptionId) ||
+      (isPlatformNotificationEmailTest(platformNotificationTestTargetType) && Boolean(effectiveEmailTarget))
+    );
   const targetLabel = getPlatformNotificationTestTargetLabel(app);
 
   return createElement("article", (panel) => {
@@ -15564,11 +15606,11 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           createElement("div", (copy) => {
             copy.append(
               createElement("h3", (h3) => {
-                h3.textContent = "Browser notification test";
+                h3.textContent = "Notification delivery test";
               }),
               createElement("p", (p) => {
                 p.className = "section-muted";
-                p.textContent = "Queue a browser push notification to a selected browser or user target.";
+                p.textContent = "Queue a browser push or email notification to a selected target.";
               }),
             );
           }),
@@ -15593,11 +15635,16 @@ function createPlatformNotificationTestPanel(): HTMLElement {
                 <option value="current_browser">This browser</option>
                 <option value="browser_subscription">Browser subscription</option>
                 <option value="user">User or email</option>
+                <option value="email">Email address</option>
               </select>
             </label>
             <label data-notification-target-current>
               Current browser subscription
               <input name="current_subscription_id" type="text" readonly />
+            </label>
+            <label data-notification-target-email hidden>
+              Email address
+              <input name="email_target" type="email" autocomplete="email" placeholder="person@example.com" />
             </label>
           </div>
           <div class="organization-notification-test__lookup" data-notification-target-lookup hidden>
@@ -15671,20 +15718,34 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           currentSubscriptionInput.value = platformNotificationTestContext?.browser_push.subscription_id || "";
           currentSubscriptionInput.placeholder = "Refresh status to load this browser";
         }
+        const emailTargetInput = form.elements.namedItem("email_target");
+        if (emailTargetInput instanceof HTMLInputElement) {
+          emailTargetInput.value = effectiveEmailTarget;
+          platformNotificationTestEmailTarget = emailTargetInput.value.trim();
+          emailTargetInput.addEventListener("input", () => {
+            platformNotificationTestEmailTarget = emailTargetInput.value.trim();
+            render();
+          });
+        }
         const currentTargetField = form.querySelector<HTMLElement>("[data-notification-target-current]");
         const lookupTargetField = form.querySelector<HTMLElement>("[data-notification-target-lookup]");
+        const emailTargetField = form.querySelector<HTMLElement>("[data-notification-target-email]");
         const syncTargetFields = () => {
           const targetType = targetSelect instanceof HTMLSelectElement
             ? normalizePlatformNotificationTestTargetType(targetSelect.value)
             : platformNotificationTestTargetType;
           if (currentTargetField) currentTargetField.hidden = targetType !== "current_browser";
-          if (lookupTargetField) lookupTargetField.hidden = targetType === "current_browser";
+          if (lookupTargetField) lookupTargetField.hidden = targetType === "current_browser" || isPlatformNotificationEmailTest(targetType);
+          if (emailTargetField) emailTargetField.hidden = !isPlatformNotificationEmailTest(targetType);
         };
         syncTargetFields();
         if (targetSelect instanceof HTMLSelectElement) {
           targetSelect.addEventListener("change", () => {
             platformNotificationTestTargetType = normalizePlatformNotificationTestTargetType(targetSelect.value);
             if (platformNotificationTestTargetType === "current_browser") {
+              platformNotificationTestBrowserSubscriptionId = "";
+            }
+            if (isPlatformNotificationEmailTest(platformNotificationTestTargetType)) {
               platformNotificationTestBrowserSubscriptionId = "";
             }
             render();
@@ -15752,8 +15813,8 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         }
         const refreshButton = form.querySelector<HTMLButtonElement>("[data-notification-test-refresh]");
         if (refreshButton) {
-          refreshButton.disabled = !canSubmit;
-          refreshButton.textContent = platformNotificationTestStatus === "checking" ? "Checking..." : "Refresh status";
+          refreshButton.disabled = !app || isBusy || platformNotificationTestTargetType !== "current_browser";
+          refreshButton.textContent = platformNotificationTestStatus === "checking" ? "Checking..." : "Refresh browser";
           refreshButton.addEventListener("click", () => {
             void refreshPlatformNotificationTestContext();
           });
