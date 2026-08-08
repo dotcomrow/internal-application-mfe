@@ -9567,7 +9567,7 @@ async function loadPlatformNotificationTemplates(force = false): Promise<void> {
     ensurePlatformNotificationTemplateSelection();
     const testProvider = getPlatformNotificationTestProvider(platformNotificationTestProviderKey);
     const testTemplate = ensurePlatformNotificationTestTemplateSelection(testProvider);
-    if (isPlatformNotificationEmailProvider(testProvider) && testTemplate && !platformNotificationTestParametersJson.trim()) {
+    if (isPlatformNotificationTemplateProvider(testProvider) && testTemplate && !platformNotificationTestParametersJson.trim()) {
       seedPlatformNotificationTestParametersForTemplate(
         testTemplate,
         getPlatformNotificationTestTargetApp(),
@@ -11337,6 +11337,39 @@ function isPlatformNotificationEmailProvider(provider: PlatformNotificationTestP
   return provider.channel === "email";
 }
 
+function isPlatformNotificationTemplateProvider(provider: PlatformNotificationTestProvider): boolean {
+  return provider.channel === "browser_push" || provider.channel === "email";
+}
+
+function getPlatformNotificationProviderTemplateLabel(provider: PlatformNotificationTestProvider): string {
+  if (provider.channel === "browser_push") {
+    return "Browser push template";
+  }
+  if (provider.channel === "email") {
+    return "Email template";
+  }
+  return "Notification template";
+}
+
+function getPlatformNotificationProviderTemplateEmptyLabel(provider: PlatformNotificationTestProvider): string {
+  if (provider.channel === "browser_push") {
+    return "No browser push templates";
+  }
+  if (provider.channel === "email") {
+    return "No email templates";
+  }
+  return "No templates";
+}
+
+function platformNotificationTemplateSupportsProvider(
+  template: PlatformNotificationTemplateRecord,
+  provider: PlatformNotificationTestProvider,
+): boolean {
+  return template.channels_json
+    .map((channel) => channel.trim().toLowerCase())
+    .includes(provider.channel);
+}
+
 function platformNotificationTemplateRequiredParameterSpecs(
   value: unknown[] | Record<string, unknown>,
 ): Array<{ key: string; definition: unknown }> {
@@ -11461,16 +11494,23 @@ function parsePlatformNotificationTestParametersJson(raw: string): Record<string
   return record;
 }
 
-function getPlatformNotificationTestTemplateOptions(): PlatformNotificationTemplateRecord[] {
-  return platformNotificationTemplates;
+function getPlatformNotificationTestTemplateOptions(
+  provider: PlatformNotificationTestProvider,
+): PlatformNotificationTemplateRecord[] {
+  return platformNotificationTemplates.filter((template) =>
+    platformNotificationTemplateSupportsProvider(template, provider)
+  );
 }
 
-function findPlatformNotificationTestTemplate(value: string): PlatformNotificationTemplateRecord | null {
+function findPlatformNotificationTestTemplate(
+  value: string,
+  provider: PlatformNotificationTestProvider,
+): PlatformNotificationTemplateRecord | null {
   const normalized = value.trim();
   if (!normalized) {
     return null;
   }
-  return getPlatformNotificationTestTemplateOptions().find((template) =>
+  return getPlatformNotificationTestTemplateOptions(provider).find((template) =>
     template.id === normalized || template.notification_key === normalized
   ) ?? null;
 }
@@ -11488,14 +11528,14 @@ function getPlatformNotificationTestTemplateLabel(template: PlatformNotification
 function ensurePlatformNotificationTestTemplateSelection(
   provider: PlatformNotificationTestProvider,
 ): PlatformNotificationTemplateRecord | null {
-  if (!isPlatformNotificationEmailProvider(provider)) {
+  if (!isPlatformNotificationTemplateProvider(provider)) {
     return null;
   }
-  const existing = findPlatformNotificationTestTemplate(platformNotificationTestTemplateId);
+  const existing = findPlatformNotificationTestTemplate(platformNotificationTestTemplateId, provider);
   if (existing) {
     return existing;
   }
-  const options = getPlatformNotificationTestTemplateOptions();
+  const options = getPlatformNotificationTestTemplateOptions(provider);
   const providerDefault = options.find((template) => template.notification_key === provider.notificationKey);
   const firstAvailable = providerDefault ??
     options.find((template) => template.status !== "archived") ??
@@ -11646,9 +11686,9 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
   );
   let selectedTestTemplate: PlatformNotificationTemplateRecord | null = null;
   let testParameters: Record<string, unknown> | null = null;
-  if (isPlatformNotificationEmailProvider(testProvider)) {
+  if (isPlatformNotificationTemplateProvider(testProvider)) {
     platformNotificationTestTemplateId = asString(formData.get("template_id"), platformNotificationTestTemplateId);
-    selectedTestTemplate = findPlatformNotificationTestTemplate(platformNotificationTestTemplateId) ??
+    selectedTestTemplate = findPlatformNotificationTestTemplate(platformNotificationTestTemplateId, testProvider) ??
       ensurePlatformNotificationTestTemplateSelection(testProvider);
     const rawParametersJson = formData.get("parameters_json");
     platformNotificationTestParametersJson = typeof rawParametersJson === "string"
@@ -11656,7 +11696,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
       : platformNotificationTestParametersJson;
     if (!selectedTestTemplate) {
       platformNotificationTestStatus = "error";
-      platformNotificationTestMessage = "Load and select an email template before sending the test.";
+      platformNotificationTestMessage = `Load and select a ${getPlatformNotificationProviderTemplateLabel(testProvider).toLowerCase()} before sending the test.`;
       render();
       return;
     }
@@ -15917,10 +15957,11 @@ function createPlatformNotificationTestPanel(): HTMLElement {
     testProvider,
   );
   const isEmailProvider = isPlatformNotificationEmailProvider(testProvider);
-  const selectedTestTemplate = isEmailProvider
+  const usesTemplateSelector = isPlatformNotificationTemplateProvider(testProvider);
+  const selectedTestTemplate = usesTemplateSelector
     ? ensurePlatformNotificationTestTemplateSelection(testProvider)
     : null;
-  if (isEmailProvider && selectedTestTemplate && !platformNotificationTestParametersJson.trim()) {
+  if (usesTemplateSelector && selectedTestTemplate && !platformNotificationTestParametersJson.trim()) {
     seedPlatformNotificationTestParametersForTemplate(
       selectedTestTemplate,
       app,
@@ -15929,13 +15970,13 @@ function createPlatformNotificationTestPanel(): HTMLElement {
       scope,
     );
   }
-  const testTemplateOptions = isEmailProvider ? getPlatformNotificationTestTemplateOptions() : [];
+  const testTemplateOptions = usesTemplateSelector ? getPlatformNotificationTestTemplateOptions(testProvider) : [];
   const effectiveEmailTarget = platformNotificationTestEmailTarget;
   const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
   const canSubmit = Boolean(app) && !isBusy &&
     (
-      (testProvider.channel === "browser_push" && platformNotificationTestTargetType === "current_browser") ||
-      (testProvider.channel === "browser_push" && Boolean(platformNotificationTestBrowserSubscriptionId)) ||
+      (testProvider.channel === "browser_push" && platformNotificationTestTargetType === "current_browser" && Boolean(selectedTestTemplate)) ||
+      (testProvider.channel === "browser_push" && Boolean(platformNotificationTestBrowserSubscriptionId) && Boolean(selectedTestTemplate)) ||
       (testProvider.channel === "email" && Boolean(effectiveEmailTarget) && Boolean(selectedTestTemplate))
     );
   const targetLabel = getPlatformNotificationTestTargetLabel(app);
@@ -15990,10 +16031,10 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               <input name="email_target" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="person@example.com" />
             </label>
           </div>
-          <div class="organization-notification-test__template" data-notification-email-template hidden>
+          <div class="organization-notification-test__template" data-notification-template-panel hidden>
             <div class="grid-two organization-notification-test__template-grid">
               <label>
-                Email template
+                <span data-notification-template-label>Notification template</span>
                 <select name="template_id"></select>
               </label>
               <div class="organization-notification-test__template-actions">
@@ -16085,13 +16126,16 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               : platformNotificationTestTargetType,
             currentProvider,
           );
+          const templateControl = form.elements.namedItem("template_id");
+          if (
+            isPlatformNotificationTemplateProvider(currentProvider) &&
+            !(templateControl instanceof HTMLSelectElement && Boolean(templateControl.value.trim()))
+          ) {
+            return false;
+          }
           if (currentProvider.channel === "email") {
             const emailControl = form.elements.namedItem("email_target");
-            const templateControl = form.elements.namedItem("template_id");
-            return emailControl instanceof HTMLInputElement &&
-              Boolean(emailControl.value.trim()) &&
-              templateControl instanceof HTMLSelectElement &&
-              Boolean(templateControl.value.trim());
+            return emailControl instanceof HTMLInputElement && Boolean(emailControl.value.trim());
           }
           if (currentProvider.channel === "browser_push" && currentTargetType === "current_browser") {
             return true;
@@ -16127,6 +16171,8 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               provider,
             );
             platformNotificationTestBrowserSubscriptionId = "";
+            platformNotificationTestTemplateId = "";
+            platformNotificationTestParametersJson = "";
             render();
           });
         }
@@ -16163,9 +16209,13 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             updateNotificationTestSubmitButton();
           });
         }
-        const emailTemplatePanel = form.querySelector<HTMLElement>("[data-notification-email-template]");
-        if (emailTemplatePanel) {
-          emailTemplatePanel.hidden = !isEmailProvider;
+        const templatePanel = form.querySelector<HTMLElement>("[data-notification-template-panel]");
+        if (templatePanel) {
+          templatePanel.hidden = !usesTemplateSelector;
+        }
+        const templateLabel = form.querySelector<HTMLElement>("[data-notification-template-label]");
+        if (templateLabel) {
+          templateLabel.textContent = getPlatformNotificationProviderTemplateLabel(testProvider);
         }
         const templateSelect = form.elements.namedItem("template_id");
         if (templateSelect instanceof HTMLSelectElement) {
@@ -16183,7 +16233,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
                 option.value = "";
                 option.textContent = platformNotificationTemplatesStatus === "error"
                   ? "Templates unavailable"
-                  : "No templates";
+                  : getPlatformNotificationProviderTemplateEmptyLabel(testProvider);
               }),
             );
           } else {
@@ -16203,11 +16253,11 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           templateSelect.value = selectedTestTemplate
             ? getPlatformNotificationTestTemplateSelectValue(selectedTestTemplate)
             : platformNotificationTestTemplateId;
-          templateSelect.disabled = !isEmailProvider || isBusy || platformNotificationTemplatesStatus === "loading" || !testTemplateOptions.length;
+          templateSelect.disabled = !usesTemplateSelector || isBusy || platformNotificationTemplatesStatus === "loading" || !testTemplateOptions.length;
           templateSelect.addEventListener("change", () => {
             platformNotificationTestTemplateId = templateSelect.value;
             seedPlatformNotificationTestParametersForTemplate(
-              findPlatformNotificationTestTemplate(platformNotificationTestTemplateId),
+              findPlatformNotificationTestTemplate(platformNotificationTestTemplateId, testProvider),
               app,
               testProvider,
               platformNotificationTestTargetType,
@@ -16222,7 +16272,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             ? "Loading templates..."
             : platformNotificationTemplatesStatus === "error"
               ? platformNotificationTemplatesMessage
-              : `${testTemplateOptions.length} template${testTemplateOptions.length === 1 ? "" : "s"}`;
+              : `${testTemplateOptions.length} ${testProvider.channel.replace("_", " ")} template${testTemplateOptions.length === 1 ? "" : "s"}`;
         }
         const templateReloadButton = form.querySelector<HTMLButtonElement>("[data-notification-template-reload]");
         if (templateReloadButton) {
@@ -16250,7 +16300,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           if (currentTargetField) currentTargetField.hidden = targetType !== "current_browser";
           if (lookupTargetField) lookupTargetField.hidden = testProvider.channel !== "browser_push" || targetType === "current_browser";
           if (emailTargetField) emailTargetField.hidden = testProvider.channel !== "email";
-          if (basicContentField) basicContentField.hidden = isEmailProvider;
+          if (basicContentField) basicContentField.hidden = usesTemplateSelector;
         };
         syncTargetFields();
         if (targetSelect instanceof HTMLSelectElement) {
@@ -16265,6 +16315,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             if (isPlatformNotificationEmailTest(platformNotificationTestTargetType)) {
               platformNotificationTestBrowserSubscriptionId = "";
             }
+            platformNotificationTestParametersJson = "";
             render();
           });
         }
