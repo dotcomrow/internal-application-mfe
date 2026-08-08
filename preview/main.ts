@@ -15686,13 +15686,12 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
 function createPlatformNotificationTestPanel(): HTMLElement {
   const app = getPlatformNotificationTestTargetApp();
   const scope = getPlatformNotificationAppScope(app);
-  const userHint = readPlatformNotificationUserHint();
   const testProvider = getPlatformNotificationTestProvider(platformNotificationTestProviderKey);
   platformNotificationTestTargetType = normalizePlatformNotificationTargetTypeForProvider(
     platformNotificationTestTargetType,
     testProvider,
   );
-  const effectiveEmailTarget = platformNotificationTestEmailTarget || userHint.email;
+  const effectiveEmailTarget = platformNotificationTestEmailTarget;
   const isBusy = platformNotificationTestStatus === "checking" || platformNotificationTestStatus === "sending";
   const canSubmit = Boolean(app) && !isBusy &&
     (
@@ -15739,7 +15738,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               Provider
               <select name="provider_key"></select>
             </label>
-            <label>
+            <label data-notification-target-type-control>
               Target
               <select name="target_type"></select>
             </label>
@@ -15748,8 +15747,8 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               <input name="current_subscription_id" type="text" readonly />
             </label>
             <label data-notification-target-email hidden>
-              Email address
-              <input name="email_target" type="email" autocomplete="email" placeholder="person@example.com" />
+              Recipient email address
+              <input name="email_target" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="person@example.com" />
             </label>
           </div>
           <div class="organization-notification-test__lookup" data-notification-target-lookup hidden>
@@ -15853,6 +15852,10 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           }
           targetSelect.value = platformNotificationTestTargetType;
           targetSelect.disabled = testProvider.targetTypes.length <= 1;
+        }
+        const targetTypeField = form.querySelector<HTMLElement>("[data-notification-target-type-control]");
+        if (targetTypeField) {
+          targetTypeField.hidden = testProvider.targetTypes.length <= 1;
         }
         const currentSubscriptionInput = form.elements.namedItem("current_subscription_id");
         if (currentSubscriptionInput instanceof HTMLInputElement) {
