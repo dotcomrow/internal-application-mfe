@@ -15813,6 +15813,39 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             getSelectedPlatformOrganization()?.id ||
             "";
         }
+        const canSubmitCurrentNotificationTestForm = () => {
+          if (!app || isBusy) {
+            return false;
+          }
+          const currentProvider = getPlatformNotificationTestProvider(
+            normalizePlatformNotificationTestProviderKey(
+              form.elements.namedItem("provider_key") instanceof HTMLSelectElement
+                ? (form.elements.namedItem("provider_key") as HTMLSelectElement).value
+                : platformNotificationTestProviderKey,
+            ),
+          );
+          const currentTargetType = normalizePlatformNotificationTargetTypeForProvider(
+            form.elements.namedItem("target_type") instanceof HTMLSelectElement
+              ? (form.elements.namedItem("target_type") as HTMLSelectElement).value
+              : platformNotificationTestTargetType,
+            currentProvider,
+          );
+          if (currentProvider.channel === "email") {
+            const emailControl = form.elements.namedItem("email_target");
+            return emailControl instanceof HTMLInputElement && Boolean(emailControl.value.trim());
+          }
+          if (currentProvider.channel === "browser_push" && currentTargetType === "current_browser") {
+            return true;
+          }
+          const browserSubscriptionControl = form.elements.namedItem("browser_subscription_id");
+          return browserSubscriptionControl instanceof HTMLInputElement && Boolean(browserSubscriptionControl.value.trim());
+        };
+        const updateNotificationTestSubmitButton = () => {
+          const button = form.querySelector<HTMLButtonElement>("button[type=\"submit\"]");
+          if (button) {
+            button.disabled = !canSubmitCurrentNotificationTestForm();
+          }
+        };
         const providerSelect = form.elements.namedItem("provider_key");
         if (providerSelect instanceof HTMLSelectElement) {
           providerSelect.textContent = "";
@@ -15868,7 +15901,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           platformNotificationTestEmailTarget = emailTargetInput.value.trim();
           emailTargetInput.addEventListener("input", () => {
             platformNotificationTestEmailTarget = emailTargetInput.value.trim();
-            render();
+            updateNotificationTestSubmitButton();
           });
         }
         const currentTargetField = form.querySelector<HTMLElement>("[data-notification-target-current]");
@@ -15970,6 +16003,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         if (submitButton) {
           submitButton.disabled = !canSubmit;
           submitButton.textContent = platformNotificationTestStatus === "sending" ? "Sending..." : "Send test";
+          updateNotificationTestSubmitButton();
         }
         form.addEventListener("submit", (event) => {
           event.preventDefault();
