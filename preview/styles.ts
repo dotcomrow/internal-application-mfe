@@ -2249,6 +2249,40 @@ button:disabled {
 .organization-notification-test__target-grid label[hidden] {
   display: none;
 }
+.organization-notification-test [data-notification-basic-content][hidden] {
+  display: none;
+}
+.organization-notification-test__template {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.65rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.55rem;
+  background: var(--app-surface-2);
+}
+.organization-notification-test__template[hidden] {
+  display: none;
+}
+.organization-notification-test__template-grid {
+  align-items: end;
+}
+.organization-notification-test__template-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.organization-notification-test__template-actions .section-muted {
+  overflow-wrap: anywhere;
+}
+.organization-notification-test__template textarea[name="parameters_json"] {
+  min-height: 10rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  resize: vertical;
+}
 .organization-notification-test__lookup {
   display: grid;
   gap: 0.55rem;
