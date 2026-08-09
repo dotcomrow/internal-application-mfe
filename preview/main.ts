@@ -20871,6 +20871,11 @@ type MfeManagementScrollState = {
   platformDetailsOpenState: Record<string, boolean>;
 };
 
+const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 2_000;
+let pendingInteractionScrollState: MfeManagementScrollState | null = null;
+let pendingInteractionScrollStateExpiresAt = 0;
+let interactionScrollCaptureTarget: HTMLElement | null = null;
+
 function isElementScrollable(element: HTMLElement): boolean {
   return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
 }
@@ -20923,6 +20928,61 @@ function captureMfeManagementScrollState(): MfeManagementScrollState {
     ancestorScrollState: captureAppRootAncestorScrollState(),
     platformDetailsOpenState,
   };
+}
+
+function rememberPreInteractionScrollState(): void {
+  if (!appRoot) {
+    return;
+  }
+  pendingInteractionScrollState = captureMfeManagementScrollState();
+  pendingInteractionScrollStateExpiresAt = Date.now() + INTERACTION_SCROLL_RESTORE_WINDOW_MS;
+}
+
+function getRenderScrollState(capturedState: MfeManagementScrollState): MfeManagementScrollState {
+  if (pendingInteractionScrollState && Date.now() <= pendingInteractionScrollStateExpiresAt) {
+    return pendingInteractionScrollState;
+  }
+  pendingInteractionScrollState = null;
+  pendingInteractionScrollStateExpiresAt = 0;
+  return capturedState;
+}
+
+const PRE_INTERACTION_SCROLL_EVENTS = [
+  "pointerdown",
+  "mousedown",
+  "touchstart",
+  "keydown",
+  "focusin",
+] as const;
+
+function installInteractionScrollCapture(): void {
+  if (!appRoot || interactionScrollCaptureTarget === appRoot) {
+    return;
+  }
+  if (interactionScrollCaptureTarget) {
+    uninstallInteractionScrollCapture();
+  }
+  interactionScrollCaptureTarget = appRoot;
+  for (const eventName of PRE_INTERACTION_SCROLL_EVENTS) {
+    interactionScrollCaptureTarget.addEventListener(eventName, rememberPreInteractionScrollState, {
+      capture: true,
+      passive: true,
+    });
+  }
+}
+
+function uninstallInteractionScrollCapture(): void {
+  if (!interactionScrollCaptureTarget) {
+    return;
+  }
+  for (const eventName of PRE_INTERACTION_SCROLL_EVENTS) {
+    interactionScrollCaptureTarget.removeEventListener(eventName, rememberPreInteractionScrollState, {
+      capture: true,
+    });
+  }
+  interactionScrollCaptureTarget = null;
+  pendingInteractionScrollState = null;
+  pendingInteractionScrollStateExpiresAt = 0;
 }
 
 function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
@@ -20984,7 +21044,7 @@ function render(): void {
   if (!appRoot) {
     return;
   }
-  const scrollState = captureMfeManagementScrollState();
+  const scrollState = getRenderScrollState(captureMfeManagementScrollState());
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
   appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
@@ -21077,6 +21137,18 @@ function render(): void {
         applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
       }
     }, 80);
+    window.setTimeout(() => {
+      restoreMfeManagementScrollState(scrollState);
+      if (systemStatusHardwareDialogOpen) {
+        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+      }
+    }, 180);
+    window.setTimeout(() => {
+      restoreMfeManagementScrollState(scrollState);
+      if (systemStatusHardwareDialogOpen) {
+        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+      }
+    }, 360);
   });
 
   if (navMode === "touch") {
@@ -21110,6 +21182,7 @@ export function mountInternalOperationsMfe(
   appRoot.style.overflow = "hidden";
   appRoot.style.margin = "0";
   appRoot.style.padding = "0";
+  installInteractionScrollCapture();
 
   if (typeof window !== "undefined" && !runtimeProfileListener) {
     runtimeProfileListener = handleRuntimeDeviceProfileEvent;
@@ -21145,6 +21218,7 @@ export function mountInternalOperationsMfe(
       platformManagementRefreshing = false;
       stopPlatformManagementStatusPoll();
       removeTouchNavigationPortal();
+      uninstallInteractionScrollCapture();
       if (appRoot) {
         appRoot.innerHTML = "";
       }
