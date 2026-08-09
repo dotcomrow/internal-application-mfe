@@ -84,10 +84,11 @@ body {
   min-width: 100%;
   max-width: 100%;
   display: block;
+  overflow-x: hidden;
 }`,
 
   shell: `.app-shell {
-  max-width: none;
+  max-width: 100%;
   width: 100%;
   margin: 0;
   padding: 0.55rem;
@@ -98,6 +99,7 @@ body {
   height: 100%;
   max-height: 100%;
   overflow: hidden;
+  overflow-x: hidden;
 }`,
 
   navigation: `.function-nav {
@@ -312,8 +314,11 @@ body {
   gap: 0.08rem;
   padding-bottom: 0.45rem;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   height: 100%;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
 }`,
 
 cards: `.section-card {
@@ -322,6 +327,8 @@ cards: `.section-card {
   background: var(--app-surface);
   box-shadow: var(--app-shadow);
   padding: 0.85rem;
+  min-width: 0;
+  max-width: 100%;
 }
 .section-card--compact {
   padding: 0.75rem;
@@ -333,6 +340,8 @@ cards: `.section-card {
   gap: 0.5rem;
   justify-content: flex-start;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .section-title-wrap--inline {
@@ -340,6 +349,10 @@ cards: `.section-card {
   justify-content: space-between;
   align-items: baseline;
   flex-wrap: wrap;
+}
+.section-title-wrap > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .section-title-wrap h2,
 .section-title-wrap h3,
@@ -376,6 +389,7 @@ input,
 select,
 textarea {
   font: inherit;
+  max-width: 100%;
 }
 button,
 .secondary,
@@ -385,6 +399,7 @@ button,
   padding: 0.38rem 0.68rem;
   font-weight: 600;
   cursor: pointer;
+  min-width: 0;
 }
 button {
   background: var(--app-brand);
@@ -412,6 +427,8 @@ button:disabled {
   gap: 0.35rem;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 .form-actions {
   margin-top: 0.45rem;
@@ -422,10 +439,12 @@ button:disabled {
 .grid-two {
   display: grid;
   gap: 0.7rem;
+  min-width: 0;
+  max-width: 100%;
 }
 .metrics-grid,
 .records-grid {
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
 }
 .grid-two {
   grid-template-columns: 1fr;
@@ -439,6 +458,8 @@ button:disabled {
   border-radius: 10px;
   background: var(--app-surface-2);
   padding: 0.8rem;
+  min-width: 0;
+  max-width: 100%;
 }
 .metric-card h3,
 .record-card h3,
@@ -1275,11 +1296,10 @@ button:disabled {
   background: var(--app-error);
 }
 .system-status__tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: max-content;
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.42rem;
-  overflow-x: auto;
+  overflow-x: hidden;
   padding: 0.1rem 0 0.25rem;
   scrollbar-width: none;
 }
@@ -2552,6 +2572,26 @@ button:disabled {
   }
 }
 @media (max-width: 760px) {
+  .page-content,
+  .page-content * {
+    max-width: 100%;
+  }
+  .page-content * {
+    min-width: 0;
+  }
+  .page-content table {
+    width: 100%;
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+  .page-content th,
+  .page-content td {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+  .page-content [class$="__table-wrap"] {
+    overflow-x: hidden;
+  }
   .platform-notifications-page,
   .platform-notification-templates-page,
   .platform-notifications-page *,

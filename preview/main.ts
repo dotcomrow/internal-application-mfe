@@ -20859,13 +20859,39 @@ type MfeManagementScrollState = {
   organizationListScrollTop: number;
   organizationWorkspaceScrollTop: number;
   pageScrollTop: number;
+  pageScrollLeft: number;
   detailDialogScrollTop: number;
   windowScrollX: number;
   windowScrollY: number;
   documentScrollTop: number;
+  documentScrollLeft: number;
   bodyScrollTop: number;
+  bodyScrollLeft: number;
+  ancestorScrollState: Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }>;
   platformDetailsOpenState: Record<string, boolean>;
 };
+
+function isElementScrollable(element: HTMLElement): boolean {
+  return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
+}
+
+function captureAppRootAncestorScrollState(): Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }> {
+  const snapshots: Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }> = [];
+  const seen = new Set<HTMLElement>();
+  let current = appRoot?.parentElement ?? null;
+  while (current) {
+    if (!seen.has(current) && isElementScrollable(current)) {
+      seen.add(current);
+      snapshots.push({
+        element: current,
+        scrollLeft: current.scrollLeft,
+        scrollTop: current.scrollTop,
+      });
+    }
+    current = current.parentElement;
+  }
+  return snapshots;
+}
 
 function captureMfeManagementScrollState(): MfeManagementScrollState {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
@@ -20886,11 +20912,15 @@ function captureMfeManagementScrollState(): MfeManagementScrollState {
     organizationListScrollTop: organizationList?.scrollTop ?? 0,
     organizationWorkspaceScrollTop: organizationWorkspace?.scrollTop ?? 0,
     pageScrollTop: pageContent?.scrollTop ?? 0,
+    pageScrollLeft: pageContent?.scrollLeft ?? 0,
     detailDialogScrollTop: detailDialogBody?.scrollTop ?? 0,
     windowScrollX: window.scrollX,
     windowScrollY: window.scrollY,
     documentScrollTop: scrollingElement?.scrollTop ?? 0,
+    documentScrollLeft: scrollingElement?.scrollLeft ?? 0,
     bodyScrollTop: document.body?.scrollTop ?? 0,
+    bodyScrollLeft: document.body?.scrollLeft ?? 0,
+    ancestorScrollState: captureAppRootAncestorScrollState(),
     platformDetailsOpenState,
   };
 }
@@ -20915,14 +20945,27 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
   if (Number.isFinite(state.pageScrollTop) && pageContent) {
     pageContent.scrollTop = Math.max(0, Math.floor(state.pageScrollTop));
   }
+  if (Number.isFinite(state.pageScrollLeft) && pageContent) {
+    pageContent.scrollLeft = Math.max(0, Math.floor(state.pageScrollLeft));
+  }
   if (Number.isFinite(state.detailDialogScrollTop) && detailDialogBody) {
     detailDialogBody.scrollTop = Math.max(0, Math.floor(state.detailDialogScrollTop));
+  }
+  for (const snapshot of state.ancestorScrollState) {
+    snapshot.element.scrollTop = Math.max(0, Math.floor(snapshot.scrollTop));
+    snapshot.element.scrollLeft = Math.max(0, Math.floor(snapshot.scrollLeft));
   }
   if (Number.isFinite(state.documentScrollTop) && scrollingElement) {
     scrollingElement.scrollTop = Math.max(0, Math.floor(state.documentScrollTop));
   }
+  if (Number.isFinite(state.documentScrollLeft) && scrollingElement) {
+    scrollingElement.scrollLeft = Math.max(0, Math.floor(state.documentScrollLeft));
+  }
   if (Number.isFinite(state.bodyScrollTop) && document.body) {
     document.body.scrollTop = Math.max(0, Math.floor(state.bodyScrollTop));
+  }
+  if (Number.isFinite(state.bodyScrollLeft) && document.body) {
+    document.body.scrollLeft = Math.max(0, Math.floor(state.bodyScrollLeft));
   }
   appRoot?.querySelectorAll<HTMLDetailsElement>("details[data-platform-details-key]").forEach((details) => {
     const key = details.dataset.platformDetailsKey;
@@ -20932,7 +20975,8 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
   });
   if (Number.isFinite(state.windowScrollX) && Number.isFinite(state.windowScrollY)) {
     const y = Math.max(0, Math.floor(Math.max(state.windowScrollY, state.documentScrollTop, state.bodyScrollTop)));
-    window.scrollTo(Math.max(0, Math.floor(state.windowScrollX)), y);
+    const x = Math.max(0, Math.floor(Math.max(state.windowScrollX, state.documentScrollLeft, state.bodyScrollLeft)));
+    window.scrollTo(x, y);
   }
 }
 
@@ -21062,7 +21106,7 @@ export function mountInternalOperationsMfe(
   appRoot.style.minHeight = "100dvh";
   appRoot.style.width = "100%";
   appRoot.style.minWidth = "100%";
-  appRoot.style.maxWidth = "none";
+  appRoot.style.maxWidth = "100%";
   appRoot.style.overflow = "hidden";
   appRoot.style.margin = "0";
   appRoot.style.padding = "0";
