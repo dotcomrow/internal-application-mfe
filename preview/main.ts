@@ -20827,10 +20827,38 @@ type MfeManagementScrollState = {
   platformDetailsOpenState: Record<string, boolean>;
 };
 
+type MfeScrollGestureStart = {
+  x: number;
+  y: number;
+};
+
 const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 10_000;
+const INTERACTION_SCROLL_CANCEL_THRESHOLD_PX = 14;
+const INTERACTION_SCROLL_CONTROL_SELECTOR = [
+  "a[href]",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "summary",
+  "[contenteditable='true']",
+  "[role='button']",
+  "[role='combobox']",
+  "[role='listbox']",
+  "[role='menu']",
+  "[role='menuitem']",
+  "[role='option']",
+  "[role='tab']",
+  "[role='switch']",
+  "[role='checkbox']",
+  "[role='radio']",
+  "[tabindex]",
+].join(",");
 let pendingInteractionScrollState: MfeManagementScrollState | null = null;
 let pendingInteractionScrollStateExpiresAt = 0;
 let interactionScrollCaptureInstalled = false;
+let interactionScrollGestureStart: MfeScrollGestureStart | null = null;
+let interactionScrollRestoreGeneration = 0;
 
 function isElementScrollable(element: HTMLElement): boolean {
   return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
@@ -20911,17 +20939,77 @@ function isMfeInteractionEvent(event: Event): boolean {
   return isElementInsideMfeSurface(getEventElementTarget(event));
 }
 
+function isMfeScrollPreservingInteractionEvent(event: Event): boolean {
+  const target = getEventElementTarget(event);
+  return Boolean(
+    target
+      && isElementInsideMfeSurface(target)
+      && target.closest(INTERACTION_SCROLL_CONTROL_SELECTOR),
+  );
+}
+
+function getMfeEventPoint(event: Event): { x: number; y: number } | null {
+  if (typeof TouchEvent !== "undefined" && event instanceof TouchEvent) {
+    const touch = event.touches[0] ?? event.changedTouches[0] ?? null;
+    return touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+  if (
+    (typeof PointerEvent !== "undefined" && event instanceof PointerEvent)
+    || event instanceof MouseEvent
+  ) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  return null;
+}
+
+function rememberInteractionScrollGestureStart(event: Event): void {
+  const point = getMfeEventPoint(event);
+  if (!point) {
+    interactionScrollGestureStart = null;
+    return;
+  }
+  interactionScrollGestureStart = {
+    ...point,
+  };
+}
+
+function getInteractionScrollGestureDistance(event: Event): number {
+  const point = getMfeEventPoint(event);
+  if (!point || !interactionScrollGestureStart) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return Math.hypot(point.x - interactionScrollGestureStart.x, point.y - interactionScrollGestureStart.y);
+}
+
+function cancelPendingInteractionScrollState(): void {
+  pendingInteractionScrollState = null;
+  pendingInteractionScrollStateExpiresAt = 0;
+  interactionScrollGestureStart = null;
+  interactionScrollRestoreGeneration += 1;
+}
+
 function scheduleScrollStateRestore(state: MfeManagementScrollState): void {
-  restoreMfeManagementScrollState(state);
-  window.requestAnimationFrame(() => {
+  const restoreGeneration = interactionScrollRestoreGeneration;
+  const restoreIfCurrent = () => {
+    if (
+      pendingInteractionScrollState !== state
+      || Date.now() > pendingInteractionScrollStateExpiresAt
+      || restoreGeneration !== interactionScrollRestoreGeneration
+    ) {
+      return;
+    }
     restoreMfeManagementScrollState(state);
+  };
+  restoreIfCurrent();
+  window.requestAnimationFrame(() => {
+    restoreIfCurrent();
     window.requestAnimationFrame(() => {
-      restoreMfeManagementScrollState(state);
+      restoreIfCurrent();
     });
   });
   for (const delay of [0, 50, 120, 250, 500, 900]) {
     window.setTimeout(() => {
-      restoreMfeManagementScrollState(state);
+      restoreIfCurrent();
     }, delay);
   }
 }
@@ -20930,8 +21018,15 @@ function rememberPreInteractionScrollState(event?: Event): void {
   if (!appRoot) {
     return;
   }
-  if (event && !isMfeInteractionEvent(event)) {
+  if (event && !isMfeScrollPreservingInteractionEvent(event)) {
     return;
+  }
+  if (
+    event?.type === "pointerdown"
+    || event?.type === "mousedown"
+    || event?.type === "touchstart"
+  ) {
+    rememberInteractionScrollGestureStart(event);
   }
   if (
     pendingInteractionScrollState &&
@@ -20943,7 +21038,9 @@ function rememberPreInteractionScrollState(event?: Event): void {
   }
   pendingInteractionScrollState = captureMfeManagementScrollState();
   pendingInteractionScrollStateExpiresAt = Date.now() + INTERACTION_SCROLL_RESTORE_WINDOW_MS;
-  scheduleScrollStateRestore(pendingInteractionScrollState);
+  if (event?.type === "focusin" || event?.type === "keydown") {
+    scheduleScrollStateRestore(pendingInteractionScrollState);
+  }
 }
 
 function getRenderScrollState(capturedState: MfeManagementScrollState): MfeManagementScrollState {
@@ -20971,16 +21068,31 @@ const POST_INTERACTION_SCROLL_EVENTS = [
   "touchend",
 ] as const;
 
+const CANCEL_INTERACTION_SCROLL_EVENTS = [
+  "wheel",
+  "touchmove",
+  "pointermove",
+] as const;
+
 function restorePendingInteractionScrollState(event?: Event): void {
   if (!pendingInteractionScrollState || Date.now() > pendingInteractionScrollStateExpiresAt) {
-    pendingInteractionScrollState = null;
-    pendingInteractionScrollStateExpiresAt = 0;
+    cancelPendingInteractionScrollState();
     return;
   }
-  if (event && !isMfeInteractionEvent(event)) {
+  if (event && !isMfeScrollPreservingInteractionEvent(event)) {
     return;
   }
   scheduleScrollStateRestore(pendingInteractionScrollState);
+}
+
+function cancelPendingInteractionScrollOnUserScroll(event: Event): void {
+  if (!pendingInteractionScrollState || !isMfeInteractionEvent(event)) {
+    return;
+  }
+  if (event.type !== "wheel" && getInteractionScrollGestureDistance(event) < INTERACTION_SCROLL_CANCEL_THRESHOLD_PX) {
+    return;
+  }
+  cancelPendingInteractionScrollState();
 }
 
 function installInteractionScrollCapture(): void {
@@ -20996,6 +21108,12 @@ function installInteractionScrollCapture(): void {
   }
   for (const eventName of POST_INTERACTION_SCROLL_EVENTS) {
     document.addEventListener(eventName, restorePendingInteractionScrollState, {
+      capture: true,
+      passive: true,
+    });
+  }
+  for (const eventName of CANCEL_INTERACTION_SCROLL_EVENTS) {
+    document.addEventListener(eventName, cancelPendingInteractionScrollOnUserScroll, {
       capture: true,
       passive: true,
     });
@@ -21016,9 +21134,13 @@ function uninstallInteractionScrollCapture(): void {
       capture: true,
     });
   }
+  for (const eventName of CANCEL_INTERACTION_SCROLL_EVENTS) {
+    document.removeEventListener(eventName, cancelPendingInteractionScrollOnUserScroll, {
+      capture: true,
+    });
+  }
   interactionScrollCaptureInstalled = false;
-  pendingInteractionScrollState = null;
-  pendingInteractionScrollStateExpiresAt = 0;
+  cancelPendingInteractionScrollState();
 }
 
 function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
