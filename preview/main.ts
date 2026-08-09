@@ -16826,15 +16826,6 @@ function createPlatformManagementPage(): HTMLElement {
               }),
               createElement("button", (button) => {
                 button.type = "button";
-                button.className = "secondary";
-                button.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
-                button.textContent = platformDeploySecretsLoading ? "Loading secrets..." : "Deploy secrets";
-                button.addEventListener("click", () => {
-                  void openPlatformDeploySecretsDialog();
-                });
-              }),
-              createElement("button", (button) => {
-                button.type = "button";
                 button.textContent = "New app";
                 button.addEventListener("click", () => {
                   editingPlatformAppId = null;
