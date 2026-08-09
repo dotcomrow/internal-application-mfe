@@ -9307,6 +9307,29 @@ function isPlatformOperationActive(operation: PlatformAppOperation): boolean {
   return isPlatformOperationBusy(getPlatformOperationEffectiveStatus(operation));
 }
 
+function getActivePlatformOperationForApp(appId: string): PlatformAppOperation | null {
+  return getPlatformOperationsForApp(appId).find(isPlatformOperationActive) ?? null;
+}
+
+function isPlatformAppLockedForDeployment(app: PlatformApp): boolean {
+  return isPlatformDeploymentBusy(app.deployment_status)
+    || Boolean(getActivePlatformOperationForApp(app.id))
+    || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+}
+
+function getPlatformAppDeploymentLockLabel(app: PlatformApp): string {
+  if (!isPlatformAppLockedForDeployment(app)) {
+    return "";
+  }
+  if (app.deployment_status === "destroying") {
+    return "Destroying";
+  }
+  if (app.deployment_status === "queued") {
+    return "Queued";
+  }
+  return "Deploying";
+}
+
 function hasActivePlatformManagementWork(): boolean {
   return platformApps.some((app) => isPlatformDeploymentBusy(app.deployment_status))
     || platformAppOperations.some(isPlatformOperationActive)
@@ -16751,7 +16774,6 @@ function createPlatformManagementPage(): HTMLElement {
   const editingApp = getEditingPlatformApp();
   const detailApp = getSelectedPlatformDetailApp();
   const appDraft = editingApp ?? getDefaultPlatformAppDraft("");
-  const deployedApps = platformApps.filter((app) => app.deployment_status === "deployed");
   const runningOperations = platformAppOperations.filter(
     isPlatformOperationActive,
   );
@@ -16762,10 +16784,8 @@ function createPlatformManagementPage(): HTMLElement {
   const statusDescription = platformManagementLoading
     ? "Loading Directus platform app records..."
     : platformManagementRefreshing
-      ? "Refreshing deployment status..."
-      : hasActivePlatformManagementWork()
-        ? "Deployment activity is running; status refreshes automatically."
-        : "Manage platform app records and queue deployment operations.";
+      ? "Refreshing app records..."
+      : "Manage platform app records and queue deployment operations.";
 
   return createElement("section", (section) => {
     section.className = "section-card organization-management-page";
@@ -16787,8 +16807,6 @@ function createPlatformManagementPage(): HTMLElement {
                 chips.className = "inline-actions organization-status-strip";
                 chips.append(
                   createPlatformChip(`${platformApps.length} apps`),
-                  createPlatformChip(`${deployedApps.length} deployed`, deployedApps.length > 0 ? "success" : "pending"),
-                  createPlatformChip(`${runningOperations.length} running`, runningOperations.length > 0 ? "warning" : "pending"),
                   createPlatformChip(`${countAppsByRealm("internal")} internal / ${countAppsByRealm("external")} external`),
                 );
               }),
@@ -16933,11 +16951,9 @@ function createPlatformManagementPage(): HTMLElement {
     const isSelected = app.id === selectedPlatformAppDetailId;
     const deployOperation: PlatformOperationType =
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "update";
-    const hasActiveDeployment = ["queued", "deploying", "destroying"].includes(app.deployment_status);
-    const isBusyForApp = hasActiveDeployment || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+    const isLockedForDeployment = isPlatformAppLockedForDeployment(app);
+    const deploymentLockLabel = getPlatformAppDeploymentLockLabel(app);
     const canDestroyResources = app.deployment_status !== "not_deployed" && app.deployment_status !== "destroyed";
-    const latestOperation = getLatestPlatformOperationForApp(app.id);
-    const latestOperationStatus = latestOperation ? getPlatformOperationEffectiveStatus(latestOperation) : null;
 
     return createElement("article", (card) => {
       card.className = `record-card organization-app-card${isEditing || isSelected ? " record-card--active" : ""}`;
@@ -16971,8 +16987,10 @@ function createPlatformManagementPage(): HTMLElement {
               chips.append(
                 createPlatformChip(app.keycloak_realm),
                 createPlatformChip(app.status, app.status === "active" ? "success" : app.status === "draft" ? "pending" : "warning"),
-                createPlatformChip(app.deployment_status.replace(/_/g, " "), getPlatformDeploymentTone(app.deployment_status)),
               );
+              if (deploymentLockLabel) {
+                chips.append(createPlatformChip(deploymentLockLabel, "warning"));
+              }
             }),
           );
         }),
@@ -16991,15 +17009,10 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("p", (p) => {
               p.textContent = app.last_error
                 ? `Last error: ${app.last_error}`
-                : latestOperation
-                  ? `Latest ${latestOperation.operation_type}: ${latestOperationStatus} - ${getPlatformOperationCurrentMessage(latestOperation)}`
                 : `Updated ${formatStamp(app.date_updated || app.date_created)}`;
             }),
           );
         }),
-        latestOperation && isPlatformOperationActive(latestOperation)
-          ? createPlatformOperationDetailBlock(latestOperation, true)
-          : document.createTextNode(""),
         createElement("div", (actions) => {
           actions.className = "inline-actions organization-app-actions";
           actions.append(
@@ -17016,8 +17029,8 @@ function createPlatformManagementPage(): HTMLElement {
             }),
             createElement("button", (button) => {
               button.type = "button";
-              button.textContent = isEditing ? "Editing" : "Edit";
-              button.disabled = isEditing;
+              button.textContent = isLockedForDeployment ? "Locked" : isEditing ? "Editing" : "Edit";
+              button.disabled = isEditing || isLockedForDeployment;
               button.addEventListener("click", () => {
                 editingPlatformAppId = app.id;
                 selectedPlatformAppDetailId = null;
@@ -17028,8 +17041,8 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "secondary";
-              button.disabled = isBusyForApp;
-              button.textContent = hasActiveDeployment ? "Deployment running" : deployOperation === "create" ? "Deploy app" : "Update app";
+              button.disabled = isLockedForDeployment;
+              button.textContent = deploymentLockLabel || (deployOperation === "create" ? "Deploy app" : "Update app");
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, deployOperation);
               });
@@ -17037,7 +17050,7 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "danger";
-              button.disabled = isBusyForApp;
+              button.disabled = isLockedForDeployment;
               button.title = canDestroyResources
                 ? "Destroy managed resources and remove this app"
                 : "Remove this app from Applications";
@@ -17081,12 +17094,10 @@ function createPlatformManagementPage(): HTMLElement {
   }
 
   function createPlatformAppDetailPanel(app: PlatformApp): HTMLElement {
-    const operations = getPlatformOperationsForApp(app.id);
-    const latestOperation = operations[0] ?? null;
     const deployOperation: PlatformOperationType =
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "update";
-    const isBusyForApp = ["queued", "deploying", "destroying"].includes(app.deployment_status)
-      || Boolean(platformOperationInFlightKey?.endsWith(`:${app.id}`));
+    const isLockedForDeployment = isPlatformAppLockedForDeployment(app);
+    const deploymentLockLabel = getPlatformAppDeploymentLockLabel(app);
 
     return createElement("article", (panel) => {
       panel.className = "form-card organization-app-detail";
@@ -17109,8 +17120,10 @@ function createPlatformManagementPage(): HTMLElement {
               chips.className = "inline-actions";
               chips.append(
                 createPlatformChip(app.status, app.status === "active" ? "success" : app.status === "draft" ? "pending" : "warning"),
-                createPlatformChip(app.deployment_status.replace(/_/g, " "), getPlatformDeploymentTone(app.deployment_status)),
               );
+              if (deploymentLockLabel) {
+                chips.append(createPlatformChip(deploymentLockLabel, "warning"));
+              }
             }),
           );
         }),
@@ -17144,7 +17157,8 @@ function createPlatformManagementPage(): HTMLElement {
           actions.append(
             createElement("button", (button) => {
               button.type = "button";
-              button.textContent = "Edit app";
+              button.disabled = isLockedForDeployment;
+              button.textContent = isLockedForDeployment ? "Edit locked" : "Edit app";
               button.addEventListener("click", () => {
                 editingPlatformAppId = app.id;
                 selectedPlatformAppDetailId = null;
@@ -17155,8 +17169,8 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "secondary";
-              button.disabled = isBusyForApp;
-              button.textContent = isBusyForApp ? "Deployment running" : deployOperation === "create" ? "Deploy app" : "Update app";
+              button.disabled = isLockedForDeployment;
+              button.textContent = deploymentLockLabel || (deployOperation === "create" ? "Deploy app" : "Update app");
               button.addEventListener("click", () => {
                 void queuePlatformAppOperation(app, deployOperation);
               });
@@ -17164,7 +17178,7 @@ function createPlatformManagementPage(): HTMLElement {
             createElement("button", (button) => {
               button.type = "button";
               button.className = "danger";
-              button.disabled = isBusyForApp;
+              button.disabled = isLockedForDeployment;
               button.textContent = "Delete app";
               button.addEventListener("click", () => {
                 void deletePlatformApp(app);
@@ -17192,8 +17206,6 @@ function createPlatformManagementPage(): HTMLElement {
           }),
         );
       }
-
-      panel.append(createPlatformAppOperationHistory(app, latestOperation, operations));
     });
   }
 
@@ -17211,80 +17223,15 @@ function createPlatformManagementPage(): HTMLElement {
     });
   }
 
-  function createPlatformAppOperationHistory(
-    app: PlatformApp,
-    latestOperation: PlatformAppOperation | null,
-    operations: PlatformAppOperation[],
-  ): HTMLElement {
-    return createElement("section", (section) => {
-      section.className = "organization-app-detail__operations";
-      section.append(
-        createElement("div", (header) => {
-          header.className = "section-title-wrap";
-          header.append(
-            createElement("h4", (h4) => {
-              h4.textContent = "Operation history";
-            }),
-            createElement("p", (p) => {
-              p.className = "section-muted";
-              p.textContent = operations.length > 0
-                ? `${operations.length} operation${operations.length === 1 ? "" : "s"} recorded for ${app.app_key}`
-                : "No operations recorded for this app.";
-            }),
-          );
-        }),
-      );
-
-      if (!latestOperation) {
-        return;
-      }
-
-      section.append(createPlatformOperationDetailBlock(latestOperation));
-
-      const previousOperations = operations.slice(1, 8);
-      if (previousOperations.length > 0) {
-        section.append(
-          createElement("div", (list) => {
-            list.className = "organization-app-detail__operation-list";
-            for (const operation of previousOperations) {
-              const effectiveStatus = getPlatformOperationEffectiveStatus(operation);
-              list.append(
-                createElement("details", (details) => {
-                  details.className = "organization-app-detail__operation-entry";
-                  const key = `operation:${operation.id}:history`;
-                  details.dataset.platformDetailsKey = key;
-                  configurePlatformOperationDetailsState(
-                    details,
-                    key,
-                    false,
-                  );
-                  details.append(
-                    createElement("summary", (summary) => {
-                      summary.append(
-                        createElement("span", (span) => {
-                          span.textContent = `${operation.operation_type} | ${formatStamp(operation.requested_at)}`;
-                        }),
-                        createPlatformChip(effectiveStatus, getPlatformOperationStatusTone(effectiveStatus)),
-                      );
-                    }),
-                    createPlatformOperationDetailBlock(operation),
-                  );
-                }),
-              );
-            }
-          }),
-        );
-      }
-    });
-  }
-
   function createPlatformAppForm(activeApp: PlatformApp, isEditingApp: boolean): HTMLElement {
+    const isLockedForDeployment = isEditingApp && isPlatformAppLockedForDeployment(activeApp);
+
     return createElement("form", (form) => {
       form.className = "form-card organization-app-form";
       form.innerHTML = `
         <div class="section-title-wrap">
           <h3>${isEditingApp ? "Edit application" : "Create application"}</h3>
-          <p class="section-muted">Name and realm are the required shell-app inputs. Derived defaults can be edited before deploy.</p>
+          <p class="section-muted">${isLockedForDeployment ? "This app is deploying. Changes are locked until the active operation finishes." : "Name and realm are the required shell-app inputs. Derived defaults can be edited before deploy."}</p>
         </div>
         <div class="grid-two">
           <label>App name<input name="app_key" required placeholder="customer-portal" /></label>
@@ -17344,7 +17291,19 @@ function createPlatformManagementPage(): HTMLElement {
       setValue(form, "preview_cache_refresh_url", activeApp.preview_cache_refresh_url);
       setValue(form, "config_json", formatJsonForForm(activeApp.config_json));
 
+      if (isLockedForDeployment) {
+        form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea").forEach((control) => {
+          control.disabled = true;
+        });
+        form.querySelector<HTMLButtonElement>("button[type='submit']")?.setAttribute("disabled", "true");
+        form.querySelector<HTMLButtonElement>("[data-save-only]")?.setAttribute("disabled", "true");
+        form.querySelector<HTMLButtonElement>("[data-derive]")?.setAttribute("disabled", "true");
+      }
+
       const deriveValues = () => {
+        if (isLockedForDeployment) {
+          return;
+        }
         const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
         const domain = getValue(form, "domain") || platformManagementConfig.defaultDomain;
         const prodHost = formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
@@ -17380,10 +17339,16 @@ function createPlatformManagementPage(): HTMLElement {
         render();
       });
       form.querySelector<HTMLButtonElement>("[data-save-only]")?.addEventListener("click", () => {
+        if (isLockedForDeployment) {
+          return;
+        }
         void upsertPlatformAppFromForm(form, false);
       });
       form.addEventListener("submit", (event) => {
         event.preventDefault();
+        if (isLockedForDeployment) {
+          return;
+        }
         void upsertPlatformAppFromForm(form, true);
       });
     });

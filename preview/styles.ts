@@ -2540,26 +2540,6 @@ button:disabled {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.organization-app-detail__operations,
-.organization-app-detail__operation-list {
-  display: grid;
-  gap: 0.55rem;
-  min-width: 0;
-}
-.organization-app-detail__operation-entry {
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  padding: 0.55rem;
-  background: color-mix(in srgb, var(--app-surface), var(--app-panel) 30%);
-}
-.organization-app-detail__operation-entry summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  cursor: pointer;
-  font-size: 0.84rem;
-}
 @media (max-width: 900px) {
   .organization-management-grid {
     grid-template-columns: 1fr;
