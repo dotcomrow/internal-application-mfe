@@ -15443,52 +15443,6 @@ function platformNotificationTemplateParameterLabels(value: unknown[] | Record<s
   return platformNotificationTemplateRequiredParameterKeys(value);
 }
 
-function createPlatformNotificationTemplateParameterSummary(template: PlatformNotificationTemplateRecord): HTMLElement {
-  const required = platformNotificationTemplateParameterLabels(template.required_parameters_json);
-  const sampleKeys = Object.keys(template.sample_parameters_json);
-  return createElement("div", (summary) => {
-    summary.className = "platform-notification-templates__params";
-    summary.append(
-      createElement("div", (group) => {
-        group.append(
-          createElement("strong", (label) => {
-            label.textContent = "Required parameters";
-          }),
-          createElement("div", (chips) => {
-            chips.className = "inline-actions";
-            if (required.length) {
-              chips.append(...required.slice(0, 16).map((entry) => createPlatformChip(entry)));
-              if (required.length > 16) {
-                chips.append(createPlatformChip(`+${required.length - 16} more`));
-              }
-            } else {
-              chips.append(createPlatformChip("none declared", "pending"));
-            }
-          }),
-        );
-      }),
-      createElement("div", (group) => {
-        group.append(
-          createElement("strong", (label) => {
-            label.textContent = "Sample keys";
-          }),
-          createElement("div", (chips) => {
-            chips.className = "inline-actions";
-            if (sampleKeys.length) {
-              chips.append(...sampleKeys.slice(0, 16).map((entry) => createPlatformChip(entry)));
-              if (sampleKeys.length > 16) {
-                chips.append(createPlatformChip(`+${sampleKeys.length - 16} more`));
-              }
-            } else {
-              chips.append(createPlatformChip("none", "pending"));
-            }
-          }),
-        );
-      }),
-    );
-  });
-}
-
 function createPlatformNotificationTemplateList(): HTMLElement {
   return createElement("div", (list) => {
     list.className = "platform-notification-templates__list";
@@ -15783,10 +15737,7 @@ function createPlatformNotificationTemplatesPanel(): HTMLElement {
         if (platformNotificationTemplatesPanel === "list") {
           layout.append(createPlatformNotificationTemplateList());
         } else {
-          layout.append(
-            createPlatformNotificationTemplateEditorForm(selected, template, isBusy, modeLabel),
-            createPlatformNotificationTemplateParameterSummary(template),
-          );
+          layout.append(createPlatformNotificationTemplateEditorForm(selected, template, isBusy, modeLabel));
         }
       }),
     );
