@@ -10,15 +10,10 @@ type ViewId =
   | "billing"
   | "auth-gateways"
   | "mfe-management"
-  | "settings"
-  | "analytics"
+  | "organization"
   | "deployments"
   | "notifications"
-  | "templates"
-  | "roles"
-  | "tokens"
-  | "audit"
-  | "workflows";
+  | "templates";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
 type RegistryChannel = "all" | "preview" | "prod";
@@ -46,6 +41,9 @@ type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "
 type PlatformNotificationFallbackChannel = "email" | "sms";
 type PlatformNotificationChannel = "browser_push" | PlatformNotificationFallbackChannel;
 type PlatformNotificationTestProviderKey = "web-push:browser_push" | "smtp:default";
+type PlatformNotificationsPanel = "test" | "subscriptions";
+type PlatformNotificationTemplatesPanel = "list" | "editor";
+type PlatformDeploymentsPanel = "apps" | "workspace" | "activity";
 
 type PlatformDeploySecretsInput = {
   tfe_token: string;
@@ -1009,14 +1007,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: "billing", label: "Billing", summary: "Cloud spend", icon: "$" },
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
-  { id: "analytics", label: "Analytics", summary: "Usage metrics", icon: "📊" },
-  { id: "deployments", label: "Organization", summary: "Apps & deployment", icon: "▦" },
-  { id: "notifications", label: "Notifications", summary: "Browser delivery", icon: "🔔" },
-  { id: "templates", label: "Templates", summary: "Template registry", icon: "🗂️" },
-  { id: "roles", label: "Roles", summary: "Roles & permissions", icon: "🛡️" },
-  { id: "tokens", label: "Tokens", summary: "Token admin", icon: "🎟️" },
-  { id: "audit", label: "Audit", summary: "Events log", icon: "🧾" },
-  { id: "workflows", label: "Workflows", summary: "Automation tasks", icon: "⚙️" },
+  { id: "organization", label: "Organization", summary: "Top-level config", icon: "▦" },
+  { id: "deployments", label: "Apps", summary: "Deployments", icon: "🚀" },
+  { id: "notifications", label: "Notifications", summary: "Delivery tests", icon: "🔔" },
+  { id: "templates", label: "Templates", summary: "Notification content", icon: "🗂️" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
@@ -2426,17 +2420,13 @@ function isView(value: unknown): value is ViewId {
     value === "overview" ||
     value === "system-status" ||
     value === "runtime-status" ||
+    value === "billing" ||
     value === "auth-gateways" ||
     value === "mfe-management" ||
-    value === "settings" ||
-    value === "analytics" ||
+    value === "organization" ||
     value === "deployments" ||
     value === "notifications" ||
-    value === "templates" ||
-    value === "roles" ||
-    value === "tokens" ||
-    value === "audit" ||
-    value === "workflows"
+    value === "templates"
   );
 }
 
@@ -2874,6 +2864,8 @@ let platformNotificationTestBody = "This is a test notification from the interna
 let platformNotificationTargetAppId: string | null = null;
 let platformNotificationTargetOrganizationId: string | null = null;
 let platformNotificationTestProviderKey: PlatformNotificationTestProviderKey = DEFAULT_PLATFORM_NOTIFICATION_TEST_PROVIDER_KEY;
+let platformNotificationsPanel: PlatformNotificationsPanel = "test";
+let platformNotificationTemplatesPanel: PlatformNotificationTemplatesPanel = "list";
 let platformNotificationTestTemplateId = "";
 let platformNotificationTestParametersJson = "";
 let platformNotificationTestTargetType: PlatformNotificationTestTargetType = "current_browser";
@@ -2904,6 +2896,7 @@ let platformNotificationTemplatesStatus: PlatformNotificationTemplateLoadStatus 
 let platformNotificationTemplatesMessage = "Load notification templates to review Directus-backed content.";
 let platformNotificationTemplateFormMode: PlatformNotificationTemplateFormMode = "existing";
 let selectedPlatformNotificationTemplateId: string | null = null;
+let platformDeploymentsPanel: PlatformDeploymentsPanel = "apps";
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
@@ -2966,6 +2959,7 @@ const platformOperationOpenDetailKeys = new Set<string>();
 let editingPlatformAppId: string | null = null;
 let selectedPlatformAppDetailId: string | null = null;
 let editingPlatformOrganizationId: string | null = null;
+let creatingPlatformOrganization = false;
 let platformOperationInFlightKey: string | null = null;
 let platformDeploySecretsDialogOpen = false;
 let platformDeploySecretsLoading = false;
@@ -8291,7 +8285,7 @@ function maybeLoadDataForActiveView(view: ViewId): void {
     return;
   }
 
-  if (view === "deployments" || view === "notifications") {
+  if (view === "organization" || view === "deployments" || view === "notifications") {
     const notificationOrganizationsLoaded = view !== "notifications" || getPlatformOrganizationOptions().length > 0;
     if (view === "notifications" && !platformNotificationTemplatesLoaded && platformNotificationTemplatesStatus !== "loading") {
       void loadPlatformNotificationTemplates();
@@ -8300,8 +8294,15 @@ function maybeLoadDataForActiveView(view: ViewId): void {
       void loadPlatformManagement(platformManagementLoaded);
     } else if (view === "notifications") {
       ensurePlatformNotificationTargetAppFallback();
-    } else {
+    } else if (view === "deployments") {
       ensurePlatformManagementStatusPoll();
+    }
+    return;
+  }
+
+  if (view === "templates") {
+    if (!platformNotificationTemplatesLoaded && platformNotificationTemplatesStatus !== "loading") {
+      void loadPlatformNotificationTemplates();
     }
     return;
   }
@@ -9464,7 +9465,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
     if (editingPlatformOrganizationId && !platformOrganizations.some((org) => org.id === editingPlatformOrganizationId)) {
       editingPlatformOrganizationId = null;
     }
-    if (!editingPlatformOrganizationId) {
+    if (!editingPlatformOrganizationId && !creatingPlatformOrganization) {
       editingPlatformOrganizationId = getPlatformOrganizationOptions()[0]?.id ?? null;
     }
     if (editingPlatformAppId && !platformApps.some((app) => app.id === editingPlatformAppId)) {
@@ -9741,6 +9742,9 @@ async function archiveSelectedPlatformNotificationTemplate(): Promise<void> {
 }
 
 function getSelectedPlatformOrganization(): PlatformOrganization | null {
+  if (creatingPlatformOrganization) {
+    return null;
+  }
   const organizationOptions = getPlatformOrganizationOptions();
   if (editingPlatformOrganizationId) {
     const selected = organizationOptions.find((entry) => entry.id === editingPlatformOrganizationId);
@@ -11972,6 +11976,7 @@ async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promis
       setToast(`Created organization ${payload.organization_key}.`, "success");
     }
 
+    creatingPlatformOrganization = false;
     await loadPlatformManagement(true);
   } catch (error) {
     setToast(formatPlatformManagementError(error, "Failed to save organization config."), "error");
@@ -12222,14 +12227,14 @@ function setPlatformDeploySecretsDialogFeedback(
 
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
   if (!canDeletePlatformAppRecord(app)) {
-    if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key}? This will destroy managed resources first, then remove the app from Organization Management.`)) {
+    if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key}? This will destroy managed resources first, then remove the app from Applications.`)) {
       return;
     }
     await queuePlatformAppOperation(app, "delete");
     return;
   }
 
-  if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key} from Organization Management?`)) {
+  if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key} from Applications?`)) {
     return;
   }
 
@@ -13821,6 +13826,46 @@ function createPlatformChip(label: string, tone: string = ""): HTMLElement {
   });
 }
 
+function createPlatformSectionTabs<T extends string>(
+  tabs: Array<{ id: T; label: string; detail?: string }>,
+  activeId: T,
+  onSelect: (id: T) => void,
+): HTMLElement {
+  return createElement("div", (tabsWrap) => {
+    tabsWrap.className = "platform-section-tabs";
+    tabsWrap.setAttribute("role", "tablist");
+    for (const tab of tabs) {
+      const active = tab.id === activeId;
+      tabsWrap.append(
+        createElement("button", (button) => {
+          button.type = "button";
+          button.className = `platform-section-tabs__tab${active ? " platform-section-tabs__tab--active" : ""}`;
+          button.setAttribute("role", "tab");
+          button.setAttribute("aria-selected", String(active));
+          button.append(
+            createElement("span", (label) => {
+              label.textContent = tab.label;
+            }),
+          );
+          const detailText = tab.detail;
+          if (detailText) {
+            button.append(
+              createElement("small", (detail) => {
+                detail.textContent = detailText;
+              }),
+            );
+          }
+          button.addEventListener("click", () => {
+            if (!active) {
+              onSelect(tab.id);
+            }
+          });
+        }),
+      );
+    }
+  });
+}
+
 function formatJsonForForm(value: Record<string, unknown>): string {
   try {
     return JSON.stringify(value, null, 2);
@@ -14895,6 +14940,7 @@ function selectPlatformNotificationBrowserSubscription(result: PlatformNotificat
   platformNotificationTestTargetType = "browser_subscription";
   platformNotificationTestBrowserSubscriptionId = result.id;
   platformNotificationTestUserTarget = result.user_email || result.user_id || result.display_name || result.browser_installation_id;
+  platformNotificationsPanel = "test";
   platformNotificationSubscriptionSearchMessage = `Selected ${result.id}.`;
   platformNotificationTestMessage = `Selected ${result.display_name || result.user_email || result.browser_installation_id || result.id} for the browser notification test.`;
   render();
@@ -14946,121 +14992,110 @@ function createPlatformNotificationSubscriptionFlags(result: PlatformNotificatio
   });
 }
 
+function createPlatformNotificationSubscriptionResultCard(result: PlatformNotificationBrowserSubscriptionBrowseResult): HTMLElement {
+  const linkDisplayName = asString(result.notification_link?.display_name);
+  const owner = result.display_name || linkDisplayName || result.user_email || result.user_id || "Unnamed browser";
+  const actionDisabled = !result.id || result.status !== "active" || !result.has_endpoint;
+  const selected = result.id === platformNotificationTestBrowserSubscriptionId;
+  return createElement("article", (card) => {
+    card.className = `platform-notifications-subscriptions__result-card${selected ? " platform-notifications-subscriptions__result-card--selected" : ""}`;
+    card.append(
+      createElement("div", (header) => {
+        header.className = "platform-notifications-subscriptions__result-header";
+        header.append(
+          createPlatformNotificationSubscriptionTextBlock(
+            owner,
+            result.user_email || result.user_id || result.id,
+            result.source || "Unknown source",
+          ),
+          createElement("div", (statusList) => {
+            statusList.className = "platform-notifications-subscriptions__status-list";
+            statusList.append(
+              createPlatformChip(result.status || "status unknown", getPlatformNotificationSubscriptionStatusTone(result.status)),
+              createPlatformChip(result.permission || "permission unknown", getPlatformNotificationSubscriptionPermissionTone(result.permission)),
+            );
+            if (result.registration_status) {
+              statusList.append(createPlatformChip(result.registration_status));
+            }
+          }),
+        );
+      }),
+      createElement("div", (summary) => {
+        summary.className = "platform-notifications-subscriptions__result-grid";
+        summary.append(
+          createPlatformNotificationSubscriptionTextBlock(
+            "Browser",
+            result.browser_installation_id || "No browser installation",
+            result.endpoint_hash_prefix ? `endpoint ${result.endpoint_hash_prefix}` : "",
+          ),
+          createPlatformNotificationSubscriptionTextBlock(
+            "Last seen",
+            formatPlatformNotificationDateTime(result.last_seen_at),
+            result.date_updated ? `updated ${formatPlatformNotificationDateTime(result.date_updated)}` : "",
+          ),
+          createPlatformNotificationSubscriptionTextBlock(
+            "App",
+            result.organization_id ? `org ${result.organization_id}` : "organization missing",
+            result.app_id ? `app ${result.app_id}` : "",
+          ),
+        );
+      }),
+      createPlatformNotificationSubscriptionFlags(result),
+      createElement("details", (details) => {
+        details.className = "platform-notifications-subscriptions__record-details";
+        details.append(
+          createElement("summary", (summary) => {
+            summary.textContent = "Record details";
+          }),
+          createElement("div", (body) => {
+            body.className = "platform-notifications-subscriptions__record-details-body";
+            body.append(
+              createPlatformNotificationSubscriptionTextBlock("Subscription ID", result.id, ""),
+              createPlatformNotificationSubscriptionTextBlock("Browser installation ID", result.browser_installation_id || "-", ""),
+              createPlatformNotificationSubscriptionTextBlock("Endpoint hash", result.endpoint_hash_prefix || "-", ""),
+              createPlatformNotificationSubscriptionTextBlock("Created", formatPlatformNotificationDateTime(result.date_created), ""),
+              createPlatformNotificationSubscriptionTextBlock("Updated", formatPlatformNotificationDateTime(result.date_updated), ""),
+              createPlatformNotificationSubscriptionTextBlock("Expires", formatPlatformNotificationDateTime(result.expiration_time), ""),
+            );
+          }),
+        );
+      }),
+      createElement("div", (actions) => {
+        actions.className = "inline-actions platform-notifications-subscriptions__result-actions";
+        actions.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary platform-notifications-subscriptions__select";
+            button.disabled = actionDisabled;
+            button.title = actionDisabled
+              ? "Only active subscriptions with an endpoint can be used for a browser push test."
+              : "Use this subscription as the browser notification test target.";
+            button.textContent = selected ? "Selected for test" : "Use for test";
+            button.addEventListener("click", () => {
+              selectPlatformNotificationBrowserSubscription(result);
+            });
+          }),
+        );
+      }),
+    );
+  });
+}
+
 function createPlatformNotificationSubscriptionTable(results: PlatformNotificationBrowserSubscriptionBrowseResult[]): HTMLElement {
   if (results.length === 0) {
     return createElement("p", (message) => {
       message.className = "section-muted platform-notifications-subscriptions__empty";
       message.textContent = platformNotificationSubscriptionBrowseStatus === "done"
         ? "No subscriptions matched the current filters."
-        : "Load subscriptions to populate the table.";
+        : "Load subscriptions to populate the results.";
     });
   }
 
-  return createElement("div", (tableWrap) => {
-    tableWrap.className = "platform-notifications-subscriptions__table-wrap";
-    const table = createElement("table", (tableElement) => {
-      tableElement.className = "platform-notifications-subscriptions__table";
-      tableElement.append(
-        createElement("thead", (thead) => {
-          thead.innerHTML = `
-            <tr>
-              <th>Name</th>
-              <th>Status</th>
-              <th>Browser</th>
-              <th>Source</th>
-              <th>Last Seen</th>
-              <th>Flags</th>
-              <th>Action</th>
-            </tr>
-          `;
-        }),
-        createElement("tbody", (tbody) => {
-          for (const result of results) {
-            const linkDisplayName = asString(result.notification_link?.display_name);
-            const owner = result.display_name || linkDisplayName || result.user_email || result.user_id || "Unnamed browser";
-            const actionDisabled = !result.id || result.status !== "active" || !result.has_endpoint;
-            tbody.append(
-              createElement("tr", (row) => {
-                if (result.id === platformNotificationTestBrowserSubscriptionId) {
-                  row.className = "platform-notifications-subscriptions__row--selected";
-                }
-                row.append(
-                  createElement("td", (cell) => {
-                    cell.append(
-                      createPlatformNotificationSubscriptionTextBlock(
-                        owner,
-                        result.id,
-                        result.user_email || result.user_id || "",
-                      ),
-                    );
-                  }),
-                  createElement("td", (cell) => {
-                    cell.append(
-                      createElement("div", (statusList) => {
-                        statusList.className = "platform-notifications-subscriptions__status-list";
-                        statusList.append(
-                          createPlatformChip(result.status || "status unknown", getPlatformNotificationSubscriptionStatusTone(result.status)),
-                          createPlatformChip(result.permission || "permission unknown", getPlatformNotificationSubscriptionPermissionTone(result.permission)),
-                        );
-                        if (result.registration_status) {
-                          statusList.append(createPlatformChip(result.registration_status));
-                        }
-                      }),
-                    );
-                  }),
-                  createElement("td", (cell) => {
-                    cell.append(
-                      createPlatformNotificationSubscriptionTextBlock(
-                        result.browser_installation_id || "No browser installation",
-                        result.endpoint_hash_prefix ? `endpoint ${result.endpoint_hash_prefix}` : "",
-                      ),
-                    );
-                  }),
-                  createElement("td", (cell) => {
-                    cell.append(
-                      createPlatformNotificationSubscriptionTextBlock(
-                        result.source || "Unknown source",
-                        result.organization_id ? `org ${result.organization_id}` : "",
-                        result.app_id ? `app ${result.app_id}` : "",
-                      ),
-                    );
-                  }),
-                  createElement("td", (cell) => {
-                    cell.append(
-                      createPlatformNotificationSubscriptionTextBlock(
-                        formatPlatformNotificationDateTime(result.last_seen_at),
-                        result.date_updated ? `updated ${formatPlatformNotificationDateTime(result.date_updated)}` : "",
-                        result.expiration_time ? `expires ${formatPlatformNotificationDateTime(result.expiration_time)}` : "",
-                      ),
-                    );
-                  }),
-                  createElement("td", (cell) => {
-                    cell.append(createPlatformNotificationSubscriptionFlags(result));
-                  }),
-                  createElement("td", (cell) => {
-                    cell.append(
-                      createElement("button", (button) => {
-                        button.type = "button";
-                        button.className = "secondary platform-notifications-subscriptions__select";
-                        button.disabled = actionDisabled;
-                        button.title = actionDisabled
-                          ? "Only active subscriptions with an endpoint can be used for a browser push test."
-                          : "Use this subscription as the browser notification test target.";
-                        button.textContent = result.id === platformNotificationTestBrowserSubscriptionId ? "Selected" : "Use for test";
-                        button.addEventListener("click", () => {
-                          selectPlatformNotificationBrowserSubscription(result);
-                        });
-                      }),
-                    );
-                  }),
-                );
-              }),
-            );
-          }
-        }),
-      );
-    });
-    tableWrap.append(table);
+  return createElement("div", (resultsWrap) => {
+    resultsWrap.className = "platform-notifications-subscriptions__results";
+    for (const result of results) {
+      resultsWrap.append(createPlatformNotificationSubscriptionResultCard(result));
+    }
   });
 }
 
@@ -15080,6 +15115,19 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
   const matchingLabel = platformNotificationSubscriptionBrowseStatus === "done"
     ? `${formatPlatformNotificationMatchingCount(platformNotificationSubscriptionBrowseMatchingRecords, platformNotificationSubscriptionBrowseMatchingExact)} matching`
     : "not loaded";
+  const advancedFilterActive = Boolean(
+    filters.status ||
+    filters.permission ||
+    filters.persistent !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.persistent ||
+    filters.hasEndpoint !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.hasEndpoint ||
+    filters.dateField !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.dateField ||
+    filters.datePreset !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.datePreset ||
+    filters.dateStart ||
+    filters.dateEnd ||
+    filters.bucket !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.bucket ||
+    filters.limit !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.limit ||
+    filters.scanLimit !== DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS.scanLimit
+  );
 
   return createElement("article", (panel) => {
     panel.className = "form-card platform-notifications-subscriptions";
@@ -15117,7 +15165,7 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
           <input name="notification_app_id" type="hidden" />
           <input name="notification_organization_id" type="hidden" />
           <div class="platform-notifications-subscriptions__filters">
-            <fieldset class="platform-notifications-subscriptions__filter-group">
+            <fieldset class="platform-notifications-subscriptions__filter-group platform-notifications-subscriptions__filter-group--primary">
               <legend>Value</legend>
               <div class="platform-notifications-subscriptions__filter-grid">
                 <label>
@@ -15142,6 +15190,9 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
                 </label>
               </div>
             </fieldset>
+            <details class="platform-notifications-subscriptions__advanced"${advancedFilterActive ? " open" : ""}>
+              <summary>Advanced filters</summary>
+              <div class="platform-notifications-subscriptions__advanced-body">
             <fieldset class="platform-notifications-subscriptions__filter-group">
               <legend>State</legend>
               <div class="platform-notifications-subscriptions__filter-grid">
@@ -15252,6 +15303,8 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
                 </label>
               </div>
             </fieldset>
+              </div>
+            </details>
           </div>
           <div class="inline-actions form-actions platform-notifications-subscriptions__actions">
             <button type="submit" data-subscription-browse-load>Load</button>
@@ -15460,6 +15513,7 @@ function createPlatformNotificationTemplateList(): HTMLElement {
           button.addEventListener("click", () => {
             selectedPlatformNotificationTemplateId = template.id;
             platformNotificationTemplateFormMode = "existing";
+            platformNotificationTemplatesPanel = "editor";
             render();
           });
           button.append(
@@ -15505,6 +15559,149 @@ function setPlatformNotificationTemplateFormValues(form: HTMLFormElement, templa
   setValue(form, "assets_json", stringifyTemplateJson(template.assets_json));
   setValue(form, "stylesheets_json", stringifyTemplateJson(template.stylesheets_json));
   setValue(form, "metadata_json", stringifyTemplateJson(template.metadata_json));
+}
+
+function createPlatformNotificationTemplateEditorForm(
+  selected: PlatformNotificationTemplateRecord | null,
+  template: PlatformNotificationTemplateRecord,
+  isBusy: boolean,
+  modeLabel: string,
+): HTMLElement {
+  return createElement("form", (form) => {
+    form.className = "platform-notification-templates__form";
+    form.innerHTML = `
+      <div class="platform-notification-templates__form-header">
+        <strong data-template-mode-label></strong>
+        <button type="button" class="secondary" data-template-list>List</button>
+      </div>
+      <div class="grid-two">
+        <label>
+          Notification key
+          <input name="notification_key" type="text" autocomplete="off" required />
+        </label>
+        <label>
+          Name
+          <input name="name" type="text" autocomplete="off" required />
+        </label>
+        <label>
+          Status
+          <select name="status">
+            <option value="draft">Draft</option>
+            <option value="published">Published</option>
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+          </select>
+        </label>
+        <label>
+          Locale
+          <input name="locale" type="text" autocomplete="off" />
+        </label>
+      </div>
+      <label>
+        Description
+        <textarea name="description" rows="2"></textarea>
+      </label>
+      <div class="grid-two">
+        <label>
+          Channels JSON
+          <textarea name="channels_json" rows="4" spellcheck="false"></textarea>
+        </label>
+        <label>
+          Required parameters JSON
+          <textarea name="required_parameters_json" rows="4" spellcheck="false"></textarea>
+        </label>
+      </div>
+      <label>
+        Sample parameters JSON
+        <textarea name="sample_parameters_json" rows="5" spellcheck="false"></textarea>
+      </label>
+      <div class="grid-two">
+        <label>
+          Subject template
+          <input name="subject_template" type="text" autocomplete="off" />
+        </label>
+        <label>
+          Title template
+          <input name="title_template" type="text" autocomplete="off" />
+        </label>
+      </div>
+      <div class="grid-two">
+        <label>
+          Body template
+          <textarea name="body_template" rows="4"></textarea>
+        </label>
+        <label>
+          Text template
+          <textarea name="text_template" rows="4"></textarea>
+        </label>
+      </div>
+      <label>
+        HTML template
+        <textarea name="html_template" rows="6" spellcheck="false"></textarea>
+      </label>
+      <div class="grid-two">
+        <label>
+          Data template JSON
+          <textarea name="data_template_json" rows="6" spellcheck="false"></textarea>
+        </label>
+        <label>
+          Options template JSON
+          <textarea name="options_template_json" rows="6" spellcheck="false"></textarea>
+        </label>
+      </div>
+      <div class="grid-two">
+        <label>
+          Assets JSON
+          <textarea name="assets_json" rows="5" spellcheck="false"></textarea>
+        </label>
+        <label>
+          Stylesheets JSON
+          <textarea name="stylesheets_json" rows="5" spellcheck="false"></textarea>
+        </label>
+      </div>
+      <label>
+        Metadata JSON
+        <textarea name="metadata_json" rows="4" spellcheck="false"></textarea>
+      </label>
+      <div class="inline-actions form-actions">
+        <button type="submit">${platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template"}</button>
+        <button type="button" class="secondary" data-template-archive>Archive</button>
+      </div>
+    `;
+    const modeLabelElement = form.querySelector<HTMLElement>("[data-template-mode-label]");
+    if (modeLabelElement) {
+      modeLabelElement.textContent = modeLabel;
+    }
+    const listButton = form.querySelector<HTMLButtonElement>("[data-template-list]");
+    if (listButton) {
+      listButton.addEventListener("click", () => {
+        platformNotificationTemplatesPanel = "list";
+        render();
+      });
+    }
+    setPlatformNotificationTemplateFormValues(form, template);
+    form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select").forEach((control) => {
+      control.disabled = isBusy;
+    });
+    const submitButton = form.querySelector<HTMLButtonElement>("button[type='submit']");
+    if (submitButton) {
+      submitButton.disabled = isBusy;
+      submitButton.textContent = platformNotificationTemplatesStatus === "saving"
+        ? "Saving..."
+        : platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template";
+    }
+    const archiveButton = form.querySelector<HTMLButtonElement>("[data-template-archive]");
+    if (archiveButton) {
+      archiveButton.disabled = isBusy || !selected?.id || platformNotificationTemplateFormMode === "new" || selected.status === "archived";
+      archiveButton.addEventListener("click", () => {
+        void archiveSelectedPlatformNotificationTemplate();
+      });
+    }
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void savePlatformNotificationTemplateFromForm(form);
+    });
+  });
 }
 
 function createPlatformNotificationTemplatesPanel(): HTMLElement {
@@ -15556,6 +15753,7 @@ function createPlatformNotificationTemplatesPanel(): HTMLElement {
                 button.addEventListener("click", () => {
                   platformNotificationTemplateFormMode = "new";
                   selectedPlatformNotificationTemplateId = null;
+                  platformNotificationTemplatesPanel = "editor";
                   render();
                 });
               }),
@@ -15569,145 +15767,71 @@ function createPlatformNotificationTemplatesPanel(): HTMLElement {
           : "section-muted platform-notification-templates__message";
         message.textContent = platformNotificationTemplatesMessage;
       }),
+      createPlatformSectionTabs<PlatformNotificationTemplatesPanel>(
+        [
+          { id: "list", label: "Templates", detail: `${platformNotificationTemplates.length}` },
+          { id: "editor", label: platformNotificationTemplateFormMode === "new" ? "Create" : "Editor", detail: selected?.notification_key || "draft" },
+        ],
+        platformNotificationTemplatesPanel,
+        (nextPanel) => {
+          platformNotificationTemplatesPanel = nextPanel;
+          render();
+        },
+      ),
       createElement("div", (layout) => {
         layout.className = "platform-notification-templates__layout";
-        layout.append(
-          createPlatformNotificationTemplateList(),
-          createElement("form", (form) => {
-            form.className = "platform-notification-templates__form";
-            form.innerHTML = `
-              <div class="platform-notification-templates__form-header">
-                <strong data-template-mode-label></strong>
-              </div>
-              <div class="grid-two">
-                <label>
-                  Notification key
-                  <input name="notification_key" type="text" autocomplete="off" required />
-                </label>
-                <label>
-                  Name
-                  <input name="name" type="text" autocomplete="off" required />
-                </label>
-                <label>
-                  Status
-                  <select name="status">
-                    <option value="draft">Draft</option>
-                    <option value="published">Published</option>
-                    <option value="active">Active</option>
-                    <option value="archived">Archived</option>
-                  </select>
-                </label>
-                <label>
-                  Locale
-                  <input name="locale" type="text" autocomplete="off" />
-                </label>
-              </div>
-              <label>
-                Description
-                <textarea name="description" rows="2"></textarea>
-              </label>
-              <div class="grid-two">
-                <label>
-                  Channels JSON
-                  <textarea name="channels_json" rows="4" spellcheck="false"></textarea>
-                </label>
-                <label>
-                  Required parameters JSON
-                  <textarea name="required_parameters_json" rows="4" spellcheck="false"></textarea>
-                </label>
-              </div>
-              <label>
-                Sample parameters JSON
-                <textarea name="sample_parameters_json" rows="5" spellcheck="false"></textarea>
-              </label>
-              <div class="grid-two">
-                <label>
-                  Subject template
-                  <input name="subject_template" type="text" autocomplete="off" />
-                </label>
-                <label>
-                  Title template
-                  <input name="title_template" type="text" autocomplete="off" />
-                </label>
-              </div>
-              <div class="grid-two">
-                <label>
-                  Body template
-                  <textarea name="body_template" rows="4"></textarea>
-                </label>
-                <label>
-                  Text template
-                  <textarea name="text_template" rows="4"></textarea>
-                </label>
-              </div>
-              <label>
-                HTML template
-                <textarea name="html_template" rows="6" spellcheck="false"></textarea>
-              </label>
-              <div class="grid-two">
-                <label>
-                  Data template JSON
-                  <textarea name="data_template_json" rows="6" spellcheck="false"></textarea>
-                </label>
-                <label>
-                  Options template JSON
-                  <textarea name="options_template_json" rows="6" spellcheck="false"></textarea>
-                </label>
-              </div>
-              <div class="grid-two">
-                <label>
-                  Assets JSON
-                  <textarea name="assets_json" rows="5" spellcheck="false"></textarea>
-                </label>
-                <label>
-                  Stylesheets JSON
-                  <textarea name="stylesheets_json" rows="5" spellcheck="false"></textarea>
-                </label>
-              </div>
-              <label>
-                Metadata JSON
-                <textarea name="metadata_json" rows="4" spellcheck="false"></textarea>
-              </label>
-              <div class="inline-actions form-actions">
-                <button type="submit">${platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template"}</button>
-                <button type="button" class="secondary" data-template-archive>Archive</button>
-              </div>
-            `;
-            const modeLabelElement = form.querySelector<HTMLElement>("[data-template-mode-label]");
-            if (modeLabelElement) {
-              modeLabelElement.textContent = modeLabel;
-            }
-            setPlatformNotificationTemplateFormValues(form, template);
-            form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select").forEach((control) => {
-              control.disabled = isBusy;
-            });
-            const submitButton = form.querySelector<HTMLButtonElement>("button[type='submit']");
-            if (submitButton) {
-              submitButton.disabled = isBusy;
-              submitButton.textContent = platformNotificationTemplatesStatus === "saving"
-                ? "Saving..."
-                : platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template";
-            }
-            const archiveButton = form.querySelector<HTMLButtonElement>("[data-template-archive]");
-            if (archiveButton) {
-              archiveButton.disabled = isBusy || !selected?.id || platformNotificationTemplateFormMode === "new" || selected.status === "archived";
-              archiveButton.addEventListener("click", () => {
-                void archiveSelectedPlatformNotificationTemplate();
-              });
-            }
-            form.addEventListener("submit", (event) => {
-              event.preventDefault();
-              void savePlatformNotificationTemplateFromForm(form);
-            });
-          }),
-        );
+        if (platformNotificationTemplatesPanel === "list") {
+          layout.append(createPlatformNotificationTemplateList());
+        } else {
+          layout.append(
+            createPlatformNotificationTemplateEditorForm(selected, template, isBusy, modeLabel),
+            createPlatformNotificationTemplateParameterSummary(template),
+          );
+        }
       }),
     );
 
     if (isBusy) {
       panel.append(createLoadingIndicator(platformNotificationTemplatesStatus === "saving" ? "Saving template..." : "Loading templates..."));
     }
-    panel.append(createPlatformNotificationTemplateParameterSummary(template));
+  });
+}
+
+function createPlatformNotificationTemplatesPage(): HTMLElement {
+  const activeCount = platformNotificationTemplates.filter((entry) => entry.status === "active" || entry.status === "published").length;
+  const statusDescription = platformNotificationTemplatesStatus === "loading"
+    ? "Loading Directus notification templates..."
+    : "View and edit Directus-backed notification templates.";
+
+  return createElement("section", (section) => {
+    section.className = "section-card platform-notification-templates-page";
+    section.append(
+      createElement("div", (titleBar) => {
+        titleBar.className = "section-title-wrap section-title-wrap--inline";
+        titleBar.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h2", (h2) => {
+                h2.textContent = "Notification Templates";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = statusDescription;
+              }),
+              createElement("div", (chips) => {
+                chips.className = "inline-actions notification-status-strip";
+                chips.append(
+                  createPlatformChip(`${platformNotificationTemplates.length} templates`),
+                  createPlatformChip(`${activeCount} active`, activeCount ? "success" : "pending"),
+                  createPlatformChip(platformNotificationTemplatesStatus),
+                );
+              }),
+            );
+          }),
+        );
+      }),
+      createPlatformNotificationTemplatesPanel(),
+    );
   });
 }
 
@@ -15722,7 +15846,7 @@ function createPlatformNotificationsPage(): HTMLElement {
     ? "Loading platform app records..."
     : platformManagementRefreshing
       ? "Refreshing platform app records..."
-      : "Search browser subscriptions and send browser push delivery tests.";
+      : "Send test notifications or browse browser subscription records.";
 
   return createElement("section", (section) => {
     section.className = "section-card platform-notifications-page";
@@ -15744,6 +15868,7 @@ function createPlatformNotificationsPage(): HTMLElement {
                 chips.append(
                   createPlatformChip(`${platformApps.length} apps`),
                   createPlatformChip(targetApp ? getPlatformNotificationTestTargetLabel(targetApp) : "no app selected"),
+                  createPlatformChip(platformNotificationsPanel === "test" ? "test" : "subscriptions"),
                   createPlatformChip(getPlatformNotificationTestStatusLabel(), getPlatformNotificationTestStatusTone()),
                 );
               }),
@@ -15771,7 +15896,16 @@ function createPlatformNotificationsPage(): HTMLElement {
                     return;
                   }
                   selectedPlatformAppDetailId = targetApp.id;
+                  platformDeploymentsPanel = "workspace";
                   setView("deployments");
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Templates";
+                button.addEventListener("click", () => {
+                  setView("templates");
                 });
               }),
             );
@@ -15795,9 +15929,23 @@ function createPlatformNotificationsPage(): HTMLElement {
 
     section.append(
       createPlatformNotificationTargetPanel(sortedApps, targetApp),
-      createPlatformNotificationTemplatesPanel(),
-      createPlatformNotificationSubscriptionBrowserPanel(),
-      createPlatformNotificationTestPanel(),
+      createPlatformSectionTabs<PlatformNotificationsPanel>(
+        [
+          { id: "test", label: "Delivery test", detail: getPlatformNotificationTestStatusLabel() },
+          { id: "subscriptions", label: "Subscriptions", detail: `${formatPlatformNotificationInteger(platformNotificationSubscriptionBrowseMatchingRecords)} matching` },
+        ],
+        platformNotificationsPanel,
+        (nextPanel) => {
+          platformNotificationsPanel = nextPanel;
+          render();
+        },
+      ),
+    );
+
+    section.append(
+      platformNotificationsPanel === "subscriptions"
+        ? createPlatformNotificationSubscriptionBrowserPanel()
+        : createPlatformNotificationTestPanel(),
     );
   });
 }
@@ -16428,8 +16576,227 @@ function createPlatformNotificationTestPanel(): HTMLElement {
   });
 }
 
-function createPlatformManagementPage(): HTMLElement {
+function fillPlatformSelect(form: HTMLFormElement, name: string, values: string[], selected: string): void {
+  const select = form.querySelector<HTMLSelectElement>(`select[name='${name}']`);
+  if (!select) {
+    return;
+  }
+  for (const value of values) {
+    select.append(
+      createElement("option", (option) => {
+        option.value = value;
+        option.textContent = value.replace(/_/g, " ");
+        option.selected = value === selected;
+      }),
+    );
+  }
+}
+
+function createPlatformOrganizationSelectorPanel(
+  organizations: PlatformOrganization[],
+  activeOrganization: PlatformOrganization | null,
+): HTMLElement {
+  return createElement("article", (panel) => {
+    panel.className = "form-card organization-config-selector";
+    panel.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap section-title-wrap--inline";
+        header.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h3", (h3) => {
+                h3.textContent = "Configuration";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = activeOrganization
+                  ? `${activeOrganization.organization_key} defaults are loaded.`
+                  : "Create a top-level organization configuration.";
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "New config";
+                button.addEventListener("click", () => {
+                  creatingPlatformOrganization = true;
+                  editingPlatformOrganizationId = null;
+                  render();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+      createElement("label", (label) => {
+        label.textContent = "Organization";
+        label.append(
+          createElement("select", (select) => {
+            select.disabled = organizations.length === 0;
+            if (organizations.length === 0) {
+              select.append(
+                createElement("option", (option) => {
+                  option.value = "";
+                  option.textContent = "No organizations loaded";
+                }),
+              );
+            }
+            for (const organization of organizations) {
+              select.append(
+                createElement("option", (option) => {
+                  option.value = organization.id;
+                  option.selected = !creatingPlatformOrganization && organization.id === activeOrganization?.id;
+                  option.textContent = organization.name || organization.organization_key || organization.id;
+                }),
+              );
+            }
+            select.addEventListener("change", () => {
+              editingPlatformOrganizationId = select.value || null;
+              creatingPlatformOrganization = false;
+              render();
+            });
+          }),
+        );
+      }),
+    );
+  });
+}
+
+function createPlatformOrganizationForm(activeOrganization: PlatformOrganization | null): HTMLElement {
+  const draftSettings = activeOrganization?.settings_json ?? getDefaultPlatformOrganizationSettings();
+  return createElement("form", (form) => {
+    form.className = "form-card organization-config-form";
+    form.innerHTML = `
+      <div class="section-title-wrap">
+        <h3>${activeOrganization ? "Edit organization config" : "Create organization config"}</h3>
+        <p class="section-muted">Store non-secret app repository and Terraform defaults for app creation.</p>
+      </div>
+      <div class="grid-two">
+        <label>Organization key<input name="organization_key" required placeholder="suncoast" /></label>
+        <label>Name<input name="name" required placeholder="Suncoast Systems" /></label>
+        <label>Status<input name="status" placeholder="active" /></label>
+        <label>Default domain<input name="default_domain" required placeholder="suncoast.systems" /></label>
+        <label>Default realm<select name="default_keycloak_realm"></select></label>
+        <label>Default cloud<input name="default_cloud_provider" required placeholder="cloudflare" /></label>
+      </div>
+      <label>Description<textarea name="description" rows="2"></textarea></label>
+      <label>Settings JSON<textarea name="settings_json" rows="8" spellcheck="false"></textarea></label>
+      <div class="inline-actions form-actions">
+        <button type="submit">${activeOrganization ? "Save config" : "Create config"}</button>
+        <button class="secondary" type="button" data-new-org>New config</button>
+      </div>
+    `;
+
+    fillPlatformSelect(
+      form,
+      "default_keycloak_realm",
+      PLATFORM_REALMS,
+      activeOrganization?.default_keycloak_realm ?? "external",
+    );
+    setValue(form, "organization_key", activeOrganization?.organization_key ?? "suncoast");
+    setValue(form, "name", activeOrganization?.name ?? "Suncoast Systems");
+    setValue(form, "status", activeOrganization?.status ?? "active");
+    setValue(form, "default_domain", activeOrganization?.default_domain ?? platformManagementConfig.defaultDomain);
+    setValue(form, "default_cloud_provider", activeOrganization?.default_cloud_provider ?? platformManagementConfig.defaultCloudProvider);
+    setValue(form, "description", activeOrganization?.description ?? "");
+    setValue(form, "settings_json", formatJsonForForm(draftSettings));
+
+    form.querySelector<HTMLButtonElement>("[data-new-org]")?.addEventListener("click", () => {
+      creatingPlatformOrganization = true;
+      editingPlatformOrganizationId = null;
+      render();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void upsertPlatformOrganizationFromForm(form);
+    });
+  });
+}
+
+function createPlatformOrganizationPage(): HTMLElement {
   const organization = getSelectedPlatformOrganization();
+  const organizations = getPlatformOrganizationOptions();
+  const statusDescription = platformManagementLoading
+    ? "Loading Directus organization records..."
+    : "Manage top-level platform defaults used by app deployments.";
+
+  return createElement("section", (section) => {
+    section.className = "section-card organization-management-page organization-config-page";
+    section.append(
+      createElement("div", (titleBar) => {
+        titleBar.className = "section-title-wrap section-title-wrap--inline";
+        titleBar.append(
+          createElement("div", (copy) => {
+            copy.append(
+              createElement("h2", (h2) => {
+                h2.textContent = "Organization";
+              }),
+              createElement("p", (p) => {
+                p.className = "section-muted";
+                p.textContent = statusDescription;
+              }),
+              createElement("div", (chips) => {
+                chips.className = "inline-actions organization-status-strip";
+                chips.append(
+                  createPlatformChip(`${organizations.length} configs`),
+                  createPlatformChip(organization?.status || "new", organization?.status === "active" ? "success" : "pending"),
+                  createPlatformChip(organization?.default_domain || platformManagementConfig.defaultDomain),
+                );
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = platformManagementLoading;
+                button.textContent = platformManagementLoading ? "Loading..." : "Reload";
+                button.addEventListener("click", () => {
+                  void loadPlatformManagement(true);
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
+                button.textContent = platformDeploySecretsLoading ? "Loading secrets..." : "Deploy secrets";
+                button.addEventListener("click", () => {
+                  void openPlatformDeploySecretsDialog();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+    );
+
+    if (platformManagementError) {
+      section.append(
+        createElement("p", (notice) => {
+          notice.className = "section-muted organization-error";
+          notice.textContent = platformManagementError;
+        }),
+      );
+    }
+
+    if (platformManagementLoading && !platformManagementLoaded) {
+      section.append(createLoadingIndicator("Loading organization configuration..."));
+    }
+
+    section.append(
+      createPlatformOrganizationSelectorPanel(organizations, organization),
+      createPlatformOrganizationForm(organization),
+    );
+  });
+}
+
+function createPlatformManagementPage(): HTMLElement {
   const editingApp = getEditingPlatformApp();
   const detailApp = getSelectedPlatformDetailApp();
   const appDraft = editingApp ?? getDefaultPlatformAppDraft("");
@@ -16447,7 +16814,7 @@ function createPlatformManagementPage(): HTMLElement {
       ? "Refreshing deployment status..."
       : hasActivePlatformManagementWork()
         ? "Deployment activity is running; status refreshes automatically."
-        : "Manage shell-app desired state and queue platform deployment operations.";
+        : "Manage platform app records and queue deployment operations.";
 
   return createElement("section", (section) => {
     section.className = "section-card organization-management-page";
@@ -16458,7 +16825,7 @@ function createPlatformManagementPage(): HTMLElement {
           createElement("div", (copy) => {
             copy.append(
               createElement("h2", (h2) => {
-                h2.textContent = "Organization Management";
+                h2.textContent = "Applications";
                 h2.append(createCountBadge(platformApps.length));
               }),
               createElement("p", (p) => {
@@ -16503,6 +16870,7 @@ function createPlatformManagementPage(): HTMLElement {
                 button.addEventListener("click", () => {
                   editingPlatformAppId = null;
                   selectedPlatformAppDetailId = null;
+                  platformDeploymentsPanel = "workspace";
                   render();
                 });
               }),
@@ -16525,17 +16893,28 @@ function createPlatformManagementPage(): HTMLElement {
       section.append(createLoadingIndicator("Loading organization apps..."));
     }
 
-    if (runningOperations.length > 0) {
-      section.append(createPlatformManagementActivityPanel(runningOperations));
-    }
-
     section.append(
+      createPlatformSectionTabs<PlatformDeploymentsPanel>(
+        [
+          { id: "apps", label: "Apps", detail: `${platformApps.length}` },
+          { id: "workspace", label: detailApp ? "Details" : editingApp ? "Edit" : "Create", detail: detailApp?.app_key || editingApp?.app_key || "app" },
+          { id: "activity", label: "Activity", detail: `${runningOperations.length} running` },
+        ],
+        platformDeploymentsPanel,
+        (nextPanel) => {
+          platformDeploymentsPanel = nextPanel;
+          render();
+        },
+      ),
       createElement("div", (layout) => {
-        layout.className = "organization-management-grid";
-        layout.append(
-          createPlatformAppList(sortedApps),
-          createPlatformWorkspacePanel(organization, appDraft, Boolean(editingApp), detailApp),
-        );
+        layout.className = "organization-management-grid organization-management-grid--single";
+        if (platformDeploymentsPanel === "activity") {
+          layout.append(createPlatformManagementActivityPanel(runningOperations));
+        } else if (platformDeploymentsPanel === "workspace") {
+          layout.append(createPlatformWorkspacePanel(appDraft, Boolean(editingApp), detailApp));
+        } else {
+          layout.append(createPlatformAppList(sortedApps));
+        }
       }),
     );
 
@@ -16617,6 +16996,7 @@ function createPlatformManagementPage(): HTMLElement {
           return;
         }
         selectedPlatformAppDetailId = app.id;
+        platformDeploymentsPanel = "workspace";
         render();
       });
       card.addEventListener("keydown", (event) => {
@@ -16625,6 +17005,7 @@ function createPlatformManagementPage(): HTMLElement {
         }
         event.preventDefault();
         selectedPlatformAppDetailId = app.id;
+        platformDeploymentsPanel = "workspace";
         render();
       });
       card.append(
@@ -16678,6 +17059,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.textContent = isSelected ? "Details open" : "Details";
               button.addEventListener("click", () => {
                 selectedPlatformAppDetailId = app.id;
+                platformDeploymentsPanel = "workspace";
                 render();
               });
             }),
@@ -16688,6 +17070,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.addEventListener("click", () => {
                 editingPlatformAppId = app.id;
                 selectedPlatformAppDetailId = null;
+                platformDeploymentsPanel = "workspace";
                 render();
               });
             }),
@@ -16706,7 +17089,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.disabled = isBusyForApp;
               button.title = canDestroyResources
                 ? "Destroy managed resources and remove this app"
-                : "Remove this app from Organization Management";
+                : "Remove this app from Applications";
               button.textContent = "Delete app";
               button.addEventListener("click", () => {
                 void deletePlatformApp(app);
@@ -16719,7 +17102,6 @@ function createPlatformManagementPage(): HTMLElement {
   }
 
   function createPlatformWorkspacePanel(
-    activeOrganization: PlatformOrganization | null,
     activeApp: PlatformApp,
     isEditingApp: boolean,
     detailApp: PlatformApp | null,
@@ -16727,8 +17109,22 @@ function createPlatformManagementPage(): HTMLElement {
     return createElement("div", (forms) => {
       forms.className = "organization-forms organization-workspace-panel";
       forms.append(
+        createElement("div", (toolbar) => {
+          toolbar.className = "inline-actions organization-workspace-panel__toolbar";
+          toolbar.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.textContent = "Back to apps";
+              button.addEventListener("click", () => {
+                platformDeploymentsPanel = "apps";
+                selectedPlatformAppDetailId = null;
+                render();
+              });
+            }),
+          );
+        }),
         detailApp ? createPlatformAppDetailPanel(detailApp) : createPlatformAppForm(activeApp, isEditingApp),
-        createPlatformOrganizationForm(activeOrganization),
       );
     });
   }
@@ -16801,6 +17197,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.addEventListener("click", () => {
                 editingPlatformAppId = app.id;
                 selectedPlatformAppDetailId = null;
+                platformDeploymentsPanel = "workspace";
                 render();
               });
             }),
@@ -16828,6 +17225,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.textContent = "Close details";
               button.addEventListener("click", () => {
                 selectedPlatformAppDetailId = null;
+                platformDeploymentsPanel = "apps";
                 render();
               });
             }),
@@ -17027,6 +17425,7 @@ function createPlatformManagementPage(): HTMLElement {
       });
       form.querySelector<HTMLButtonElement>("[data-clear]")?.addEventListener("click", () => {
         editingPlatformAppId = null;
+        platformDeploymentsPanel = "apps";
         render();
       });
       form.querySelector<HTMLButtonElement>("[data-save-only]")?.addEventListener("click", () => {
@@ -17039,122 +17438,6 @@ function createPlatformManagementPage(): HTMLElement {
     });
   }
 
-  function createPlatformOrganizationForm(activeOrganization: PlatformOrganization | null): HTMLElement {
-    const draftSettings = activeOrganization?.settings_json ?? getDefaultPlatformOrganizationSettings();
-    return createElement("form", (form) => {
-      form.className = "form-card organization-config-form";
-      form.innerHTML = `
-        <div class="section-title-wrap">
-          <h3>Organization config</h3>
-          <p class="section-muted">Store non-secret app repository and Terraform defaults for app creation.</p>
-        </div>
-        <div class="grid-two">
-          <label>Organization key<input name="organization_key" required placeholder="suncoast" /></label>
-          <label>Name<input name="name" required placeholder="Suncoast Systems" /></label>
-          <label>Status<input name="status" placeholder="active" /></label>
-          <label>Default domain<input name="default_domain" required placeholder="suncoast.systems" /></label>
-          <label>Default realm<select name="default_keycloak_realm"></select></label>
-          <label>Default cloud<input name="default_cloud_provider" required placeholder="cloudflare" /></label>
-        </div>
-        <label>Description<textarea name="description" rows="2"></textarea></label>
-        <label>Settings JSON<textarea name="settings_json" rows="8" spellcheck="false"></textarea></label>
-        <div class="inline-actions form-actions">
-          <button type="submit">${activeOrganization ? "Save config" : "Create config"}</button>
-          <button class="secondary" type="button" data-new-org>New config</button>
-        </div>
-      `;
-
-      fillPlatformSelect(
-        form,
-        "default_keycloak_realm",
-        PLATFORM_REALMS,
-        activeOrganization?.default_keycloak_realm ?? "external",
-      );
-      setValue(form, "organization_key", activeOrganization?.organization_key ?? "suncoast");
-      setValue(form, "name", activeOrganization?.name ?? "Suncoast Systems");
-      setValue(form, "status", activeOrganization?.status ?? "active");
-      setValue(form, "default_domain", activeOrganization?.default_domain ?? platformManagementConfig.defaultDomain);
-      setValue(form, "default_cloud_provider", activeOrganization?.default_cloud_provider ?? platformManagementConfig.defaultCloudProvider);
-      setValue(form, "description", activeOrganization?.description ?? "");
-      setValue(form, "settings_json", formatJsonForForm(draftSettings));
-
-      form.querySelector<HTMLButtonElement>("[data-new-org]")?.addEventListener("click", () => {
-        editingPlatformOrganizationId = null;
-        render();
-      });
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void upsertPlatformOrganizationFromForm(form);
-      });
-    });
-  }
-
-  function fillPlatformSelect(form: HTMLFormElement, name: string, values: string[], selected: string): void {
-    const select = form.querySelector<HTMLSelectElement>(`select[name='${name}']`);
-    if (!select) {
-      return;
-    }
-    for (const value of values) {
-      select.append(
-        createElement("option", (option) => {
-          option.value = value;
-          option.textContent = value.replace(/_/g, " ");
-          option.selected = value === selected;
-        }),
-      );
-    }
-  }
-}
-
-function createFunctionPlaceholder(view: Exclude<ViewId, "overview" | "auth-gateways" | "mfe-management">): HTMLElement {
-  let title = "Section Preview";
-  let subtitle = "This area is a placeholder for future MFE functions.";
-
-  if (view === "settings") {
-    title = "Settings";
-    subtitle = "Configure global app preferences and behavior.";
-  } else if (view === "analytics") {
-    title = "Analytics";
-    subtitle = "Dashboard cards will land here when analytics services are wired.";
-  } else if (view === "deployments") {
-    title = "Deployments";
-    subtitle = "Use this area for deployment history and controls.";
-  } else if (view === "templates") {
-    title = "Templates";
-    subtitle = "Manage reusable configuration templates from this function.";
-  } else if (view === "roles") {
-    title = "Roles";
-    subtitle = "Create and assign roles to internal users.";
-  } else if (view === "tokens") {
-    title = "Tokens";
-    subtitle = "Monitor and rotate internal token materials.";
-  } else if (view === "audit") {
-    title = "Audit Log";
-    subtitle = "Browse recent activity and security events.";
-  } else if (view === "workflows") {
-    title = "Workflows";
-    subtitle = "Define internal operation workflows and runbooks.";
-  }
-
-  return createElement("section", (section) => {
-    section.className = "section-card section-card--compact";
-    section.append(
-      createElement("div", (titleWrap) => {
-        titleWrap.className = "section-title-wrap";
-        const heading = createElement("h2", (h2) => {
-          h2.textContent = title;
-        });
-        const desc = createElement("p", (p) => {
-          p.className = "section-muted";
-          p.textContent = subtitle;
-        });
-        titleWrap.append(heading, desc);
-      }),
-      createElement("p", (p) => {
-        p.textContent = "This view is intentionally a placeholder while we validate the mobile function bar and horizontal navigation behavior.";
-      }),
-    );
-  });
 }
 
 function createOverviewPage(): HTMLElement {
@@ -20397,22 +20680,18 @@ function createContent(): HTMLElement {
       return createAuthGatewayPage();
     case "mfe-management":
       return createMfeManagementPage();
+    case "organization":
+      return createPlatformOrganizationPage();
     case "deployments":
       return createPlatformManagementPage();
     case "notifications":
       return createPlatformNotificationsPage();
+    case "templates":
+      return createPlatformNotificationTemplatesPage();
     case "overview":
       return createOverviewPage();
-    case "settings":
-    case "analytics":
-    case "templates":
-    case "roles":
-    case "tokens":
-    case "audit":
-    case "workflows":
-      return createFunctionPlaceholder(state.activeView);
     default:
-      return createFunctionPlaceholder("settings");
+      return createOverviewPage();
   }
 }
 
