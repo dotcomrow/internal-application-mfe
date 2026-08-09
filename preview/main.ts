@@ -20871,10 +20871,10 @@ type MfeManagementScrollState = {
   platformDetailsOpenState: Record<string, boolean>;
 };
 
-const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 2_000;
+const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 10_000;
 let pendingInteractionScrollState: MfeManagementScrollState | null = null;
 let pendingInteractionScrollStateExpiresAt = 0;
-let interactionScrollCaptureTarget: HTMLElement | null = null;
+let interactionScrollCaptureInstalled = false;
 
 function isElementScrollable(element: HTMLElement): boolean {
   return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
@@ -20930,12 +20930,64 @@ function captureMfeManagementScrollState(): MfeManagementScrollState {
   };
 }
 
-function rememberPreInteractionScrollState(): void {
+function isElementInsideMfeSurface(element: Element | null): boolean {
+  if (!element) {
+    return false;
+  }
+  const touchNavigation = document.getElementById(TOUCH_NAV_PORTAL_ID);
+  return Boolean(
+    (appRoot && (element === appRoot || appRoot.contains(element))) ||
+    (touchNavigation && (element === touchNavigation || touchNavigation.contains(element))),
+  );
+}
+
+function getEventElementTarget(event: Event): Element | null {
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  for (const entry of path) {
+    if (entry instanceof Element) {
+      return entry;
+    }
+  }
+  return event.target instanceof Element ? event.target : null;
+}
+
+function isMfeInteractionEvent(event: Event): boolean {
+  return isElementInsideMfeSurface(getEventElementTarget(event));
+}
+
+function scheduleScrollStateRestore(state: MfeManagementScrollState): void {
+  restoreMfeManagementScrollState(state);
+  window.requestAnimationFrame(() => {
+    restoreMfeManagementScrollState(state);
+    window.requestAnimationFrame(() => {
+      restoreMfeManagementScrollState(state);
+    });
+  });
+  for (const delay of [0, 50, 120, 250, 500, 900]) {
+    window.setTimeout(() => {
+      restoreMfeManagementScrollState(state);
+    }, delay);
+  }
+}
+
+function rememberPreInteractionScrollState(event?: Event): void {
   if (!appRoot) {
+    return;
+  }
+  if (event && !isMfeInteractionEvent(event)) {
+    return;
+  }
+  if (
+    pendingInteractionScrollState &&
+    Date.now() <= pendingInteractionScrollStateExpiresAt &&
+    event?.type === "focusin"
+  ) {
+    scheduleScrollStateRestore(pendingInteractionScrollState);
     return;
   }
   pendingInteractionScrollState = captureMfeManagementScrollState();
   pendingInteractionScrollStateExpiresAt = Date.now() + INTERACTION_SCROLL_RESTORE_WINDOW_MS;
+  scheduleScrollStateRestore(pendingInteractionScrollState);
 }
 
 function getRenderScrollState(capturedState: MfeManagementScrollState): MfeManagementScrollState {
@@ -20955,16 +21007,39 @@ const PRE_INTERACTION_SCROLL_EVENTS = [
   "focusin",
 ] as const;
 
-function installInteractionScrollCapture(): void {
-  if (!appRoot || interactionScrollCaptureTarget === appRoot) {
+const POST_INTERACTION_SCROLL_EVENTS = [
+  "click",
+  "input",
+  "change",
+  "keyup",
+  "touchend",
+] as const;
+
+function restorePendingInteractionScrollState(event?: Event): void {
+  if (!pendingInteractionScrollState || Date.now() > pendingInteractionScrollStateExpiresAt) {
+    pendingInteractionScrollState = null;
+    pendingInteractionScrollStateExpiresAt = 0;
     return;
   }
-  if (interactionScrollCaptureTarget) {
-    uninstallInteractionScrollCapture();
+  if (event && !isMfeInteractionEvent(event)) {
+    return;
   }
-  interactionScrollCaptureTarget = appRoot;
+  scheduleScrollStateRestore(pendingInteractionScrollState);
+}
+
+function installInteractionScrollCapture(): void {
+  if (interactionScrollCaptureInstalled || typeof document === "undefined") {
+    return;
+  }
+  interactionScrollCaptureInstalled = true;
   for (const eventName of PRE_INTERACTION_SCROLL_EVENTS) {
-    interactionScrollCaptureTarget.addEventListener(eventName, rememberPreInteractionScrollState, {
+    document.addEventListener(eventName, rememberPreInteractionScrollState, {
+      capture: true,
+      passive: true,
+    });
+  }
+  for (const eventName of POST_INTERACTION_SCROLL_EVENTS) {
+    document.addEventListener(eventName, restorePendingInteractionScrollState, {
       capture: true,
       passive: true,
     });
@@ -20972,15 +21047,20 @@ function installInteractionScrollCapture(): void {
 }
 
 function uninstallInteractionScrollCapture(): void {
-  if (!interactionScrollCaptureTarget) {
+  if (!interactionScrollCaptureInstalled || typeof document === "undefined") {
     return;
   }
   for (const eventName of PRE_INTERACTION_SCROLL_EVENTS) {
-    interactionScrollCaptureTarget.removeEventListener(eventName, rememberPreInteractionScrollState, {
+    document.removeEventListener(eventName, rememberPreInteractionScrollState, {
       capture: true,
     });
   }
-  interactionScrollCaptureTarget = null;
+  for (const eventName of POST_INTERACTION_SCROLL_EVENTS) {
+    document.removeEventListener(eventName, restorePendingInteractionScrollState, {
+      capture: true,
+    });
+  }
+  interactionScrollCaptureInstalled = false;
   pendingInteractionScrollState = null;
   pendingInteractionScrollStateExpiresAt = 0;
 }
@@ -21046,7 +21126,6 @@ function render(): void {
   }
   const scrollState = getRenderScrollState(captureMfeManagementScrollState());
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
-  appRoot.innerHTML = "";
   const navMode = getFunctionNavigationMode();
   const showToast = toastState.message.length > 0;
   const toast = showToast
@@ -21072,43 +21151,46 @@ function render(): void {
     navigation = desktopNavigation;
   }
 
-  appRoot.append(
-    createElement("div", (shell) => {
-      shell.className = "app-shell";
-      const content = createElement("main", (contentContainer) => {
-        contentContainer.className = "page-content";
-        contentContainer.append(createContent());
-      });
+  const existingPageContent = appRoot.querySelector<HTMLElement>(".page-content");
+  const content = existingPageContent ?? createElement("main", (contentContainer) => {
+    contentContainer.className = "page-content";
+  });
+  content.className = "page-content";
+  content.replaceChildren(createContent());
 
-      if (navMode === "desktop" && desktopNavigation) {
-        shell.append(desktopNavigation, content);
-        if (toast) {
-          shell.append(toast);
-        }
-      } else {
-        shell.append(content);
-        if (toast) {
-          shell.append(toast);
-        }
-      }
+  const shell = createElement("div", (shellNode) => {
+    shellNode.className = "app-shell";
 
-      if (navMode === "touch") {
-        shell.classList.add("app-shell--touch");
-        shell.classList.remove("app-shell--desktop");
-      } else {
-        shell.classList.remove("app-shell--touch");
-        shell.classList.add("app-shell--desktop");
+    if (navMode === "desktop" && desktopNavigation) {
+      shellNode.append(desktopNavigation, content);
+      if (toast) {
+        shellNode.append(toast);
       }
-    }),
-  );
+    } else {
+      shellNode.append(content);
+      if (toast) {
+        shellNode.append(toast);
+      }
+    }
+
+    if (navMode === "touch") {
+      shellNode.classList.add("app-shell--touch");
+      shellNode.classList.remove("app-shell--desktop");
+    } else {
+      shellNode.classList.remove("app-shell--touch");
+      shellNode.classList.add("app-shell--desktop");
+    }
+  });
   const publishDialog = createPublishToProdDialog();
-  if (publishDialog) {
-    appRoot.append(publishDialog);
-  }
   const platformDeploySecretsDialog = createPlatformDeploySecretsDialog();
-  if (platformDeploySecretsDialog) {
-    appRoot.append(platformDeploySecretsDialog);
+  const rootChildren: HTMLElement[] = [shell];
+  if (publishDialog) {
+    rootChildren.push(publishDialog);
   }
+  if (platformDeploySecretsDialog) {
+    rootChildren.push(platformDeploySecretsDialog);
+  }
+  appRoot.replaceChildren(...rootChildren);
 
   restoreMfeManagementScrollState(scrollState);
   if (systemStatusHardwareDialogOpen) {

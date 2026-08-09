@@ -2572,6 +2572,12 @@ button:disabled {
   }
 }
 @media (max-width: 760px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+    line-height: 1.35;
+  }
   .page-content,
   .page-content * {
     max-width: 100%;
