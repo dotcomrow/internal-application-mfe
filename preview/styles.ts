@@ -1893,6 +1893,36 @@ button:disabled {
   display: flex;
   flex-direction: column;
 }
+.pagination-bar {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-top: 0.55rem;
+}
+.pagination-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pagination-size-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--app-muted);
+}
+.pagination-size-label select {
+  width: auto;
+  min-width: 4.75rem;
+}
+.pagination-page-label {
+  white-space: nowrap;
+}
 .module-detail-backdrop {
   position: fixed;
   inset: 0;
@@ -3318,6 +3348,34 @@ a.secondary:hover {
     padding: 0.45rem 0.55rem 0.5rem;
     margin: 0;
     flex: 1 1 auto;
+  }
+
+  .mfe-management-page .pagination-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .mfe-management-page .pagination-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .mfe-management-page .pagination-actions button,
+  .mfe-management-page .pagination-actions select {
+    width: 100%;
+  }
+
+  .mfe-management-page .pagination-size-label {
+    align-items: stretch;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .mfe-management-page .pagination-page-label {
+    text-align: center;
+    white-space: normal;
   }
 
   .mfe-management-page .module-browser-list__items {

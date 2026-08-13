@@ -124,6 +124,9 @@ interface RegistryModuleDetails {
   versions: RegistryModuleVersion[];
   latest_preview: RegistryModuleVersion | null;
   latest_prod: RegistryModuleVersion | null;
+  versions_total: number;
+  versions_limit: number;
+  versions_offset: number;
 }
 
 interface RegistryModuleResponse {
@@ -131,6 +134,9 @@ interface RegistryModuleResponse {
   versions: RegistryModuleVersion[];
   latest_preview: RegistryModuleVersion | null;
   latest_prod: RegistryModuleVersion | null;
+  versions_total?: number;
+  versions_limit?: number | null;
+  versions_offset?: number;
 }
 
 interface RegistryModuleListResponse {
@@ -656,6 +662,10 @@ interface MfeRegistryConfig {
   query: string;
   channel: RegistryChannel;
   selectedModuleKey: string | null;
+  pageSize: number;
+  offset: number;
+  versionPageSize: number;
+  versionOffset: number;
 }
 
 interface AuthGatewayBackendConfig {
@@ -1017,7 +1027,10 @@ const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
 const MODULE_CHANNELS: RegistryChannel[] = ["all", "preview", "prod"];
 const PUBLISH_CHANNELS: PublishChannel[] = ["preview", "prod"];
 const AUTH_APP_FILTERS: AuthAppFilter[] = ["all", "enabled", "disabled"];
-const MFE_LIST_LIMIT = 250;
+const MFE_MODULE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+const MFE_VERSION_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+const DEFAULT_MFE_MODULE_PAGE_SIZE = 25;
+const DEFAULT_MFE_VERSION_PAGE_SIZE = 25;
 const AUTH_APP_LIST_LIMIT = 500;
 const MFE_MOBILE_BREAKPOINT_QUERY = "(max-width: 760px)";
 const MFE_REGISTRY_STATE_KEY = "internal-application-mfe-registry-state-v1";
@@ -1665,6 +1678,35 @@ function asPositiveIntegerValue(value: unknown, fallback: number): number {
     return fallback;
   }
   return rounded;
+}
+
+function normalizePageSize(value: unknown, options: readonly number[], fallback: number): number {
+  const parsed = asPositiveIntegerValue(value, fallback);
+  return options.includes(parsed) ? parsed : fallback;
+}
+
+function normalizeOffsetValue(value: unknown): number {
+  const parsed = asNumberValue(value, 0);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return 0;
+  }
+  return Math.floor(parsed);
+}
+
+function maxOffsetForTotal(total: number, pageSize: number): number {
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(pageSize) || pageSize <= 0) {
+    return 0;
+  }
+  return Math.floor((Math.max(0, total - 1)) / pageSize) * pageSize;
+}
+
+function formatPaginationRange(offset: number, count: number, total: number, itemLabel: string): string {
+  if (!Number.isFinite(total) || total <= 0 || count <= 0) {
+    return `No ${itemLabel}`;
+  }
+  const start = Math.max(1, offset + 1);
+  const end = Math.min(total, offset + count);
+  return `Showing ${start}-${end} of ${total} ${itemLabel}`;
 }
 
 function asStringList(value: unknown): string[] {
@@ -2484,6 +2526,14 @@ function parseMfeManagerState(raw: string | null): MfeRegistryConfig | null {
       query: asString(parsed.query, ""),
       channel: isRegistryChannel(channel) ? channel : "all",
       selectedModuleKey: typeof parsed.selectedModuleKey === "string" ? parsed.selectedModuleKey : null,
+      pageSize: normalizePageSize(parsed.pageSize, MFE_MODULE_PAGE_SIZE_OPTIONS, DEFAULT_MFE_MODULE_PAGE_SIZE),
+      offset: normalizeOffsetValue(parsed.offset),
+      versionPageSize: normalizePageSize(
+        parsed.versionPageSize,
+        MFE_VERSION_PAGE_SIZE_OPTIONS,
+        DEFAULT_MFE_VERSION_PAGE_SIZE,
+      ),
+      versionOffset: normalizeOffsetValue(parsed.versionOffset),
     };
   } catch {
     return null;
@@ -2659,19 +2709,33 @@ function normalizeMfeVersion(raw: unknown): RegistryModuleVersion {
   };
 }
 
-function normalizeMfeDetails(raw: unknown): RegistryModuleResponse {
+function normalizeMfeDetails(raw: unknown): RegistryModuleDetails {
   if (!raw || typeof raw !== "object") {
     return {
       module: normalizeMfeEntry(null),
       versions: [],
       latest_preview: null,
       latest_prod: null,
+      versions_total: 0,
+      versions_limit: DEFAULT_MFE_VERSION_PAGE_SIZE,
+      versions_offset: 0,
     };
   }
 
   const source = raw as Record<string, unknown>;
   const module = normalizeMfeEntry(source.module);
   const versions = asArray(source.versions).map(normalizeMfeVersion);
+  const versionsTotalRaw = Number(source.versions_total ?? module.versions_total ?? versions.length);
+  const versionsLimitRaw = Number(source.versions_limit ?? versions.length);
+  const versionsOffsetRaw = Number(source.versions_offset ?? 0);
+  const versionsTotal =
+    Number.isFinite(versionsTotalRaw) && versionsTotalRaw >= 0 ? Math.trunc(versionsTotalRaw) : versions.length;
+  const versionsLimit =
+    Number.isFinite(versionsLimitRaw) && versionsLimitRaw >= 1
+      ? Math.trunc(versionsLimitRaw)
+      : DEFAULT_MFE_VERSION_PAGE_SIZE;
+  const versionsOffset =
+    Number.isFinite(versionsOffsetRaw) && versionsOffsetRaw >= 0 ? Math.trunc(versionsOffsetRaw) : 0;
 
   return {
     module,
@@ -2684,6 +2748,9 @@ function normalizeMfeDetails(raw: unknown): RegistryModuleResponse {
       typeof source.latest_prod === "object" && source.latest_prod !== null
         ? normalizeMfeVersion(source.latest_prod)
         : versions.find((entry) => entry.channel === "prod" && entry.module_version === module.latest_version_prod) ?? null,
+    versions_total: versionsTotal,
+    versions_limit: versionsLimit,
+    versions_offset: versionsOffset,
   };
 }
 
@@ -2807,6 +2874,10 @@ const defaultMfeRegistryConfig: MfeRegistryConfig = {
   query: "",
   channel: "all",
   selectedModuleKey: null,
+  pageSize: DEFAULT_MFE_MODULE_PAGE_SIZE,
+  offset: 0,
+  versionPageSize: DEFAULT_MFE_VERSION_PAGE_SIZE,
+  versionOffset: 0,
 };
 
 const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
@@ -2900,6 +2971,7 @@ let platformDeploymentsPanel: PlatformDeploymentsPanel = "apps";
 let mfeListLoading = false;
 let mfeListLoaded = false;
 let mfeListLoadSequence = 0;
+let mfeCatalogTotal = 0;
 let mfeDetailsLoading = false;
 let mfeDetailsLoadingModuleKey: string | null = null;
 let mfeDetailsLoadSequence = 0;
@@ -7045,6 +7117,10 @@ function persistMfeRegistryConfig(): void {
       query: mfeRegistryConfig.query,
       channel: mfeRegistryConfig.channel,
       selectedModuleKey: mfeRegistryConfig.selectedModuleKey,
+      pageSize: mfeRegistryConfig.pageSize,
+      offset: mfeRegistryConfig.offset,
+      versionPageSize: mfeRegistryConfig.versionPageSize,
+      versionOffset: mfeRegistryConfig.versionOffset,
     }),
   );
 }
@@ -8394,14 +8470,17 @@ function setConfigValue(name: keyof MfeRegistryConfig, value: string): void {
     mfeRegistryConfig = {
       ...mfeRegistryConfig,
       [name]: value,
+      offset: 0,
     };
     return;
   }
 
   if (name === "selectedModuleKey") {
+    const selectedModuleKey = value || null;
     mfeRegistryConfig = {
       ...mfeRegistryConfig,
-      selectedModuleKey: value || null,
+      selectedModuleKey,
+      versionOffset: selectedModuleKey === mfeRegistryConfig.selectedModuleKey ? mfeRegistryConfig.versionOffset : 0,
     };
     return;
   }
@@ -8410,6 +8489,7 @@ function setConfigValue(name: keyof MfeRegistryConfig, value: string): void {
     mfeRegistryConfig = {
       ...mfeRegistryConfig,
       channel: value,
+      offset: 0,
     };
     return;
   }
@@ -8418,6 +8498,8 @@ function setConfigValue(name: keyof MfeRegistryConfig, value: string): void {
     mfeRegistryConfig = {
       ...mfeRegistryConfig,
       baseUrl: value,
+      offset: 0,
+      versionOffset: 0,
     };
     return;
   }
@@ -12616,9 +12698,21 @@ function createIdempotencyKey(prefix: string): string {
   render();
 
   try {
+    const pageSize = normalizePageSize(
+      mfeRegistryConfig.pageSize,
+      MFE_MODULE_PAGE_SIZE_OPTIONS,
+      DEFAULT_MFE_MODULE_PAGE_SIZE,
+    );
+    const offset = normalizeOffsetValue(mfeRegistryConfig.offset);
+    mfeRegistryConfig = {
+      ...mfeRegistryConfig,
+      pageSize,
+      offset,
+    };
     const params = new URLSearchParams();
     params.set("channel", mfeRegistryConfig.channel);
-    params.set("limit", String(MFE_LIST_LIMIT));
+    params.set("limit", String(pageSize));
+    params.set("offset", String(offset));
     if (mfeRegistryConfig.query.trim()) {
       params.set("q", mfeRegistryConfig.query.trim());
     }
@@ -12631,15 +12725,19 @@ function createIdempotencyKey(prefix: string): string {
     );
 
     const normalizedItems = asArray(response.items).map(normalizeMfeEntry);
+    const responseTotal = Number(response.total ?? normalizedItems.length);
+    mfeCatalogTotal = Number.isFinite(responseTotal) && responseTotal >= 0 ? Math.trunc(responseTotal) : normalizedItems.length;
     state.mfeCatalog = normalizedItems;
     if (!keepSelection) {
       mfeRegistryConfig.selectedModuleKey = null;
+      mfeRegistryConfig.versionOffset = 0;
     }
 
     if (mfeRegistryConfig.selectedModuleKey) {
       const exists = normalizedItems.some((entry) => entry.module_key === mfeRegistryConfig.selectedModuleKey);
       if (!exists) {
-        mfeRegistryConfig.selectedModuleKey = normalizedItems[0]?.module_key ?? null;
+        mfeRegistryConfig.selectedModuleKey = null;
+        mfeRegistryConfig.versionOffset = 0;
       }
       if (mfeRegistryConfig.selectedModuleKey) {
         await loadMfeDetails(mfeRegistryConfig.selectedModuleKey, true);
@@ -12655,7 +12753,7 @@ function createIdempotencyKey(prefix: string): string {
     }
     persistMfeRegistryConfig();
     mfeListLoaded = true;
-    setToast(`Loaded ${response.items.length} module(s).`, "success");
+    setToast(`Loaded ${normalizedItems.length} of ${mfeCatalogTotal} module(s).`, "success");
   } catch (error) {
     if (requestId !== mfeListLoadSequence) {
       return;
@@ -12677,8 +12775,22 @@ function createIdempotencyKey(prefix: string): string {
     render();
 
   try {
+    const versionPageSize = normalizePageSize(
+      mfeRegistryConfig.versionPageSize,
+      MFE_VERSION_PAGE_SIZE_OPTIONS,
+      DEFAULT_MFE_VERSION_PAGE_SIZE,
+    );
+    const versionOffset = normalizeOffsetValue(mfeRegistryConfig.versionOffset);
+    mfeRegistryConfig = {
+      ...mfeRegistryConfig,
+      versionPageSize,
+      versionOffset,
+    };
+    const params = new URLSearchParams();
+    params.set("versions_limit", String(versionPageSize));
+    params.set("versions_offset", String(versionOffset));
     const data = await requestMfeRegistryJson<RegistryModuleResponse>(
-      `/api/modules/${encodeURIComponent(moduleKey)}`,
+      `/api/modules/${encodeURIComponent(moduleKey)}?${params.toString()}`,
       { method: "GET" },
     );
     if (requestId !== mfeDetailsLoadSequence) {
@@ -20147,6 +20259,15 @@ function createMfeManagementPage(): HTMLElement {
   const selectedModule = selectedModuleKey
     ? state.mfeCatalog.find((entry) => entry.module_key === selectedModuleKey) ?? null
     : null;
+  const modulePageSize = normalizePageSize(
+    mfeRegistryConfig.pageSize,
+    MFE_MODULE_PAGE_SIZE_OPTIONS,
+    DEFAULT_MFE_MODULE_PAGE_SIZE,
+  );
+  const moduleOffset = normalizeOffsetValue(mfeRegistryConfig.offset);
+  const moduleTotal = Math.max(mfeCatalogTotal, moduleOffset + state.mfeCatalog.length);
+  const modulePageCount = Math.max(1, Math.ceil(moduleTotal / modulePageSize));
+  const modulePage = Math.floor(moduleOffset / modulePageSize) + 1;
 
   const section = createElement("section", (sectionRoot) => {
     sectionRoot.className = "section-card mfe-management-page";
@@ -20156,7 +20277,7 @@ function createMfeManagementPage(): HTMLElement {
         titleBar.append(
           createElement("h2", (h2) => {
             h2.textContent = "MFE Management";
-            h2.append(createCountBadge(state.mfeCatalog.length));
+            h2.append(createCountBadge(moduleTotal));
           }),
           createElement("p", (p) => {
             p.className = "section-muted";
@@ -20171,7 +20292,7 @@ function createMfeManagementPage(): HTMLElement {
         toolbar.innerHTML = `
           <div class="section-title-wrap">
             <h3>Module browser</h3>
-            <p class="section-muted">${state.mfeCatalog.length} module(s) loaded</p>
+            <p class="section-muted">${formatPaginationRange(moduleOffset, state.mfeCatalog.length, moduleTotal, "module(s)")}</p>
           </div>
           <div class="grid-two">
             <label>
@@ -20182,6 +20303,10 @@ function createMfeManagementPage(): HTMLElement {
               Channel
               <select name="channel"></select>
             </label>
+            <label>
+              Page size
+              <select name="page_size"></select>
+            </label>
           </div>
           <div class="inline-actions form-actions">
             <button type="button" data-refresh>Reload modules</button>
@@ -20190,6 +20315,7 @@ function createMfeManagementPage(): HTMLElement {
 
         const queryInput = toolbar.querySelector<HTMLInputElement>("input[name='query']");
         const channelSelect = toolbar.querySelector<HTMLSelectElement>("select[name='channel']");
+        const pageSizeSelect = toolbar.querySelector<HTMLSelectElement>("select[name='page_size']");
         const refreshButton = toolbar.querySelector<HTMLButtonElement>("[data-refresh]");
 
         if (queryInput) {
@@ -20229,6 +20355,31 @@ function createMfeManagementPage(): HTMLElement {
           });
         }
 
+        if (pageSizeSelect) {
+          for (const option of MFE_MODULE_PAGE_SIZE_OPTIONS) {
+            pageSizeSelect.append(
+              createElement("option", (node) => {
+                node.value = String(option);
+                node.textContent = String(option);
+                node.selected = option === modulePageSize;
+              }),
+            );
+          }
+          pageSizeSelect.addEventListener("change", () => {
+            mfeRegistryConfig = {
+              ...mfeRegistryConfig,
+              pageSize: normalizePageSize(
+                pageSizeSelect.value,
+                MFE_MODULE_PAGE_SIZE_OPTIONS,
+                DEFAULT_MFE_MODULE_PAGE_SIZE,
+              ),
+              offset: 0,
+            };
+            persistRegistryFilters();
+            void loadMfeCatalog(true);
+          });
+        }
+
         if (refreshButton) {
           refreshButton.addEventListener("click", () => {
             void loadMfeCatalog(true);
@@ -20251,7 +20402,7 @@ function createMfeManagementPage(): HTMLElement {
                 meta.className = "section-muted";
                 meta.textContent = mfeListLoading
                   ? "Loading module list..."
-                  : `Showing ${state.mfeCatalog.length} module(s)`;
+                  : `${formatPaginationRange(moduleOffset, state.mfeCatalog.length, moduleTotal, "module(s)")} · page ${Math.min(modulePage, modulePageCount)} of ${modulePageCount}`;
               }),
             );
           }),
@@ -20361,7 +20512,12 @@ function createMfeManagementPage(): HTMLElement {
                             p.textContent = `Updated: ${formatStamp(moduleDetails.module.updated_at)}`;
                           }),
                           createElement("p", (p) => {
-                            p.textContent = `Versions in history: ${moduleDetails.versions.length}`;
+                            p.textContent = `Versions in history: ${formatPaginationRange(
+                              moduleDetails.versions_offset,
+                              moduleDetails.versions.length,
+                              moduleDetails.versions_total,
+                              "version(s)",
+                            )}`;
                           }),
                         );
                       }),
@@ -20381,6 +20537,7 @@ function createMfeManagementPage(): HTMLElement {
                           );
                         }
                       }),
+                      createVersionPaginationControls(moduleDetails),
                     );
                   } else {
                     if (selectedModuleDetailsLoading && isSelected) {
@@ -20399,7 +20556,7 @@ function createMfeManagementPage(): HTMLElement {
             );
           }
         });
-        listPanel.append(list);
+        listPanel.append(list, createModulePaginationControls());
       }),
     );
 
@@ -20409,6 +20566,155 @@ function createMfeManagementPage(): HTMLElement {
   });
 
   return section;
+
+  function createModulePaginationControls(): HTMLElement {
+    const canPageBack = moduleOffset > 0 && !mfeListLoading;
+    const canPageForward = moduleOffset + state.mfeCatalog.length < moduleTotal && !mfeListLoading;
+    return createElement("div", (controls) => {
+      controls.className = "pagination-bar module-pagination";
+      controls.append(
+        createElement("span", (summary) => {
+          summary.className = "section-muted";
+          summary.textContent = formatPaginationRange(moduleOffset, state.mfeCatalog.length, moduleTotal, "module(s)");
+        }),
+        createElement("div", (actions) => {
+          actions.className = "inline-actions pagination-actions";
+          actions.append(
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = !canPageBack;
+              button.textContent = "Previous";
+              button.addEventListener("click", () => {
+                mfeRegistryConfig = {
+                  ...mfeRegistryConfig,
+                  offset: Math.max(0, moduleOffset - modulePageSize),
+                };
+                persistRegistryFilters();
+                void loadMfeCatalog(true);
+              });
+            }),
+            createElement("span", (pageLabel) => {
+              pageLabel.className = "section-muted pagination-page-label";
+              pageLabel.textContent = `Page ${Math.min(modulePage, modulePageCount)} of ${modulePageCount}`;
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = !canPageForward;
+              button.textContent = "Next";
+              button.addEventListener("click", () => {
+                mfeRegistryConfig = {
+                  ...mfeRegistryConfig,
+                  offset: Math.min(maxOffsetForTotal(moduleTotal, modulePageSize), moduleOffset + modulePageSize),
+                };
+                persistRegistryFilters();
+                void loadMfeCatalog(true);
+              });
+            }),
+          );
+        }),
+      );
+    });
+  }
+
+  function createVersionPaginationControls(details: RegistryModuleDetails): HTMLElement {
+    const versionLimit = normalizePageSize(
+      details.versions_limit || mfeRegistryConfig.versionPageSize,
+      MFE_VERSION_PAGE_SIZE_OPTIONS,
+      DEFAULT_MFE_VERSION_PAGE_SIZE,
+    );
+    const versionOffset = normalizeOffsetValue(details.versions_offset);
+    const versionTotal = Math.max(details.versions_total, versionOffset + details.versions.length);
+    const versionPageCount = Math.max(1, Math.ceil(versionTotal / versionLimit));
+    const versionPage = Math.floor(versionOffset / versionLimit) + 1;
+    const canPageBack = versionOffset > 0 && !mfeDetailsLoading;
+    const canPageForward = versionOffset + details.versions.length < versionTotal && !mfeDetailsLoading;
+
+    return createElement("div", (controls) => {
+      controls.className = "pagination-bar version-pagination";
+      controls.append(
+        createElement("span", (summary) => {
+          summary.className = "section-muted";
+          summary.textContent = formatPaginationRange(
+            versionOffset,
+            details.versions.length,
+            versionTotal,
+            "version(s)",
+          );
+        }),
+        createElement("div", (actions) => {
+          actions.className = "inline-actions pagination-actions";
+          actions.append(
+            createElement("label", (label) => {
+              label.className = "pagination-size-label";
+              label.textContent = "Page size";
+              label.append(
+                createElement("select", (select) => {
+                  select.name = "version_page_size";
+                  select.disabled = mfeDetailsLoading;
+                  for (const option of MFE_VERSION_PAGE_SIZE_OPTIONS) {
+                    select.append(
+                      createElement("option", (node) => {
+                        node.value = String(option);
+                        node.textContent = String(option);
+                        node.selected = option === versionLimit;
+                      }),
+                    );
+                  }
+                  select.addEventListener("change", () => {
+                    mfeRegistryConfig = {
+                      ...mfeRegistryConfig,
+                      versionPageSize: normalizePageSize(
+                        select.value,
+                        MFE_VERSION_PAGE_SIZE_OPTIONS,
+                        DEFAULT_MFE_VERSION_PAGE_SIZE,
+                      ),
+                      versionOffset: 0,
+                    };
+                    persistRegistryFilters();
+                    void loadMfeDetails(details.module.module_key, true);
+                  });
+                }),
+              );
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = !canPageBack;
+              button.textContent = "Previous";
+              button.addEventListener("click", () => {
+                mfeRegistryConfig = {
+                  ...mfeRegistryConfig,
+                  versionOffset: Math.max(0, versionOffset - versionLimit),
+                };
+                persistRegistryFilters();
+                void loadMfeDetails(details.module.module_key, true);
+              });
+            }),
+            createElement("span", (pageLabel) => {
+              pageLabel.className = "section-muted pagination-page-label";
+              pageLabel.textContent = `Page ${Math.min(versionPage, versionPageCount)} of ${versionPageCount}`;
+            }),
+            createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary";
+              button.disabled = !canPageForward;
+              button.textContent = "Next";
+              button.addEventListener("click", () => {
+                mfeRegistryConfig = {
+                  ...mfeRegistryConfig,
+                  versionOffset: Math.min(maxOffsetForTotal(versionTotal, versionLimit), versionOffset + versionLimit),
+                };
+                persistRegistryFilters();
+                void loadMfeDetails(details.module.module_key, true);
+              });
+            }),
+          );
+        }),
+      );
+    });
+  }
 
   function createMobileDetailsDialog(
     module: RegistryModuleSummary | null,
@@ -20482,6 +20788,15 @@ function createMfeManagementPage(): HTMLElement {
                 createElement("h4", (versionsHeader) => {
                   versionsHeader.textContent = "Versions";
                 }),
+                createElement("p", (versionsMeta) => {
+                  versionsMeta.className = "section-muted";
+                  versionsMeta.textContent = formatPaginationRange(
+                    details.versions_offset,
+                    details.versions.length,
+                    details.versions_total,
+                    "version(s)",
+                  );
+                }),
               );
 
               if (details.versions.length === 0) {
@@ -20501,6 +20816,7 @@ function createMfeManagementPage(): HTMLElement {
                     versionList.append(createVersionCard(version, activeSummary.latest_version_prod));
                   }
                 }),
+                createVersionPaginationControls(details),
               );
             }),
           );
