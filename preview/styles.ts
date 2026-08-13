@@ -15,6 +15,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_BLOCKS = {
   --app-shadow: 0 8px 30px rgb(15 23 42 / 0.08);
   --app-touch-nav-height: calc(4.55rem + env(safe-area-inset-bottom));
   --app-touch-nav-clearance: calc(5.85rem + env(safe-area-inset-bottom));
+  --app-page-bottom-clearance: calc(var(--app-touch-nav-clearance) + 1.25rem);
   --app-mobile-top-chrome-clearance: calc(4.25rem + env(safe-area-inset-top));
   --app-mobile-dialog-margin: 0.75rem;
 }
@@ -180,7 +181,14 @@ body {
   padding-bottom: 0;
 }
 .app-shell--touch .page-content {
-  padding-bottom: calc(5.85rem + env(safe-area-inset-bottom));
+  padding-bottom: var(--app-page-bottom-clearance);
+  scroll-padding-bottom: var(--app-page-bottom-clearance);
+}
+.app-shell--touch .page-content::after {
+  content: "";
+  display: block;
+  min-height: var(--app-page-bottom-clearance);
+  width: 100%;
 }
 .app-shell--desktop {
   padding-top: 0 !important;
@@ -319,6 +327,7 @@ body {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  scroll-padding-bottom: 1rem;
 }`,
 
 cards: `.section-card {
@@ -1869,6 +1878,7 @@ button:disabled {
   min-height: 0;
   padding-right: 0.2rem;
   padding-bottom: 0.4rem;
+  scroll-padding-bottom: 0.4rem;
 }
 .module-browser-list--details-open {
   max-height: 100%;
@@ -2400,6 +2410,8 @@ button:disabled {
   overflow-anchor: none;
   overflow-y: auto;
   padding-right: 0.2rem;
+  padding-bottom: 0.4rem;
+  scroll-padding-bottom: 0.4rem;
 }
 .organization-app-card {
   cursor: pointer;
@@ -3136,8 +3148,8 @@ a.secondary:hover {
   }
 
   .mfe-management-page {
-    min-height: calc(100svh - 5.1rem - env(safe-area-inset-bottom));
-    height: calc(100svh - 5.1rem - env(safe-area-inset-bottom));
+    min-height: calc(100svh - var(--app-touch-nav-clearance));
+    height: calc(100svh - var(--app-touch-nav-clearance));
   }
 
   .mfe-management-page .module-browser-list {
@@ -3170,12 +3182,18 @@ a.secondary:hover {
   .module-detail-dialog__body {
     max-height: 100%;
     height: 100%;
-    padding-bottom: 0.35rem;
+    padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
   }
 
   .app-shell--touch .module-browser-list__items,
+  .app-shell--touch .organization-app-list__items,
+  .app-shell--touch .platform-notification-templates__list {
+    padding-bottom: var(--app-page-bottom-clearance);
+    scroll-padding-bottom: var(--app-page-bottom-clearance);
+  }
+
   .app-shell--touch .module-detail-dialog__body {
-    padding-bottom: 0.35rem;
+    padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
   }
 
   .app-shell--touch .module-detail-dialog {
@@ -3252,8 +3270,8 @@ a.secondary:hover {
 
   .mfe-management-page {
     gap: 0.25rem;
-    min-height: calc(100svh - 4.9rem - env(safe-area-inset-bottom));
-    height: calc(100svh - 4.9rem - env(safe-area-inset-bottom));
+    min-height: calc(100svh - var(--app-touch-nav-clearance));
+    height: calc(100svh - var(--app-touch-nav-clearance));
   }
 
   .mfe-management-page > .section-title-wrap {
@@ -3353,7 +3371,8 @@ a.secondary:hover {
     display: flex;
   }
   .app-shell--touch .page-content {
-    padding-bottom: calc(5.1rem + env(safe-area-inset-bottom));
+    padding-bottom: var(--app-page-bottom-clearance);
+    scroll-padding-bottom: var(--app-page-bottom-clearance);
   }
 }
 @media (hover: hover) and (pointer: fine) {
