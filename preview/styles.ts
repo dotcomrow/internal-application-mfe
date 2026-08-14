@@ -15,7 +15,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_BLOCKS = {
   --app-shadow: 0 8px 30px rgb(15 23 42 / 0.08);
   --app-touch-nav-height: calc(4.55rem + env(safe-area-inset-bottom));
   --app-touch-nav-clearance: calc(5.85rem + env(safe-area-inset-bottom));
-  --app-page-bottom-clearance: calc(var(--app-touch-nav-clearance) + 1.25rem);
+  --app-page-bottom-clearance: calc(var(--app-touch-nav-height) + 0.9rem);
   --app-mobile-top-chrome-clearance: calc(4.25rem + env(safe-area-inset-top));
   --app-mobile-dialog-margin: 0.75rem;
 }
@@ -111,8 +111,8 @@ body {
   margin: 0;
 }
 .function-nav .nav-button {
-  border: 1px solid var(--app-border);
-  background: var(--app-surface);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--app-text);
   border-radius: 11px;
   cursor: pointer;
@@ -125,12 +125,13 @@ body {
 }
 .function-nav .nav-button--active {
   background: color-mix(in srgb, var(--app-brand-weak) 75%, white);
-  border-color: var(--app-brand);
-  box-shadow: inset 0 0 0 1px var(--app-brand-strong);
+  border-color: transparent;
+  box-shadow: none;
 }
 .function-nav .nav-button:hover {
   transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--app-brand), white 35%);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--app-brand-weak) 45%, transparent);
 }
 
 .function-nav--touch {
@@ -178,17 +179,11 @@ body {
 }
 
 .app-shell--touch {
-  padding-bottom: 0;
+  padding-bottom: var(--app-page-bottom-clearance);
 }
 .app-shell--touch .page-content {
-  padding-bottom: var(--app-page-bottom-clearance);
-  scroll-padding-bottom: var(--app-page-bottom-clearance);
-}
-.app-shell--touch .page-content::after {
-  content: "";
-  display: block;
-  min-height: var(--app-page-bottom-clearance);
-  width: 100%;
+  padding-bottom: 0.45rem;
+  scroll-padding-bottom: 1rem;
 }
 .app-shell--desktop {
   padding-top: 0 !important;
@@ -3178,8 +3173,8 @@ a.secondary:hover {
   }
 
   .mfe-management-page {
-    min-height: calc(100svh - var(--app-touch-nav-clearance));
-    height: calc(100svh - var(--app-touch-nav-clearance));
+    min-height: 0;
+    height: 100%;
   }
 
   .mfe-management-page .module-browser-list {
@@ -3215,13 +3210,6 @@ a.secondary:hover {
     padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
   }
 
-  .app-shell--touch .module-browser-list__items,
-  .app-shell--touch .organization-app-list__items,
-  .app-shell--touch .platform-notification-templates__list {
-    padding-bottom: var(--app-page-bottom-clearance);
-    scroll-padding-bottom: var(--app-page-bottom-clearance);
-  }
-
   .app-shell--touch .module-detail-dialog__body {
     padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
   }
@@ -3231,16 +3219,9 @@ a.secondary:hover {
     max-height: min(calc(100svh - var(--app-mobile-top-chrome-clearance) - var(--app-touch-nav-clearance) - 1.5rem), 60rem);
   }
 
-  .function-nav .nav-button,
-  .secondary,
-  .danger,
-  .record-card input,
-  .record-card textarea,
-  .record-card select,
-  .form-card input,
-  .form-card textarea,
-  .form-card select {
+  .function-nav .nav-button {
     border-color: transparent;
+    box-shadow: none;
   }
 
   .module-browser-list button,
@@ -3300,8 +3281,8 @@ a.secondary:hover {
 
   .mfe-management-page {
     gap: 0.25rem;
-    min-height: calc(100svh - var(--app-touch-nav-clearance));
-    height: calc(100svh - var(--app-touch-nav-clearance));
+    min-height: 0;
+    height: 100%;
   }
 
   .mfe-management-page > .section-title-wrap {
@@ -3403,12 +3384,15 @@ a.secondary:hover {
     transform: translateY(140%);
   }
 
-  .app-shell,
   #app,
   html,
   body {
     margin: 0 !important;
     padding: 0 !important;
+  }
+
+  .app-shell {
+    margin: 0 !important;
   }
 
   .app-shell,
@@ -3428,9 +3412,12 @@ a.secondary:hover {
   .function-nav--touch {
     display: flex;
   }
-  .app-shell--touch .page-content {
+  .app-shell.app-shell--touch {
     padding-bottom: var(--app-page-bottom-clearance);
-    scroll-padding-bottom: var(--app-page-bottom-clearance);
+  }
+  .app-shell--touch .page-content {
+    padding-bottom: 0.45rem;
+    scroll-padding-bottom: 1rem;
   }
 }
 @media (hover: hover) and (pointer: fine) {
