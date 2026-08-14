@@ -111,7 +111,8 @@ body {
   margin: 0;
 }
 .function-nav .nav-button {
-  border: 1px solid transparent;
+  border: 0 !important;
+  box-shadow: none !important;
   background: transparent;
   color: var(--app-text);
   border-radius: 11px;
@@ -125,12 +126,13 @@ body {
 }
 .function-nav .nav-button--active {
   background: color-mix(in srgb, var(--app-brand-weak) 75%, white);
-  border-color: transparent;
-  box-shadow: none;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 .function-nav .nav-button:hover {
   transform: translateY(-1px);
-  border-color: transparent;
+  border: 0 !important;
+  box-shadow: none !important;
   background: color-mix(in srgb, var(--app-brand-weak) 45%, transparent);
 }
 
@@ -176,6 +178,8 @@ body {
   max-width: 8rem;
   scroll-snap-align: start;
   padding: 0.48rem 0.55rem 0.5rem;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 
 .app-shell--touch {
@@ -3220,8 +3224,8 @@ a.secondary:hover {
   }
 
   .function-nav .nav-button {
-    border-color: transparent;
-    box-shadow: none;
+    border: 0 !important;
+    box-shadow: none !important;
   }
 
   .module-browser-list button,
