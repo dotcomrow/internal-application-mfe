@@ -125,7 +125,8 @@ body {
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .function-nav .nav-button--active {
-  background: color-mix(in srgb, var(--app-brand-weak) 75%, white);
+  background: transparent !important;
+  color: var(--app-brand-strong);
   border: 0 !important;
   box-shadow: none !important;
 }
@@ -133,7 +134,8 @@ body {
   transform: translateY(-1px);
   border: 0 !important;
   box-shadow: none !important;
-  background: color-mix(in srgb, var(--app-brand-weak) 45%, transparent);
+  background: transparent !important;
+  color: var(--app-brand-strong);
 }
 
 .function-nav--touch {
@@ -179,6 +181,22 @@ body {
   scroll-snap-align: start;
   padding: 0.48rem 0.55rem 0.5rem;
   border: 0 !important;
+  box-shadow: none !important;
+}
+#internal-operations-touch-nav .nav-button,
+#internal-operations-touch-nav .nav-button:hover,
+#internal-operations-touch-nav .nav-button:focus,
+#internal-operations-touch-nav .nav-button:focus-visible,
+#internal-operations-touch-nav .nav-button.nav-button--active {
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+#internal-operations-touch-nav .nav-button::before,
+#internal-operations-touch-nav .nav-button::after {
+  border: 0 !important;
+  outline: 0 !important;
   box-shadow: none !important;
 }
 
