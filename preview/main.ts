@@ -12247,26 +12247,7 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
 
   try {
     setPlatformDeploySecretsDialogFeedback(form, "Checking deploy secret values...", "info");
-    const optionalSecretValue = (name: keyof PlatformDeploySecretsInput): string => {
-      const control = getOptionalControl(form, name);
-      return control ? control.value.trim() : platformDeploySecretsDraft[name].trim();
-    };
-    const githubAuthMode = getValue(form, "github_auth_mode") === "github_app" ? "github_app" : "token";
-    const payload: PlatformDeploySecretsInput = {
-      tfe_token: getValue(form, "tfe_token"),
-      tfe_agent_pool_id: getValue(form, "tfe_agent_pool_id"),
-      tfe_organization: getValue(form, "tfe_organization"),
-      cloudflare_token: getValue(form, "cloudflare_token"),
-      cloudflare_account_id: getValue(form, "cloudflare_account_id"),
-      cloudflare_zone_id: getValue(form, "cloudflare_zone_id"),
-      github_auth_mode: githubAuthMode,
-      github_token: githubAuthMode === "token" ? optionalSecretValue("github_token") : "",
-      github_app_id: githubAuthMode === "github_app" ? optionalSecretValue("github_app_id") : "",
-      github_app_installation_id: githubAuthMode === "github_app"
-        ? optionalSecretValue("github_app_installation_id")
-        : "",
-      github_app_private_key: githubAuthMode === "github_app" ? optionalSecretValue("github_app_private_key") : "",
-    };
+    const payload = platformDeploySecretsPayloadFromForm(form);
     platformDeploySecretsDraft = payload;
     const requiredKeys: Array<keyof PlatformDeploySecretsInput> = [
       "tfe_token",
@@ -12308,6 +12289,21 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     await requestPlatformAction<Record<string, unknown>>(PLATFORM_DEPLOY_ACTIONS.saveSecrets, {
       body: payload,
     });
+    setPlatformDeploySecretsDialogFeedback(form, "Verifying saved deploy secret values...", "info");
+    const verifyPayload = await requestPlatformAction<unknown>(PLATFORM_DEPLOY_ACTIONS.loadSecrets);
+    const verifyResponse = asRecord(verifyPayload) ?? {};
+    const configuredKeys = new Set(
+      asArray(verifyResponse.configured_keys)
+        .map((key) => asString(key))
+        .filter(Boolean),
+    );
+    const expectedKeys = payload.github_auth_mode === "github_app"
+      ? ["github_app_id", "github_app_installation_id", "github_app_private_key"]
+      : ["github_token"];
+    const missingSavedKeys = expectedKeys.filter((key) => !configuredKeys.has(key));
+    if (missingSavedKeys.length > 0) {
+      throw new Error(`Platform deploy secrets were not saved correctly: ${missingSavedKeys.join(", ")}.`);
+    }
     platformDeploySecretsDialogOpen = false;
     platformDeploySecretsFeedback = null;
     platformDeploySecretsConfiguredKeys = new Set<string>();
@@ -12320,6 +12316,30 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     setPlatformDeploySecretsDialogFeedback(form, message, "error");
     setToast(message, "error");
   }
+}
+
+function platformDeploySecretsPayloadFromForm(form: HTMLFormElement): PlatformDeploySecretsInput {
+  const fieldValue = (name: keyof PlatformDeploySecretsInput): string => {
+    const control = getOptionalControl(form, name);
+    return (control ? control.value : platformDeploySecretsDraft[name]).trim();
+  };
+  const githubAuthMode = platformDeploySecretsDraft.github_auth_mode === "github_app"
+    || fieldValue("github_auth_mode") === "github_app"
+    ? "github_app"
+    : "token";
+  return {
+    tfe_token: fieldValue("tfe_token"),
+    tfe_agent_pool_id: fieldValue("tfe_agent_pool_id"),
+    tfe_organization: fieldValue("tfe_organization"),
+    cloudflare_token: fieldValue("cloudflare_token"),
+    cloudflare_account_id: fieldValue("cloudflare_account_id"),
+    cloudflare_zone_id: fieldValue("cloudflare_zone_id"),
+    github_auth_mode: githubAuthMode,
+    github_token: githubAuthMode === "token" ? fieldValue("github_token") : "",
+    github_app_id: githubAuthMode === "github_app" ? fieldValue("github_app_id") : "",
+    github_app_installation_id: githubAuthMode === "github_app" ? fieldValue("github_app_installation_id") : "",
+    github_app_private_key: githubAuthMode === "github_app" ? fieldValue("github_app_private_key") : "",
+  };
 }
 
 async function openPlatformDeploySecretsDialog(): Promise<void> {
@@ -21182,7 +21202,6 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
                     select.name = "github_auth_mode";
                     select.required = true;
                     select.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
-                    select.value = platformDeploySecretsDraft.github_auth_mode;
                     select.append(
                       createElement("option", (option) => {
                         option.value = "token";
@@ -21193,6 +21212,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
                         option.textContent = "GitHub App";
                       }),
                     );
+                    select.value = platformDeploySecretsDraft.github_auth_mode;
                     select.addEventListener("change", () => {
                       platformDeploySecretsDraft = {
                         ...platformDeploySecretsDraft,
