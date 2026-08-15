@@ -3094,8 +3094,17 @@ button:disabled {
 .platform-secrets-form .grid-two {
   gap: 0.65rem;
 }
-.platform-secrets-form input {
+.platform-secrets-form input,
+.platform-secrets-form select,
+.platform-secrets-form textarea {
   width: 100%;
+}
+.platform-secrets-form textarea {
+  min-height: 8rem;
+  resize: vertical;
+}
+.platform-secrets-form__note {
+  margin: -0.25rem 0 0;
 }
 .platform-secrets-form__status {
   min-height: 1.15rem;

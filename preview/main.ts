@@ -44,6 +44,7 @@ type PlatformNotificationTestProviderKey = "web-push:browser_push" | "smtp:defau
 type PlatformNotificationsPanel = "test" | "subscriptions";
 type PlatformNotificationTemplatesPanel = "list" | "editor";
 type PlatformDeploymentsPanel = "apps" | "workspace" | "activity";
+type GitHubSourceAuthMode = "token" | "github_app";
 
 type PlatformDeploySecretsInput = {
   tfe_token: string;
@@ -52,7 +53,11 @@ type PlatformDeploySecretsInput = {
   cloudflare_token: string;
   cloudflare_account_id: string;
   cloudflare_zone_id: string;
+  github_auth_mode: GitHubSourceAuthMode;
   github_token: string;
+  github_app_id: string;
+  github_app_installation_id: string;
+  github_app_private_key: string;
 };
 
 type PlatformDeploySecretsFeedback = {
@@ -3043,13 +3048,19 @@ const emptyPlatformDeploySecretsDraft = (): PlatformDeploySecretsInput => ({
   cloudflare_token: "",
   cloudflare_account_id: "",
   cloudflare_zone_id: "",
+  github_auth_mode: "token",
   github_token: "",
+  github_app_id: "",
+  github_app_installation_id: "",
+  github_app_private_key: "",
 });
 const PLATFORM_DEPLOY_SECRET_FIELDS: Array<{
   name: keyof PlatformDeploySecretsInput;
   label: string;
   type?: string;
   placeholder?: string;
+  control?: "input" | "textarea";
+  rows?: number;
 }> = [
   { name: "tfe_token", label: "Terraform Cloud token", type: "password" },
   { name: "tfe_agent_pool_id", label: "Terraform agent pool id", placeholder: "apool-..." },
@@ -3057,10 +3068,24 @@ const PLATFORM_DEPLOY_SECRET_FIELDS: Array<{
   { name: "cloudflare_token", label: "Cloudflare API token", type: "password" },
   { name: "cloudflare_account_id", label: "Cloudflare account id" },
   { name: "cloudflare_zone_id", label: "Cloudflare zone id" },
+];
+const PLATFORM_DEPLOY_GITHUB_TOKEN_SECRET_FIELDS: typeof PLATFORM_DEPLOY_SECRET_FIELDS = [
   { name: "github_token", label: "GitHub source token", type: "password" },
+];
+const PLATFORM_DEPLOY_GITHUB_APP_SECRET_FIELDS: typeof PLATFORM_DEPLOY_SECRET_FIELDS = [
+  { name: "github_app_id", label: "GitHub App ID" },
+  { name: "github_app_installation_id", label: "GitHub App installation ID" },
+  {
+    name: "github_app_private_key",
+    label: "GitHub App private key",
+    control: "textarea",
+    placeholder: "-----BEGIN RSA PRIVATE KEY-----",
+    rows: 7,
+  },
 ];
 let platformDeploySecretsDraft: PlatformDeploySecretsInput = emptyPlatformDeploySecretsDraft();
 let platformDeploySecretsFeedback: PlatformDeploySecretsFeedback | null = null;
+let platformDeploySecretsConfiguredKeys = new Set<string>();
 
 type PublishToProdDialogState = {
   moduleKey: string;
@@ -9044,6 +9069,7 @@ async function requestPlatformAction<TData>(
 function normalizePlatformDeploySecretsPayload(payload: unknown): PlatformDeploySecretsInput {
   const record = asRecord(payload) ?? {};
   const source = asRecord(record.body) ?? record;
+  const authMode = asString(source.github_auth_mode) === "github_app" ? "github_app" : "token";
   return {
     tfe_token: asString(source.tfe_token),
     tfe_agent_pool_id: asString(source.tfe_agent_pool_id),
@@ -9051,7 +9077,11 @@ function normalizePlatformDeploySecretsPayload(payload: unknown): PlatformDeploy
     cloudflare_token: asString(source.cloudflare_token),
     cloudflare_account_id: asString(source.cloudflare_account_id),
     cloudflare_zone_id: asString(source.cloudflare_zone_id),
+    github_auth_mode: authMode,
     github_token: asString(source.github_token),
+    github_app_id: asString(source.github_app_id),
+    github_app_installation_id: asString(source.github_app_installation_id),
+    github_app_private_key: "",
   };
 }
 
@@ -12224,10 +12254,32 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
       cloudflare_token: getValue(form, "cloudflare_token"),
       cloudflare_account_id: getValue(form, "cloudflare_account_id"),
       cloudflare_zone_id: getValue(form, "cloudflare_zone_id"),
+      github_auth_mode: getValue(form, "github_auth_mode") === "github_app" ? "github_app" : "token",
       github_token: getValue(form, "github_token"),
+      github_app_id: getValue(form, "github_app_id"),
+      github_app_installation_id: getValue(form, "github_app_installation_id"),
+      github_app_private_key: getValue(form, "github_app_private_key"),
     };
     platformDeploySecretsDraft = payload;
-    const missing = Object.entries(payload)
+    const requiredKeys: Array<keyof PlatformDeploySecretsInput> = [
+      "tfe_token",
+      "tfe_agent_pool_id",
+      "tfe_organization",
+      "cloudflare_token",
+      "cloudflare_account_id",
+      "cloudflare_zone_id",
+      ...(payload.github_auth_mode === "github_app"
+        ? [
+            "github_app_id" as const,
+            "github_app_installation_id" as const,
+            ...(platformDeploySecretsConfiguredKeys.has("github_app_private_key")
+              ? []
+              : ["github_app_private_key" as const]),
+          ]
+        : ["github_token" as const]),
+    ];
+    const missing = requiredKeys
+      .map((key) => [key, payload[key]] as const)
       .filter(([, value]) => !value.trim())
       .map(([key]) => key.replace(/_/g, " "));
     if (missing.length > 0) {
@@ -12251,6 +12303,7 @@ async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise
     });
     platformDeploySecretsDialogOpen = false;
     platformDeploySecretsFeedback = null;
+    platformDeploySecretsConfiguredKeys = new Set<string>();
     platformDeploySecretsSaving = false;
     setToast("Platform deploy secrets were saved to Vault.", "success");
   } catch (error) {
@@ -12270,12 +12323,18 @@ async function openPlatformDeploySecretsDialog(): Promise<void> {
   platformDeploySecretsDialogOpen = true;
   platformDeploySecretsLoading = true;
   platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+  platformDeploySecretsConfiguredKeys = new Set<string>();
   platformDeploySecretsFeedback = { message: "Loading saved platform deploy secrets from Vault...", tone: "info" };
   render();
 
   try {
     const payload = await requestPlatformAction<unknown>(PLATFORM_DEPLOY_ACTIONS.loadSecrets);
     const response = asRecord(payload) ?? {};
+    platformDeploySecretsConfiguredKeys = new Set(
+      asArray(response.configured_keys)
+        .map((key) => asString(key))
+        .filter(Boolean),
+    );
     platformDeploySecretsDraft = normalizePlatformDeploySecretsPayload(payload);
     if (response.values_returned === false) {
       const configuredKeys = asArray(response.configured_keys)
@@ -12303,6 +12362,12 @@ async function openPlatformDeploySecretsDialog(): Promise<void> {
 function setPlatformDeploySecretsFormBusy(form: HTMLFormElement, isBusy: boolean): void {
   form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
     input.disabled = isBusy;
+  });
+  form.querySelectorAll<HTMLTextAreaElement>("textarea").forEach((textarea) => {
+    textarea.disabled = isBusy;
+  });
+  form.querySelectorAll<HTMLSelectElement>("select").forEach((select) => {
+    select.disabled = isBusy;
   });
   const cancelButton = form.querySelector<HTMLButtonElement>("[data-cancel]");
   if (cancelButton) {
@@ -21004,6 +21069,7 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
     }
     platformDeploySecretsDialogOpen = false;
     platformDeploySecretsDraft = emptyPlatformDeploySecretsDraft();
+    platformDeploySecretsConfiguredKeys = new Set<string>();
     platformDeploySecretsFeedback = null;
     render();
   };
@@ -21033,26 +21099,44 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
           createElement("p", (message) => {
             message.className = "publish-modal__text";
             message.id = messageId;
-            message.textContent = "Save the Terraform Cloud, Cloudflare, and source clone values used by platform deployments. Auth gateway admin access uses the existing internal Vault token.";
+            message.textContent = "Save the Terraform Cloud, Cloudflare, and GitHub source credentials used by platform deployments. Auth gateway admin access uses the existing internal Vault token.";
           }),
           createElement("form", (form) => {
             form.className = "platform-secrets-form";
             form.setAttribute("autocomplete", "off");
             form.noValidate = true;
             form.setAttribute("novalidate", "novalidate");
-            const handleSave = (event: Event) => {
-              event.preventDefault();
-              void savePlatformDeploySecretsFromForm(form);
-            };
-            form.append(
-              createElement("div", (grid) => {
-                grid.className = "grid-two";
-                for (const field of PLATFORM_DEPLOY_SECRET_FIELDS) {
-                  grid.append(
-                    createElement("label", (label) => {
-                      label.textContent = field.label;
-                      label.append(
-                        createElement("input", (input) => {
+            const appendSecretField = (
+              grid: HTMLElement,
+              field: (typeof PLATFORM_DEPLOY_SECRET_FIELDS)[number],
+            ) => {
+              grid.append(
+                createElement("label", (label) => {
+                  label.textContent = field.label;
+                  label.append(
+                    field.control === "textarea"
+                      ? createElement("textarea", (textarea) => {
+                          textarea.name = field.name;
+                          textarea.required = !(
+                            field.name === "github_app_private_key"
+                            && platformDeploySecretsConfiguredKeys.has("github_app_private_key")
+                          );
+                          textarea.autocomplete = "off";
+                          textarea.value = platformDeploySecretsDraft[field.name] ?? "";
+                          textarea.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
+                          textarea.rows = field.rows ?? 5;
+                          textarea.placeholder = field.name === "github_app_private_key"
+                            && platformDeploySecretsConfiguredKeys.has("github_app_private_key")
+                            ? "Private key is configured. Paste a new key to replace it."
+                            : field.placeholder ?? "";
+                          textarea.addEventListener("input", () => {
+                            platformDeploySecretsDraft = {
+                              ...platformDeploySecretsDraft,
+                              [field.name]: textarea.value,
+                            };
+                          });
+                        })
+                      : createElement("input", (input) => {
                           input.name = field.name;
                           input.type = field.type ?? "text";
                           input.required = true;
@@ -21069,11 +21153,65 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
                             };
                           });
                         }),
-                      );
-                    }),
                   );
+                }),
+              );
+            };
+            const handleSave = (event: Event) => {
+              event.preventDefault();
+              void savePlatformDeploySecretsFromForm(form);
+            };
+            form.append(
+              createElement("div", (grid) => {
+                grid.className = "grid-two";
+                for (const field of PLATFORM_DEPLOY_SECRET_FIELDS) {
+                  appendSecretField(grid, field);
                 }
               }),
+              createElement("label", (label) => {
+                label.textContent = "GitHub source authentication";
+                label.append(
+                  createElement("select", (select) => {
+                    select.name = "github_auth_mode";
+                    select.required = true;
+                    select.disabled = platformDeploySecretsLoading || platformDeploySecretsSaving;
+                    select.value = platformDeploySecretsDraft.github_auth_mode;
+                    select.append(
+                      createElement("option", (option) => {
+                        option.value = "token";
+                        option.textContent = "Source token";
+                      }),
+                      createElement("option", (option) => {
+                        option.value = "github_app";
+                        option.textContent = "GitHub App";
+                      }),
+                    );
+                    select.addEventListener("change", () => {
+                      platformDeploySecretsDraft = {
+                        ...platformDeploySecretsDraft,
+                        github_auth_mode: select.value === "github_app" ? "github_app" : "token",
+                      };
+                      render();
+                    });
+                  }),
+                );
+              }),
+              createElement("div", (grid) => {
+                grid.className = "grid-two";
+                const githubFields = platformDeploySecretsDraft.github_auth_mode === "github_app"
+                  ? PLATFORM_DEPLOY_GITHUB_APP_SECRET_FIELDS
+                  : PLATFORM_DEPLOY_GITHUB_TOKEN_SECRET_FIELDS;
+                for (const field of githubFields) {
+                  appendSecretField(grid, field);
+                }
+              }),
+              platformDeploySecretsDraft.github_auth_mode === "github_app"
+                && platformDeploySecretsConfiguredKeys.has("github_app_private_key")
+                ? createElement("p", (note) => {
+                    note.className = "publish-modal__text platform-secrets-form__note";
+                    note.textContent = "A GitHub App private key is already configured. Leave the field blank to keep it.";
+                  })
+                : document.createTextNode(""),
               createElement("p", (warning) => {
                 warning.className = "publish-modal__warning";
                 warning.textContent = "Values are written to Vault only. Existing platform service token data is preserved.";
