@@ -17445,7 +17445,7 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
           <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
           <label>Preview Terraform workspace<input name="terraform_workspace_preview" placeholder="customer-portal-preview" /></label>
-          <label>GitHub repo<input name="template_source_repo" required placeholder="https://github.com/dotcomrow/suncoast-systems-cf-www-home-app.git" /></label>
+          <label>GitHub repo<input name="template_source_repo" required placeholder="https://github.com/dotcomrow/cloudflare-shell-template-app.git" /></label>
           <label>Prod Git ref<input name="template_ref" placeholder="prod" /></label>
           <label>Pinned commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
           <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
