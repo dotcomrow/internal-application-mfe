@@ -1056,7 +1056,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: "deployments", label: "Apps", summary: "Deployments", icon: "🚀" },
   { id: "notifications", label: "Notifications", summary: "Delivery tests", icon: "🔔" },
   { id: "templates", label: "Templates", summary: "Notification content", icon: "🗂️" },
-  { id: "preferences", label: "Preferences", summary: "User settings", icon: "⚙" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
