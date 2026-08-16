@@ -86,7 +86,7 @@
       "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
       "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
       "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
-      "notificationFallbackChannels": ["email", "sms"]
+      "notificationFallbackChannels": []
     }
   },
   "kind": "mfe",
@@ -510,7 +510,7 @@
             "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
             "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
             "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
-            "notificationFallbackChannels": ["email", "sms"]
+            "notificationFallbackChannels": []
           },
           "properties": {
             "graphqlEndpoint": {
@@ -612,7 +612,7 @@
                 "type": "string",
                 "enum": ["email", "sms"]
               },
-              "default": ["email", "sms"]
+              "default": []
             }
           },
           "required": [

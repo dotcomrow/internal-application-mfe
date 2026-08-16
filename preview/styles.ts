@@ -2139,6 +2139,68 @@ button:disabled {
   max-width: 100%;
   overflow-x: hidden;
 }
+.preferences-page {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.preferences-summary {
+  align-items: stretch;
+}
+.preferences-summary__card p {
+  overflow-wrap: anywhere;
+}
+.preferences-form {
+  display: grid;
+  gap: 0.7rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.preferences-form__section {
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--app-border);
+}
+.preferences-page .grid-two,
+.preferences-page label,
+.preferences-page select,
+.preferences-page input,
+.preferences-page textarea,
+.preferences-page .inline-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+.preferences-page select {
+  width: 100%;
+}
+.preferences-provider-list {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.preferences-provider {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.55rem;
+  background: var(--app-surface);
+}
+.preferences-provider strong,
+.preferences-provider span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.preferences-provider span {
+  color: var(--app-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
 .platform-section-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -2718,8 +2780,10 @@ button:disabled {
   }
   .platform-notifications-page,
   .platform-notification-templates-page,
+  .preferences-page,
   .platform-notifications-page *,
-  .platform-notification-templates-page * {
+  .platform-notification-templates-page *,
+  .preferences-page * {
     max-width: 100%;
   }
   .platform-notifications-subscriptions__filter-grid,

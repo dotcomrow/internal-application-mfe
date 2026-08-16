@@ -13,7 +13,8 @@ type ViewId =
   | "organization"
   | "deployments"
   | "notifications"
-  | "templates";
+  | "templates"
+  | "preferences";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
 type RegistryChannel = "all" | "preview" | "prod";
@@ -41,10 +42,12 @@ type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "
 type PlatformNotificationFallbackChannel = "email" | "sms";
 type PlatformNotificationChannel = "browser_push" | PlatformNotificationFallbackChannel;
 type PlatformNotificationTestProviderKey = "web-push:browser_push" | "smtp:default";
+type PlatformNotificationPreferenceProviderKey = PlatformNotificationTestProviderKey | "sms:default";
 type PlatformNotificationsPanel = "test" | "subscriptions";
 type PlatformNotificationTemplatesPanel = "list" | "editor";
 type PlatformDeploymentsPanel = "apps" | "workspace" | "activity";
 type GitHubSourceAuthMode = "token" | "github_app";
+type UserPreferenceSortOrder = "newest_first" | "oldest_first";
 
 type PlatformDeploySecretsInput = {
   tfe_token: string;
@@ -73,6 +76,32 @@ type PlatformNotificationTestProvider = {
   notificationKey: string;
   purpose: string;
   targetTypes: PlatformNotificationTestTargetType[];
+};
+
+type PlatformNotificationPreferenceProvider = {
+  key: PlatformNotificationPreferenceProviderKey;
+  label: string;
+  channel: PlatformNotificationChannel;
+  summary: string;
+};
+
+type UserPreferences = {
+  notifications: {
+    primaryProviderKey: PlatformNotificationPreferenceProviderKey;
+    fallbackProviderKey: PlatformNotificationPreferenceProviderKey | "";
+  };
+  sorting: {
+    searchResultsDateOrder: UserPreferenceSortOrder;
+  };
+  updatedAt: string;
+};
+
+type ResolvedNotificationPreferences = {
+  primary_provider_key: PlatformNotificationPreferenceProviderKey;
+  fallback_provider_key: PlatformNotificationPreferenceProviderKey | null;
+  provider_order: PlatformNotificationPreferenceProviderKey[];
+  channel_order: PlatformNotificationChannel[];
+  fallback_channels: PlatformNotificationFallbackChannel[];
 };
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -707,6 +736,7 @@ interface PlatformBrowserNotificationContext {
   requested_at: string;
   preferred_channels: PlatformNotificationChannel[];
   fallback_channels: PlatformNotificationFallbackChannel[];
+  notification_preferences: ResolvedNotificationPreferences;
   user: {
     user_id: string;
     email: string;
@@ -1026,6 +1056,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "deployments", label: "Apps", summary: "Deployments", icon: "🚀" },
   { id: "notifications", label: "Notifications", summary: "Delivery tests", icon: "🔔" },
   { id: "templates", label: "Templates", summary: "Notification content", icon: "🗂️" },
+  { id: "preferences", label: "Preferences", summary: "User settings", icon: "⚙" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
@@ -1044,6 +1075,7 @@ const VM_STATS_CONFIG_STATE_KEY = "internal-application-mfe-vm-stats-config-v4";
 const RUNTIME_STATUS_CONFIG_STATE_KEY = "internal-application-mfe-runtime-status-config-v1";
 const CLOUD_BILLING_CONFIG_STATE_KEY = "internal-application-mfe-cloud-billing-config-v1";
 const PLATFORM_MANAGEMENT_CONFIG_STATE_KEY = "internal-application-mfe-platform-management-config-v1";
+const USER_PREFERENCES_STATE_KEY = "internal-application-mfe-user-preferences-v1";
 const PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY = "internal-application-mfe-browser-notification-installation-id-v1";
 const PLATFORM_BROWSER_NOTIFICATION_SUBSCRIPTION_ID_KEY = "internal-application-mfe-browser-notification-subscription-id-v1";
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
@@ -1193,6 +1225,36 @@ const PLATFORM_NOTIFICATION_TEST_PROVIDERS: PlatformNotificationTestProvider[] =
   },
 ];
 const DEFAULT_PLATFORM_NOTIFICATION_TEST_PROVIDER_KEY: PlatformNotificationTestProviderKey = "web-push:browser_push";
+const PLATFORM_NOTIFICATION_PREFERENCE_PROVIDERS: PlatformNotificationPreferenceProvider[] = [
+  {
+    key: "web-push:browser_push",
+    label: "Browser Web Push",
+    channel: "browser_push",
+    summary: "Delivered through the browser push provider.",
+  },
+  {
+    key: "smtp:default",
+    label: "SMTP Email",
+    channel: "email",
+    summary: "Delivered through the configured SMTP provider.",
+  },
+  {
+    key: "sms:default",
+    label: "SMS",
+    channel: "sms",
+    summary: "Delivered through the configured SMS provider.",
+  },
+];
+const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  notifications: {
+    primaryProviderKey: "web-push:browser_push",
+    fallbackProviderKey: "smtp:default",
+  },
+  sorting: {
+    searchResultsDateOrder: "newest_first",
+  },
+  updatedAt: "",
+};
 type VmStatsTokenExchangeConfig = {
   exchangeUrl: string;
   appSlug: string;
@@ -1254,7 +1316,7 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   notificationBrowserSubscriptionBrowseActionName: PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
   notificationBrowserSubscriptionStatsActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserSubscriptionStats,
   notificationQueueActionName: PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
-  notificationFallbackChannels: ["email", "sms"],
+  notificationFallbackChannels: [],
 };
 
 let discoveredVmStatsHasuraActionName: string | null = null;
@@ -2247,6 +2309,71 @@ function parsePlatformManagementManagerState(raw: string | null): PlatformManage
   }
 }
 
+function isUserPreferenceSortOrder(value: unknown): value is UserPreferenceSortOrder {
+  return value === "newest_first" || value === "oldest_first";
+}
+
+function isNotificationFallbackChannel(value: unknown): value is PlatformNotificationFallbackChannel {
+  return value === "email" || value === "sms";
+}
+
+function isNotificationPreferenceProviderKey(value: unknown): value is PlatformNotificationPreferenceProviderKey {
+  return (
+    value === "web-push:browser_push" ||
+    value === "smtp:default" ||
+    value === "sms:default"
+  );
+}
+
+function normalizeNotificationPreferenceProviderKey(
+  value: unknown,
+  fallback: PlatformNotificationPreferenceProviderKey,
+): PlatformNotificationPreferenceProviderKey {
+  const normalized = asString(value).toLowerCase();
+  return isNotificationPreferenceProviderKey(normalized) ? normalized : fallback;
+}
+
+function normalizeUserPreferences(source: unknown): UserPreferences {
+  const record = asRecord(source) ?? {};
+  const notifications = asRecord(record.notifications) ?? {};
+  const sorting = asRecord(record.sorting) ?? {};
+  const primaryProviderKey = normalizeNotificationPreferenceProviderKey(
+    notifications.primaryProviderKey ?? notifications.primary_provider_key,
+    DEFAULT_USER_PREFERENCES.notifications.primaryProviderKey,
+  );
+  const rawFallbackProviderKey = asString(
+    notifications.fallbackProviderKey ?? notifications.fallback_provider_key,
+  ).toLowerCase();
+  const fallbackProviderKey = rawFallbackProviderKey && isNotificationPreferenceProviderKey(rawFallbackProviderKey)
+    ? rawFallbackProviderKey
+    : DEFAULT_USER_PREFERENCES.notifications.fallbackProviderKey;
+  return {
+    notifications: {
+      primaryProviderKey,
+      fallbackProviderKey: fallbackProviderKey === primaryProviderKey ? "" : fallbackProviderKey,
+    },
+    sorting: {
+      searchResultsDateOrder: isUserPreferenceSortOrder(
+        sorting.searchResultsDateOrder ?? sorting.search_results_date_order,
+      )
+        ? (sorting.searchResultsDateOrder ?? sorting.search_results_date_order) as UserPreferenceSortOrder
+        : DEFAULT_USER_PREFERENCES.sorting.searchResultsDateOrder,
+    },
+    updatedAt: asString(record.updatedAt, asString(record.updated_at)),
+  };
+}
+
+function parseUserPreferencesState(raw: string | null): UserPreferences | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return normalizeUserPreferences(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 function normalizeBillingNumber(value: unknown): number {
   const amount = asNumberValue(value, 0);
   return Number.isFinite(amount) ? amount : 0;
@@ -2473,7 +2600,8 @@ function isView(value: unknown): value is ViewId {
     value === "organization" ||
     value === "deployments" ||
     value === "notifications" ||
-    value === "templates"
+    value === "templates" ||
+    value === "preferences"
   );
 }
 
@@ -2912,6 +3040,9 @@ let cloudBillingConfig =
 let platformManagementConfig =
   parsePlatformManagementManagerState(readStorageState(PLATFORM_MANAGEMENT_CONFIG_STATE_KEY)) ??
   DEFAULT_PLATFORM_MANAGEMENT_CONFIG;
+let userPreferences =
+  parseUserPreferencesState(readStorageState(USER_PREFERENCES_STATE_KEY)) ??
+  { ...DEFAULT_USER_PREFERENCES, updatedAt: nowStamp() };
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
 type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user" | "email";
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
@@ -2939,7 +3070,8 @@ let platformNotificationTestSubject = "Notification delivery test";
 let platformNotificationTestBody = "This is a test notification from the internal operations page.";
 let platformNotificationTargetAppId: string | null = null;
 let platformNotificationTargetOrganizationId: string | null = null;
-let platformNotificationTestProviderKey: PlatformNotificationTestProviderKey = DEFAULT_PLATFORM_NOTIFICATION_TEST_PROVIDER_KEY;
+let platformNotificationTestProviderKey: PlatformNotificationTestProviderKey =
+  normalizePlatformNotificationTestProviderKey(userPreferences.notifications.primaryProviderKey);
 let platformNotificationsPanel: PlatformNotificationsPanel = "test";
 let platformNotificationTemplatesPanel: PlatformNotificationTemplatesPanel = "list";
 let platformNotificationTestTemplateId = "";
@@ -7315,11 +7447,17 @@ function getCspStyleNonce(): string | null {
 }
 
 const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
+const USER_PREFERENCES_OPEN_EVENTS = [
+  "suncoast:user-preferences:open",
+  "internal-application-mfe:preferences:open",
+] as const;
 type FunctionNavigationMode = "touch" | "desktop";
 
 let cachedShellNavigationMode: FunctionNavigationMode | null = null;
 let runtimeProfileListener: (() => void) | null = null;
 let runtimeProfileListenerCount = 0;
+let userPreferencesOpenListener: (() => void) | null = null;
+let userPreferencesOpenListenerCount = 0;
 
 type SuncoastShellAuth = {
   isLoggedIn?: boolean;
@@ -7665,6 +7803,39 @@ function getFunctionNavigationMode(): FunctionNavigationMode {
 function handleRuntimeDeviceProfileEvent(): void {
   cachedShellNavigationMode = null;
   render();
+}
+
+function handleUserPreferencesOpenEvent(): void {
+  setView("preferences");
+}
+
+function installUserPreferencesOpenListener(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  if (!userPreferencesOpenListener) {
+    userPreferencesOpenListener = handleUserPreferencesOpenEvent;
+    for (const eventName of USER_PREFERENCES_OPEN_EVENTS) {
+      window.addEventListener(eventName, userPreferencesOpenListener);
+    }
+    userPreferencesOpenListenerCount = 1;
+    return;
+  }
+  userPreferencesOpenListenerCount += 1;
+}
+
+function uninstallUserPreferencesOpenListener(): void {
+  if (typeof window === "undefined" || !userPreferencesOpenListener) {
+    return;
+  }
+  userPreferencesOpenListenerCount = Math.max(0, userPreferencesOpenListenerCount - 1);
+  if (userPreferencesOpenListenerCount > 0) {
+    return;
+  }
+  for (const eventName of USER_PREFERENCES_OPEN_EVENTS) {
+    window.removeEventListener(eventName, userPreferencesOpenListener);
+  }
+  userPreferencesOpenListener = null;
 }
 
 function applyPreviewStyles(): void {
@@ -8065,6 +8236,91 @@ function persistPlatformManagementConfig(): void {
   );
 }
 
+function persistUserPreferences(): void {
+  writeStorageState(
+    USER_PREFERENCES_STATE_KEY,
+    JSON.stringify(userPreferences),
+  );
+}
+
+function getConfiguredNotificationPreferenceProviders(): PlatformNotificationPreferenceProvider[] {
+  const configuredChannels = new Set<PlatformNotificationChannel>(
+    PLATFORM_NOTIFICATION_TEST_PROVIDERS.map((provider) => provider.channel),
+  );
+  for (const channel of platformManagementConfig.notificationFallbackChannels) {
+    configuredChannels.add(channel);
+  }
+  for (const channel of getSelectedOrganizationNotificationFallbackChannels()) {
+    configuredChannels.add(channel);
+  }
+  return PLATFORM_NOTIFICATION_PREFERENCE_PROVIDERS.filter((provider) => configuredChannels.has(provider.channel));
+}
+
+function getNotificationPreferenceProviderByKey(
+  key: PlatformNotificationPreferenceProviderKey | "",
+  providers = getConfiguredNotificationPreferenceProviders(),
+): PlatformNotificationPreferenceProvider | null {
+  if (!key) {
+    return null;
+  }
+  return providers.find((provider) => provider.key === key) ?? null;
+}
+
+function getDefaultNotificationPreferenceProvider(
+  providers = getConfiguredNotificationPreferenceProviders(),
+): PlatformNotificationPreferenceProvider {
+  return (
+    getNotificationPreferenceProviderByKey(DEFAULT_USER_PREFERENCES.notifications.primaryProviderKey, providers) ??
+    providers[0] ??
+    PLATFORM_NOTIFICATION_PREFERENCE_PROVIDERS[0]
+  );
+}
+
+function resolveNotificationPreferences(): ResolvedNotificationPreferences {
+  const providers = getConfiguredNotificationPreferenceProviders();
+  const primaryProvider =
+    getNotificationPreferenceProviderByKey(userPreferences.notifications.primaryProviderKey, providers) ??
+    getDefaultNotificationPreferenceProvider(providers);
+  const fallbackProvider =
+    getNotificationPreferenceProviderByKey(userPreferences.notifications.fallbackProviderKey, providers);
+  const providerOrder = dedupePreserveOrder(
+    [
+      primaryProvider.key,
+      fallbackProvider && fallbackProvider.key !== primaryProvider.key ? fallbackProvider.key : "",
+    ].filter(Boolean),
+  ) as PlatformNotificationPreferenceProviderKey[];
+  const channelOrder = dedupePreserveOrder(
+    providerOrder
+      .map((key) => getNotificationPreferenceProviderByKey(key, providers)?.channel ?? "")
+      .filter(Boolean),
+  ) as PlatformNotificationChannel[];
+  const effectiveChannelOrder = channelOrder.length > 0 ? channelOrder : [primaryProvider.channel];
+  const fallbackChannels = effectiveChannelOrder
+    .slice(1)
+    .filter(isNotificationFallbackChannel);
+
+  return {
+    primary_provider_key: primaryProvider.key,
+    fallback_provider_key: fallbackProvider && fallbackProvider.key !== primaryProvider.key
+      ? fallbackProvider.key
+      : null,
+    provider_order: providerOrder.length > 0 ? providerOrder : [primaryProvider.key],
+    channel_order: effectiveChannelOrder,
+    fallback_channels: fallbackChannels,
+  };
+}
+
+function compareDateStringsByPreference(left: string, right: string): number {
+  const leftValue = left || "";
+  const rightValue = right || "";
+  if (leftValue === rightValue) {
+    return 0;
+  }
+  return userPreferences.sorting.searchResultsDateOrder === "oldest_first"
+    ? leftValue.localeCompare(rightValue)
+    : rightValue.localeCompare(leftValue);
+}
+
 function setVmStatsConfigFromProps(rawProps: unknown): void {
   const moduleProps = asRecord(rawProps);
   const properties = asRecord(moduleProps?.properties);
@@ -8435,7 +8691,7 @@ function getActiveAuthAccounts(): AuthGatewayAccount[] {
     if (lhs.updatedAt === rhs.updatedAt) {
       return lhs.username.localeCompare(rhs.username);
     }
-    return lhs.updatedAt < rhs.updatedAt ? 1 : -1;
+    return compareDateStringsByPreference(lhs.updatedAt, rhs.updatedAt);
   });
 }
 
@@ -9510,7 +9766,7 @@ async function refreshPlatformManagementStatus(): Promise<void> {
       requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
         query: {
           fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
-          sort: "-date_created",
+          sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
           limit: PLATFORM_OPERATION_LIST_LIMIT,
         },
       }),
@@ -9584,7 +9840,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
       requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
         query: {
           fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
-          sort: "-date_created",
+          sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
           limit: PLATFORM_OPERATION_LIST_LIMIT,
         },
       }),
@@ -9977,24 +10233,32 @@ function getDefaultPlatformOrganizationSettings(): Record<string, unknown> {
       previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
     },
     notifications: {
-      operationFallbackChannels: ["email", "sms"],
+      operationFallbackChannels: [],
     },
   };
 }
 
-function getPlatformNotificationFallbackChannels(): PlatformNotificationFallbackChannel[] {
+function getSelectedOrganizationNotificationFallbackChannels(): PlatformNotificationFallbackChannel[] {
   const organization = getSelectedPlatformOrganization();
-  const organizationConfigured = organization ? asStringList(getNestedValue(organization.settings_json, [
-    ["notifications", "operationFallbackChannels"],
-    ["notifications", "operation_fallback_channels"],
-    ["notifications", "fallbackChannels"],
-    ["notifications", "fallback_channels"],
-  ])) : [];
-  const configured = (organizationConfigured.length > 0 ? organizationConfigured : platformManagementConfig.notificationFallbackChannels)
-    .map((entry) => entry.trim().toLowerCase())
-    .filter((entry): entry is PlatformNotificationFallbackChannel => entry === "email" || entry === "sms");
-  const deduped = dedupePreserveOrder(configured) as PlatformNotificationFallbackChannel[];
-  return deduped.length > 0 ? deduped : ["email", "sms"];
+  if (!organization) {
+    return [];
+  }
+  return dedupePreserveOrder(
+    asStringList(
+      getNestedValue(organization.settings_json, [
+        ["notifications", "operationFallbackChannels"],
+        ["notifications", "operation_fallback_channels"],
+        ["notifications", "fallbackChannels"],
+        ["notifications", "fallback_channels"],
+      ]),
+    )
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(isNotificationFallbackChannel),
+  ) as PlatformNotificationFallbackChannel[];
+}
+
+function getPlatformNotificationFallbackChannels(): PlatformNotificationFallbackChannel[] {
+  return [...resolveNotificationPreferences().fallback_channels];
 }
 
 let platformNotificationVapidPublicKeyPromise: Promise<string> | null = null;
@@ -10128,14 +10392,15 @@ function createPlatformBrowserNotificationContextBase(
   operationType: PlatformOperationType,
 ): PlatformBrowserNotificationContext {
   const contextId = createUuid();
-  const fallbackChannels = getPlatformNotificationFallbackChannels();
+  const notificationPreferences = resolveNotificationPreferences();
   const user = readPlatformNotificationUserHint();
   return {
     context_id: contextId,
     thread_id: `platform-operation-request:${contextId}`,
     requested_at: new Date().toISOString(),
-    preferred_channels: ["browser_push", ...fallbackChannels],
-    fallback_channels: fallbackChannels,
+    preferred_channels: [...notificationPreferences.channel_order],
+    fallback_channels: [...notificationPreferences.fallback_channels],
+    notification_preferences: notificationPreferences,
     user,
     browser_push: {
       supported: false,
@@ -10230,6 +10495,7 @@ async function resolveShellPlatformBrowserNotificationContext(
     thread_id: asString(contextRecord.thread_id, base.thread_id),
     requested_at: asString(contextRecord.requested_at, base.requested_at),
     fallback_channels: fallbackChannels,
+    notification_preferences: base.notification_preferences,
     user: {
       user_id: asString(userRecord?.user_id, base.user.user_id),
       email: asString(userRecord?.email, base.user.email),
@@ -10258,9 +10524,22 @@ async function resolveShellPlatformBrowserNotificationContext(
 function finalizePlatformBrowserNotificationContext(
   context: PlatformBrowserNotificationContext,
 ): PlatformBrowserNotificationContext {
-  context.preferred_channels = context.browser_push.available
-    ? ["browser_push", ...context.fallback_channels]
-    : [...context.fallback_channels];
+  const notificationPreferences = resolveNotificationPreferences();
+  const preferredChannels = notificationPreferences.channel_order.filter((channel) =>
+    channel !== "browser_push" || context.browser_push.available
+  );
+  const effectivePreferredChannels = preferredChannels.length > 0
+    ? preferredChannels
+    : notificationPreferences.channel_order.filter((channel) => channel !== "browser_push");
+  context.notification_preferences = {
+    ...notificationPreferences,
+    channel_order: [...notificationPreferences.channel_order],
+    fallback_channels: [...notificationPreferences.fallback_channels],
+  };
+  context.preferred_channels = [...effectivePreferredChannels];
+  context.fallback_channels = context.preferred_channels
+    .slice(1)
+    .filter(isNotificationFallbackChannel);
   return context;
 }
 
@@ -10346,6 +10625,7 @@ async function upsertPlatformBrowserPushSubscription(
       permission: context.browser_push.permission,
       supported: context.browser_push.supported,
       fallback_channels: context.fallback_channels,
+      notification_preferences: context.notification_preferences,
       capabilities: {
         source: "internal-application-mfe",
         operation_type: operationType,
@@ -11894,6 +12174,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
 
     const correlationId = `internal-notification-test:${createUuid()}`;
     const testChannel = testProvider.channel;
+    const notificationPreferences = resolveNotificationPreferences();
     const notificationKey = selectedTestTemplate?.notification_key || testProvider.notificationKey;
     const requestedAt = nowStamp();
     const browserPushParameters = {
@@ -11928,6 +12209,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             notification_key: notificationKey,
             provider_key: testProvider.key,
             channels: [testChannel],
+            notification_preferences: notificationPreferences,
             recipients: [recipient],
             parameters: testParameters ?? browserPushParameters,
             data: {
@@ -11955,7 +12237,8 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
               target_type: platformNotificationTestTargetType,
               notification_context_id: context?.context_id,
               notification_thread_id: context?.thread_id,
-              fallback_channels: context?.fallback_channels ?? getPlatformNotificationFallbackChannels(),
+              notification_preferences: notificationPreferences,
+              fallback_channels: context?.fallback_channels ?? notificationPreferences.fallback_channels,
               email: testChannel === "email"
                 ? { target_domain: platformNotificationTestEmailTarget.split("@").pop() || undefined }
                 : undefined,
@@ -12816,7 +13099,12 @@ function createIdempotencyKey(prefix: string): string {
       },
     );
 
-    const normalizedItems = asArray(response.items).map(normalizeMfeEntry);
+    const normalizedItems = asArray(response.items)
+      .map(normalizeMfeEntry)
+      .sort((left, right) => {
+        const dateCompare = compareDateStringsByPreference(left.updated_at, right.updated_at);
+        return dateCompare !== 0 ? dateCompare : left.module_key.localeCompare(right.module_key);
+      });
     const responseTotal = Number(response.total ?? normalizedItems.length);
     mfeCatalogTotal = Number.isFinite(responseTotal) && responseTotal >= 0 ? Math.trunc(responseTotal) : normalizedItems.length;
     state.mfeCatalog = normalizedItems;
@@ -14108,7 +14396,9 @@ function getLatestPlatformOperationForApp(appId: string): PlatformAppOperation |
 function getPlatformOperationsForApp(appId: string): PlatformAppOperation[] {
   return platformAppOperations
     .filter((operation) => operation.app_id === appId)
-    .sort((left, right) => (right.date_created || right.requested_at).localeCompare(left.date_created || left.requested_at));
+    .sort((left, right) =>
+      compareDateStringsByPreference(left.date_created || left.requested_at, right.date_created || right.requested_at)
+    );
 }
 
 function getPlatformOperationSteps(operationId: string): PlatformAppOperationStep[] {
@@ -14923,7 +15213,7 @@ function createPlatformManagementActivityPanel(operations: PlatformAppOperation[
   const sortedOperations = [...operations].sort((left, right) => {
     const leftUpdated = getPlatformOperationLastUpdatedAt(left) || left.date_created || left.requested_at;
     const rightUpdated = getPlatformOperationLastUpdatedAt(right) || right.date_created || right.requested_at;
-    return rightUpdated.localeCompare(leftUpdated);
+    return compareDateStringsByPreference(leftUpdated, rightUpdated);
   });
 
   return createElement("section", (panel) => {
@@ -17551,6 +17841,317 @@ function createPlatformManagementPage(): HTMLElement {
 
 }
 
+function getUserPreferenceSortOrderLabel(order: UserPreferenceSortOrder): string {
+  return order === "oldest_first" ? "Oldest date first" : "Newest date first";
+}
+
+function getNotificationPreferenceProviderLabel(
+  key: PlatformNotificationPreferenceProviderKey | null,
+  providers = getConfiguredNotificationPreferenceProviders(),
+): string {
+  if (!key) {
+    return "None";
+  }
+  return getNotificationPreferenceProviderByKey(key, providers)?.label ??
+    PLATFORM_NOTIFICATION_PREFERENCE_PROVIDERS.find((provider) => provider.key === key)?.label ??
+    key;
+}
+
+function saveUserPreferencesFromForm(form: HTMLFormElement): void {
+  const providers = getConfiguredNotificationPreferenceProviders();
+  const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
+  const primaryRaw = getValue(form, "notification_primary_provider").toLowerCase();
+  const fallbackRaw = getValue(form, "notification_fallback_provider").toLowerCase();
+  const sortRaw = getValue(form, "search_results_date_order");
+  const primaryProvider = isNotificationPreferenceProviderKey(primaryRaw)
+    ? getNotificationPreferenceProviderByKey(primaryRaw, providers)
+    : null;
+  const fallbackProvider = isNotificationPreferenceProviderKey(fallbackRaw)
+    ? getNotificationPreferenceProviderByKey(fallbackRaw, providers)
+    : null;
+  const primaryProviderKey = primaryProvider?.key ?? defaultProvider.key;
+  const fallbackProviderKey = fallbackProvider && fallbackProvider.key !== primaryProviderKey
+    ? fallbackProvider.key
+    : "";
+  userPreferences = {
+    notifications: {
+      primaryProviderKey,
+      fallbackProviderKey,
+    },
+    sorting: {
+      searchResultsDateOrder: isUserPreferenceSortOrder(sortRaw)
+        ? sortRaw
+        : DEFAULT_USER_PREFERENCES.sorting.searchResultsDateOrder,
+    },
+    updatedAt: nowStamp(),
+  };
+  persistUserPreferences();
+  platformNotificationTestProviderKey = normalizePlatformNotificationTestProviderKey(primaryProviderKey);
+  platformNotificationTestTargetType = normalizePlatformNotificationTargetTypeForProvider(
+    platformNotificationTestTargetType,
+    getPlatformNotificationTestProvider(platformNotificationTestProviderKey),
+  );
+  setToast("Preferences saved.", "success");
+  render();
+}
+
+function resetUserPreferences(): void {
+  userPreferences = {
+    notifications: { ...DEFAULT_USER_PREFERENCES.notifications },
+    sorting: { ...DEFAULT_USER_PREFERENCES.sorting },
+    updatedAt: nowStamp(),
+  };
+  persistUserPreferences();
+  platformNotificationTestProviderKey = normalizePlatformNotificationTestProviderKey(
+    userPreferences.notifications.primaryProviderKey,
+  );
+  platformNotificationTestTargetType = normalizePlatformNotificationTargetTypeForProvider(
+    platformNotificationTestTargetType,
+    getPlatformNotificationTestProvider(platformNotificationTestProviderKey),
+  );
+  setToast("Preferences reset.", "success");
+  render();
+}
+
+function createPreferencesPage(): HTMLElement {
+  const providers = getConfiguredNotificationPreferenceProviders();
+  const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
+  const resolvedPreferences = resolveNotificationPreferences();
+  const userHint = readPlatformNotificationUserHint();
+  const primaryProviderKey = getNotificationPreferenceProviderByKey(
+    userPreferences.notifications.primaryProviderKey,
+    providers,
+  )?.key ?? defaultProvider.key;
+  const fallbackProviderKey = getNotificationPreferenceProviderByKey(
+    userPreferences.notifications.fallbackProviderKey,
+    providers,
+  )?.key ?? "";
+
+  return createElement("section", (section) => {
+    section.className = "section-card preferences-page";
+    section.append(
+      createElement("div", (titleWrap) => {
+        titleWrap.className = "section-title-wrap";
+        titleWrap.append(
+          createElement("h2", (heading) => {
+            heading.textContent = "Preferences";
+          }),
+          createElement("p", (copy) => {
+            copy.className = "section-muted";
+            copy.textContent = userHint.display_name || userHint.email
+              ? `${userHint.display_name || userHint.email} preferences are active in this browser.`
+              : "Preferences are active in this browser.";
+          }),
+        );
+      }),
+      createElement("div", (summaryGrid) => {
+        summaryGrid.className = "metrics-grid preferences-summary";
+        summaryGrid.append(
+          createElement("article", (card) => {
+            card.className = "metric-card preferences-summary__card";
+            card.append(
+              createElement("h3", (heading) => {
+                heading.textContent = "Notification order";
+              }),
+              createElement("p", (value) => {
+                value.textContent = resolvedPreferences.provider_order
+                  .map((key) => getNotificationPreferenceProviderLabel(key, providers))
+                  .join(" -> ") || getNotificationPreferenceProviderLabel(primaryProviderKey, providers);
+              }),
+              createElement("p", (detail) => {
+                detail.className = "section-muted";
+                detail.textContent = resolvedPreferences.fallback_provider_key
+                  ? `Fallback ${getNotificationPreferenceProviderLabel(resolvedPreferences.fallback_provider_key, providers)}`
+                  : "No fallback selected";
+              }),
+            );
+          }),
+          createElement("article", (card) => {
+            card.className = "metric-card preferences-summary__card";
+            card.append(
+              createElement("h3", (heading) => {
+                heading.textContent = "Date sorting";
+              }),
+              createElement("p", (value) => {
+                value.textContent = getUserPreferenceSortOrderLabel(userPreferences.sorting.searchResultsDateOrder);
+              }),
+              createElement("p", (detail) => {
+                detail.className = "section-muted";
+                detail.textContent = userPreferences.updatedAt
+                  ? `Saved ${formatStamp(userPreferences.updatedAt)}`
+                  : "Not saved yet";
+              }),
+            );
+          }),
+        );
+      }),
+      createElement("form", (form) => {
+        form.className = "form-card preferences-form";
+        form.noValidate = true;
+        form.append(
+          createElement("div", (header) => {
+            header.className = "section-title-wrap";
+            header.append(
+              createElement("h3", (heading) => {
+                heading.textContent = "Notifications";
+              }),
+              createElement("p", (copy) => {
+                copy.className = "section-muted";
+                copy.textContent = "Queued notification work reads this order before selecting delivery channels.";
+              }),
+            );
+          }),
+          createElement("div", (grid) => {
+            grid.className = "grid-two";
+            grid.append(
+              createElement("label", (label) => {
+                label.textContent = "First method";
+                label.append(
+                  createElement("select", (select) => {
+                    select.name = "notification_primary_provider";
+                    for (const provider of providers) {
+                      select.append(
+                        createElement("option", (option) => {
+                          option.value = provider.key;
+                          option.selected = provider.key === primaryProviderKey;
+                          option.textContent = provider.label;
+                        }),
+                      );
+                    }
+                    if (providers.length === 0) {
+                      select.append(
+                        createElement("option", (option) => {
+                          option.value = defaultProvider.key;
+                          option.textContent = defaultProvider.label;
+                        }),
+                      );
+                    }
+                  }),
+                );
+              }),
+              createElement("label", (label) => {
+                label.textContent = "Fallback";
+                label.append(
+                  createElement("select", (select) => {
+                    select.name = "notification_fallback_provider";
+                    const appendFallbackOptions = (primaryValue: string, selectedValue: string) => {
+                      select.textContent = "";
+                      select.append(
+                        createElement("option", (option) => {
+                          option.value = "";
+                          option.textContent = "No fallback";
+                          option.selected = !selectedValue || selectedValue === primaryValue;
+                        }),
+                      );
+                      for (const provider of providers) {
+                        if (provider.key === primaryValue) {
+                          continue;
+                        }
+                        select.append(
+                          createElement("option", (option) => {
+                            option.value = provider.key;
+                            option.selected = provider.key === selectedValue;
+                            option.textContent = provider.label;
+                          }),
+                        );
+                      }
+                    };
+                    appendFallbackOptions(primaryProviderKey, fallbackProviderKey);
+                    form.addEventListener("change", (event) => {
+                      const target = event.target;
+                      if (!(target instanceof HTMLSelectElement) || target.name !== "notification_primary_provider") {
+                        return;
+                      }
+                      appendFallbackOptions(target.value, select.value);
+                    });
+                  }),
+                );
+              }),
+            );
+          }),
+          createElement("div", (providerList) => {
+            providerList.className = "preferences-provider-list";
+            for (const provider of providers) {
+              providerList.append(
+                createElement("article", (providerCard) => {
+                  providerCard.className = "preferences-provider";
+                  providerCard.append(
+                    createElement("strong", (name) => {
+                      name.textContent = provider.label;
+                    }),
+                    createElement("span", (detail) => {
+                      detail.textContent = `${provider.channel.replace(/_/g, " ")} · ${provider.summary}`;
+                    }),
+                  );
+                }),
+              );
+            }
+          }),
+          createElement("div", (header) => {
+            header.className = "section-title-wrap preferences-form__section";
+            header.append(
+              createElement("h3", (heading) => {
+                heading.textContent = "Sorting";
+              }),
+            );
+          }),
+          createElement("div", (grid) => {
+            grid.className = "grid-two";
+            grid.append(
+              createElement("label", (label) => {
+                label.textContent = "Search results date order";
+                label.append(
+                  createElement("select", (select) => {
+                    select.name = "search_results_date_order";
+                    for (const order of ["newest_first", "oldest_first"] as const) {
+                      select.append(
+                        createElement("option", (option) => {
+                          option.value = order;
+                          option.selected = order === userPreferences.sorting.searchResultsDateOrder;
+                          option.textContent = getUserPreferenceSortOrderLabel(order);
+                        }),
+                      );
+                    }
+                  }),
+                );
+              }),
+            );
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions form-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "submit";
+                button.textContent = "Save preferences";
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Reset";
+                button.addEventListener("click", () => {
+                  resetUserPreferences();
+                });
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Notification tests";
+                button.addEventListener("click", () => {
+                  setView("notifications");
+                });
+              }),
+            );
+          }),
+        );
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          saveUserPreferencesFromForm(form);
+        });
+      }),
+    );
+  });
+}
+
 function createOverviewPage(): HTMLElement {
   const internalAccounts = state.authGatewayAccounts.internal;
   const externalAccounts = state.authGatewayAccounts.external;
@@ -17656,6 +18257,19 @@ function createOverviewPage(): HTMLElement {
         createElement("div", (activity) => {
           activity.className = "activity-list";
           const snapshot = [...state.mfeCatalog, ...state.authGatewayAccounts.internal, ...state.authGatewayAccounts.external]
+            .sort((left, right) => {
+              const leftDate = "updated_at" in left
+                ? left.updated_at
+                : "updatedAt" in left
+                  ? left.updatedAt
+                  : nowStamp();
+              const rightDate = "updated_at" in right
+                ? right.updated_at
+                : "updatedAt" in right
+                  ? right.updatedAt
+                  : nowStamp();
+              return compareDateStringsByPreference(leftDate, rightDate);
+            })
             .slice(0, 8)
             .map((entry) => {
               const maybeDate = "updated_at" in entry
@@ -20344,12 +20958,16 @@ function createMfeManagementPage(): HTMLElement {
   const selectedModuleKey = mfeRegistryConfig.selectedModuleKey;
   const isMobileDetailView = isMobileViewport();
   const selectedModuleDetailsLoading = isMfeModuleDetailsLoading(selectedModuleKey);
+  const sortedMfeCatalog = [...state.mfeCatalog].sort((left, right) => {
+    const dateCompare = compareDateStringsByPreference(left.updated_at, right.updated_at);
+    return dateCompare !== 0 ? dateCompare : left.module_key.localeCompare(right.module_key);
+  });
   const selectedDetails =
     selectedModuleKey && mfeRegistryDetails && mfeRegistryDetails.module.module_key === selectedModuleKey
       ? mfeRegistryDetails
       : null;
   const selectedModule = selectedModuleKey
-    ? state.mfeCatalog.find((entry) => entry.module_key === selectedModuleKey) ?? null
+    ? sortedMfeCatalog.find((entry) => entry.module_key === selectedModuleKey) ?? null
     : null;
   const modulePageSize = normalizePageSize(
     mfeRegistryConfig.pageSize,
@@ -20502,7 +21120,7 @@ function createMfeManagementPage(): HTMLElement {
 
         const list = createElement("div", (container) => {
           container.className = "module-browser-list__items";
-          if (state.mfeCatalog.length === 0) {
+          if (sortedMfeCatalog.length === 0) {
             if (mfeListLoading) {
               container.append(createLoadingIndicator("Loading modules from registry..."));
               return;
@@ -20518,7 +21136,7 @@ function createMfeManagementPage(): HTMLElement {
             return;
           }
 
-          for (const module of state.mfeCatalog) {
+          for (const module of sortedMfeCatalog) {
             const isSelected = module.module_key === selectedModuleKey;
             const moduleDetails = isSelected ? selectedDetails : null;
             const detailsLoaded = Boolean(moduleDetails);
@@ -21003,6 +21621,8 @@ function createContent(): HTMLElement {
       return createPlatformNotificationsPage();
     case "templates":
       return createPlatformNotificationTemplatesPage();
+    case "preferences":
+      return createPreferencesPage();
     case "overview":
       return createOverviewPage();
     default:
@@ -21832,6 +22452,7 @@ export function mountInternalOperationsMfe(
   } else if (typeof window !== "undefined" && runtimeProfileListener && runtimeProfileListenerCount > 0) {
     runtimeProfileListenerCount += 1;
   }
+  installUserPreferencesOpenListener();
 
   setModuleRegistryConfigFromProps(rawProps);
   setAuthGatewayConfigFromProps(rawProps);
@@ -21869,6 +22490,8 @@ export function mountInternalOperationsMfe(
       persistRuntimeStatusConfig();
       persistCloudBillingConfig();
       persistPlatformManagementConfig();
+      persistUserPreferences();
+      uninstallUserPreferencesOpenListener();
       if (runtimeProfileListener && typeof window !== "undefined") {
         runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
         if (runtimeProfileListenerCount === 0) {
