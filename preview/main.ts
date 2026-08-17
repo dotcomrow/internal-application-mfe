@@ -13957,7 +13957,6 @@ function createInternalUserMenu(): HTMLElement {
           createElement("div", (header) => {
             header.className = "internal-user-menu__header";
             header.append(
-              createUserMenuAvatar("internal-user-menu__avatar--header", avatarUrl, initials),
               createElement("span", (identity) => {
                 identity.className = "internal-user-menu__identity";
                 identity.append(

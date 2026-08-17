@@ -291,10 +291,6 @@ body {
   height: 2.05rem;
   width: 2.05rem;
 }
-.internal-user-menu__avatar--header {
-  height: 2rem;
-  width: 2rem;
-}
 .internal-user-menu__avatar-initials {
   font-size: 0.72rem;
   line-height: 1;
@@ -326,7 +322,7 @@ body {
   border-bottom: 1px solid var(--app-border);
   display: grid;
   gap: 0.48rem;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   padding: 0.18rem 0.2rem 0.42rem;
 }
