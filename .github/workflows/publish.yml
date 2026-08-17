@@ -52,23 +52,13 @@ jobs:
 
       - name: Resolve Publish Metadata
         id: meta
-        env:
-          MODULE_REGISTRY_TARGET_INPUT: ${{ inputs.registry_target || 'preview' }}
         shell: bash
         run: |
+          echo "module_channel=preview" >> "$GITHUB_OUTPUT"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             echo "module_version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "module_channel=prod" >> "$GITHUB_OUTPUT"
-            echo "registry_target=production" >> "$GITHUB_OUTPUT"
           else
             echo "module_version=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-            if [[ "${MODULE_REGISTRY_TARGET_INPUT}" == "production" ]]; then
-              echo "module_channel=prod" >> "$GITHUB_OUTPUT"
-              echo "registry_target=production" >> "$GITHUB_OUTPUT"
-            else
-              echo "module_channel=preview" >> "$GITHUB_OUTPUT"
-              echo "registry_target=preview" >> "$GITHUB_OUTPUT"
-            fi
           fi
 
       - name: Prepare Module Publish Manifest
@@ -122,7 +112,7 @@ jobs:
       MODULE_REGISTRY_SERVICE_GOOGLE_TOKEN_AUDIENCE: ${{ secrets.MODULE_REGISTRY_SERVICE_GOOGLE_TOKEN_AUDIENCE }}
       MODULE_CHANNEL: ${{ needs['build-package'].outputs.module_channel }}
       MFE_BUILD_MODE: ${{ inputs.build_mode || 'production' }}
-      MODULE_REGISTRY_TARGET: ${{ needs['build-package'].outputs.registry_target }}
+      MODULE_REGISTRY_TARGET: ${{ inputs.registry_target || 'preview' }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
