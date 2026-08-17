@@ -1306,7 +1306,7 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   defaultTemplateRef: DEFAULT_PLATFORM_TEMPLATE_REF,
   productionHostnamePattern: DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN,
   previewHostnamePattern: DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN,
-  requestTimeoutMs: 45_000,
+  requestTimeoutMs: 120_000,
   notificationVapidPublicKey: "",
   notificationVapidPublicKeyActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserPushPublicKey,
   notificationServiceWorkerPath: "",
@@ -9101,7 +9101,8 @@ const PLATFORM_MANAGEMENT_GRAPHQL_COLLECTIONS = [
   "platform_notification_templates",
   "platform_notification_template_assets",
 ];
-const PLATFORM_MANAGEMENT_STATUS_POLL_MS = 5_000;
+const PLATFORM_MANAGEMENT_STATUS_POLL_MS = 15_000;
+const PLATFORM_MANAGEMENT_ACTION_RETRY_DELAYS_MS = [750, 1_500, 3_000];
 
 type PlatformDirectusListResponse = {
   data?: unknown[];
@@ -9176,10 +9177,7 @@ const PLATFORM_OPERATION_DIRECTUS_FIELDS = [
   "terraform_workspace",
   "terraform_run_id",
   "terraform_run_url",
-  "input_json",
-  "result_json",
   "error_message",
-  "log_excerpt",
   "date_created",
   "date_updated",
 ].join(",");
@@ -9193,9 +9191,7 @@ const PLATFORM_OPERATION_STEP_DIRECTUS_FIELDS = [
   "status",
   "sequence",
   "message",
-  "result_json",
   "error_message",
-  "log_excerpt",
   "started_at",
   "finished_at",
   "duration_ms",
@@ -9304,23 +9300,58 @@ async function requestPlatformGraphql<TData>(
   }
 }
 
+function isPlatformManagementReadAction(actionName: string): boolean {
+  const normalized = normalizeGraphQLActionName(actionName, "").toLowerCase();
+  return normalized.startsWith("gravitee_directus_api_read");
+}
+
+function isRetryablePlatformManagementError(error: unknown): boolean {
+  const status = getHttpStatusFromError(error);
+  if (status !== null) {
+    return status === 408 || status === 425 || status === 429 || status >= 500;
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  return /internal error|upstream http (?:5\d\d|429|408)|service in fail-fast|timed?\s*out|timeout|temporar|network|failed to fetch|load failed|econnreset|socket/i.test(message);
+}
+
+function waitForPlatformManagementRetry(delayMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, delayMs);
+  });
+}
+
 async function requestPlatformAction<TData>(
   actionName: string,
   input: Record<string, unknown> = {},
 ): Promise<TData> {
-  const data = await requestPlatformGraphql<Record<string, unknown>>(
-    `
-    mutation PlatformManagementAction($input: json!) {
-      ${PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input)
+  const retryDelays = isPlatformManagementReadAction(actionName) ? PLATFORM_MANAGEMENT_ACTION_RETRY_DELAYS_MS : [];
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      const data = await requestPlatformGraphql<Record<string, unknown>>(
+        `
+        mutation PlatformManagementAction($input: json!) {
+          ${PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD}: ${actionName}(input: $input)
+        }
+        `,
+        { input },
+      );
+      const payload = data[PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD];
+      if (payload === undefined || payload === null) {
+        throw new Error(`Hasura action ${actionName} returned an empty response.`);
+      }
+      return payload as TData;
+    } catch (error) {
+      lastError = error;
+      const delayMs = retryDelays[attempt];
+      if (delayMs === undefined || !isRetryablePlatformManagementError(error)) {
+        throw error;
+      }
+      await waitForPlatformManagementRetry(delayMs);
     }
-    `,
-    { input },
-  );
-  const payload = data[PLATFORM_MANAGEMENT_GRAPHQL_MUTATION_FIELD];
-  if (payload === undefined || payload === null) {
-    throw new Error(`Hasura action ${actionName} returned an empty response.`);
   }
-  return payload as TData;
+  throw lastError instanceof Error ? lastError : new Error(`Hasura action ${actionName} failed.`);
 }
 
 function normalizePlatformDeploySecretsPayload(payload: unknown): PlatformDeploySecretsInput {
@@ -9734,7 +9765,7 @@ async function loadPlatformOperationSteps(fallback: PlatformAppOperationStep[] =
       query: {
         fields: PLATFORM_OPERATION_STEP_DIRECTUS_FIELDS,
         sort: "operation_id,sequence,date_created",
-        limit: PLATFORM_OPERATION_LIST_LIMIT * 20,
+        limit: PLATFORM_OPERATION_LIST_LIMIT * 10,
       },
     });
     return platformDirectusArray(payload).map(normalizePlatformOperationStep);
@@ -9756,23 +9787,21 @@ async function refreshPlatformManagementStatus(): Promise<void> {
 
   platformManagementRefreshing = true;
   try {
-    const [appsPayload, operationsPayload, operationSteps] = await Promise.all([
-      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readApps, {
-        query: {
-          fields: PLATFORM_APP_DIRECTUS_FIELDS,
-          sort: "keycloak_realm,app_key",
-          limit: PLATFORM_APP_LIST_LIMIT,
-        },
-      }),
-      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
-        query: {
-          fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
-          sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
-          limit: PLATFORM_OPERATION_LIST_LIMIT,
-        },
-      }),
-      loadPlatformOperationSteps(platformAppOperationSteps),
-    ]);
+    const appsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readApps, {
+      query: {
+        fields: PLATFORM_APP_DIRECTUS_FIELDS,
+        sort: "keycloak_realm,app_key",
+        limit: PLATFORM_APP_LIST_LIMIT,
+      },
+    });
+    const operationsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
+      query: {
+        fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
+        sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
+        limit: PLATFORM_OPERATION_LIST_LIMIT,
+      },
+    });
+    const operationSteps = await loadPlatformOperationSteps(platformAppOperationSteps);
     platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
     platformAppOperations = platformDirectusArray(operationsPayload).map(normalizePlatformOperation);
     platformAppOperationSteps = operationSteps;
@@ -9823,30 +9852,28 @@ async function loadPlatformManagement(force = false): Promise<void> {
   render();
 
   try {
-    const [organizationsPayload, appsPayload, operationsPayload, operationSteps] = await Promise.all([
-      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOrganizations, {
-        query: {
-          fields: PLATFORM_ORGANIZATION_DIRECTUS_FIELDS,
-          sort: "organization_key",
-          limit: 100,
-        },
-      }),
-      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readApps, {
-        query: {
-          fields: PLATFORM_APP_DIRECTUS_FIELDS,
-          sort: "keycloak_realm,app_key",
-          limit: PLATFORM_APP_LIST_LIMIT,
-        },
-      }),
-      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
-        query: {
-          fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
-          sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
-          limit: PLATFORM_OPERATION_LIST_LIMIT,
-        },
-      }),
-      loadPlatformOperationSteps(platformAppOperationSteps),
-    ]);
+    const organizationsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOrganizations, {
+      query: {
+        fields: PLATFORM_ORGANIZATION_DIRECTUS_FIELDS,
+        sort: "organization_key",
+        limit: 100,
+      },
+    });
+    const appsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readApps, {
+      query: {
+        fields: PLATFORM_APP_DIRECTUS_FIELDS,
+        sort: "keycloak_realm,app_key",
+        limit: PLATFORM_APP_LIST_LIMIT,
+      },
+    });
+    const operationsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
+      query: {
+        fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
+        sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
+        limit: PLATFORM_OPERATION_LIST_LIMIT,
+      },
+    });
+    const operationSteps = await loadPlatformOperationSteps(platformAppOperationSteps);
     platformOrganizations = platformDirectusArray(organizationsPayload).map(normalizePlatformOrganization);
     platformApps = platformDirectusArray(appsPayload).map(normalizePlatformApp);
     platformAppOperations = platformDirectusArray(operationsPayload).map(normalizePlatformOperation);
