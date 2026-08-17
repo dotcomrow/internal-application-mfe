@@ -7457,8 +7457,6 @@ let runtimeProfileListener: (() => void) | null = null;
 let runtimeProfileListenerCount = 0;
 let userPreferencesOpenListener: (() => void) | null = null;
 let userPreferencesOpenListenerCount = 0;
-let activeInternalUserMenu: HTMLDetailsElement | null = null;
-let internalUserMenuDocumentPointerListener: ((event: PointerEvent) => void) | null = null;
 
 type SuncoastShellAuth = {
   isLoggedIn?: boolean;
@@ -10420,33 +10418,6 @@ function readPlatformNotificationUserHint(): PlatformBrowserNotificationContext[
     phone: getStringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone"]),
     display_name: getStringFromRecords(records, ["name", "display_name", "displayName"]) || preferredUsername,
   };
-}
-
-function normalizeUserAvatarUrl(value: string): string {
-  const normalized = value.trim();
-  if (
-    normalized.startsWith("https://")
-    || normalized.startsWith("http://")
-    || normalized.startsWith("/")
-    || normalized.startsWith("data:image/")
-  ) {
-    return normalized;
-  }
-  return "";
-}
-
-function readPlatformUserAvatarUrl(): string {
-  return normalizeUserAvatarUrl(
-    getStringFromRecords(readPlatformUserIdentityRecords(), [
-      "picture",
-      "avatar_url",
-      "avatarUrl",
-      "avatar",
-      "profile_image_url",
-      "profileImageUrl",
-      "image",
-    ]),
-  );
 }
 
 function createPlatformBrowserNotificationContextBase(
@@ -13849,143 +13820,6 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
         }),
       );
     }
-  });
-}
-
-function getUserMenuDisplayName(userHint: PlatformBrowserNotificationContext["user"]): string {
-  return userHint.display_name || userHint.email || "Internal user";
-}
-
-function getUserMenuInitials(userHint: PlatformBrowserNotificationContext["user"]): string {
-  const source = getUserMenuDisplayName(userHint)
-    .replace(/@.*/, "")
-    .trim();
-  const parts = source.split(/[\s._-]+/).filter(Boolean);
-  const first = parts[0]?.[0] ?? "U";
-  const second = parts.length > 1 ? parts[1]?.[0] : parts[0]?.[1];
-  return `${first}${second ?? ""}`.toUpperCase();
-}
-
-function createUserMenuAvatar(
-  className: string,
-  avatarUrl: string,
-  initials: string,
-): HTMLElement {
-  return createElement("span", (avatar) => {
-    avatar.className = `internal-user-menu__avatar ${className}`;
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.append(
-      createElement("span", (fallback) => {
-        fallback.className = "internal-user-menu__avatar-initials";
-        fallback.textContent = initials;
-      }),
-    );
-    if (avatarUrl) {
-      avatar.append(
-        createElement("img", (image) => {
-          image.className = "internal-user-menu__avatar-image";
-          image.src = avatarUrl;
-          image.alt = "";
-          image.referrerPolicy = "no-referrer";
-          image.addEventListener("error", () => {
-            image.remove();
-          });
-        }),
-      );
-    }
-  });
-}
-
-function closeActiveInternalUserMenu(): void {
-  const menu = activeInternalUserMenu;
-  activeInternalUserMenu = null;
-  if (menu) {
-    menu.removeAttribute("open");
-  }
-  if (internalUserMenuDocumentPointerListener && typeof document !== "undefined") {
-    document.removeEventListener("pointerdown", internalUserMenuDocumentPointerListener, { capture: true });
-  }
-  internalUserMenuDocumentPointerListener = null;
-}
-
-function activateInternalUserMenu(details: HTMLDetailsElement): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  if (activeInternalUserMenu && activeInternalUserMenu !== details) {
-    activeInternalUserMenu.removeAttribute("open");
-  }
-  activeInternalUserMenu = details;
-  if (!internalUserMenuDocumentPointerListener) {
-    internalUserMenuDocumentPointerListener = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node) || !activeInternalUserMenu?.contains(target)) {
-        closeActiveInternalUserMenu();
-      }
-    };
-    document.addEventListener("pointerdown", internalUserMenuDocumentPointerListener, { capture: true });
-  }
-}
-
-function createInternalUserMenu(): HTMLElement {
-  const userHint = readPlatformNotificationUserHint();
-  const avatarUrl = readPlatformUserAvatarUrl();
-  const displayName = getUserMenuDisplayName(userHint);
-  const initials = getUserMenuInitials(userHint);
-  const showEmail = userHint.email && userHint.email !== displayName;
-
-  return createElement("details", (details) => {
-    details.className = "internal-user-menu";
-    details.addEventListener("toggle", () => {
-      if (details.open) {
-        activateInternalUserMenu(details);
-      } else if (activeInternalUserMenu === details) {
-        closeActiveInternalUserMenu();
-      }
-    });
-    details.append(
-      createElement("summary", (summary) => {
-        summary.className = "internal-user-menu__summary";
-        summary.setAttribute("aria-label", "Open user menu");
-        summary.title = displayName;
-        summary.append(createUserMenuAvatar("internal-user-menu__avatar--trigger", avatarUrl, initials));
-      }),
-      createElement("div", (popup) => {
-        popup.className = "internal-user-menu__popup";
-        popup.setAttribute("role", "menu");
-        popup.append(
-          createElement("div", (header) => {
-            header.className = "internal-user-menu__header";
-            header.append(
-              createElement("span", (identity) => {
-                identity.className = "internal-user-menu__identity";
-                identity.append(
-                  createElement("span", (name) => {
-                    name.className = "internal-user-menu__name";
-                    name.textContent = displayName;
-                  }),
-                  createElement("span", (email) => {
-                    email.className = "internal-user-menu__email";
-                    email.textContent = showEmail ? userHint.email : "Signed in";
-                  }),
-                );
-              }),
-            );
-          }),
-          createElement("a", (link) => {
-            link.className = "internal-user-menu__link";
-            link.href = "#preferences";
-            link.setAttribute("role", "menuitem");
-            link.textContent = "Preferences";
-            link.addEventListener("click", (event) => {
-              event.preventDefault();
-              details.removeAttribute("open");
-              setView("preferences");
-            });
-          }),
-        );
-      }),
-    );
   });
 }
 
@@ -22548,7 +22382,6 @@ function render(): void {
         }),
       );
     }
-    topbarNode.append(createInternalUserMenu());
   });
 
   const shell = createElement("div", (shellNode) => {
@@ -22576,7 +22409,6 @@ function render(): void {
   if (platformDeploySecretsDialog) {
     rootChildren.push(platformDeploySecretsDialog);
   }
-  closeActiveInternalUserMenu();
   appRoot.replaceChildren(...rootChildren);
 
   restoreMfeManagementScrollState(scrollState);
@@ -22689,7 +22521,6 @@ export function mountInternalOperationsMfe(
       stopPlatformManagementStatusPoll();
         removeTouchNavigationPortal();
         uninstallInteractionScrollCapture();
-        closeActiveInternalUserMenu();
         if (appRoot) {
           appRoot.innerHTML = "";
         }
