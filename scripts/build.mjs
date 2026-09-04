@@ -47,7 +47,7 @@ await build({
   format: "iife",
   globalName: "InternalOperationsMfeBundle",
   outfile: "dist/mfe-internal-operations.js",
-  sourcemap: true,
+  sourcemap: "external",
   minify: mode === "production",
   define: asEsbuildDefines(env, {
     version: buildVersion,
