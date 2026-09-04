@@ -18,8 +18,8 @@ const moduleContext = await context({
   ...shared,
   entryPoints: ["src/index.ts"],
   format: "iife",
-  globalName: "ExampleMfeBundle",
-  outfile: "dev-dist/example-mfe.js",
+  globalName: "InternalOperationsMfeBundle",
+  outfile: "dev-dist/mfe-internal-operations.js",
 });
 
 const previewContext = await context({
@@ -39,7 +39,7 @@ const serveResult = await previewContext.serve({
 });
 
 console.log("");
-console.log("[example-mfe] local preview running");
+console.log("[internal-application-mfe] local preview running");
 console.log(`  URL: http://localhost:${serveResult.port}/preview/`);
 console.log("");
 

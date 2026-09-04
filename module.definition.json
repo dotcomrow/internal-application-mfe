@@ -100,7 +100,7 @@
     "mode": "inline",
     "preload": "lazy",
     "entry": {
-      "web_package": "dist/example-mfe.js",
+      "web_package": "dist/mfe-internal-operations.js",
       "export_name": "createModule"
     }
   },

@@ -27,6 +27,9 @@ function sha256Hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+const bundleFileName = "mfe-internal-operations.js";
+const bundlePath = `dist/${bundleFileName}`;
+
 function resolveModuleVersion() {
   const explicitVersion = asString(
     process.env.MODULE_VERSION || process.env.MFE_MODULE_VERSION || process.env.GITHUB_REF_NAME,
@@ -58,7 +61,7 @@ async function withGhaOutput(outputs) {
 async function main() {
   const moduleSeed = JSON.parse(await fs.readFile("directus/cms-module.seed.json", "utf8"));
   const moduleDefinition = JSON.parse(await fs.readFile("module.definition.json", "utf8"));
-  const bundleBytes = await fs.readFile("dist/example-mfe.js");
+  const bundleBytes = await fs.readFile(bundlePath);
 
   const moduleKey = ensureRequired(
     moduleSeed.module_key || moduleDefinition.module_key,
@@ -82,7 +85,7 @@ async function main() {
       sha: releaseSha || null,
     },
     bundle: {
-      file_name: "example-mfe.js",
+      file_name: bundleFileName,
       sha256: bundleSha256,
       size_bytes: bundleBytes.byteLength,
     },

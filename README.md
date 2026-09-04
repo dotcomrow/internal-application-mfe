@@ -4,7 +4,7 @@ Example micro-frontend package that:
 
 - follows the Suncoast UI module contract (`module.definition.json`)
 - includes a host adapter for the current shell `CmsModuleDefinition` contract
-- builds to a single browser JS file (`dist/example-mfe.js`)
+- builds to a single browser JS file (`dist/mfe-internal-operations.js`)
 - provides Directus seed data for `cms_modules`
 - demonstrates GraphQL async communication:
   - submit via GraphQL HTTP mutation
@@ -29,8 +29,8 @@ npm run build
 
 Build output:
 
-- `dist/example-mfe.js` (single-file bundle)
-- `dist/example-mfe.js.map`
+- `dist/mfe-internal-operations.js` (single-file bundle)
+- `dist/mfe-internal-operations.js.map`
 - `dist/module.definition.json`
 
 ## GraphQL Runtime Configuration
@@ -121,7 +121,7 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
 
 ## Directus Setup
 
-1. Host `dist/example-mfe.js` at a URL reachable by your shell runtime.
+1. Host `dist/mfe-internal-operations.js` at a URL reachable by your shell runtime.
 2. Create/update a `cms_modules` record using `directus/cms-module.seed.json`.
 3. In a `cms_block_module` block, choose module key `mfe-internal-operations`.
 4. Use `directus/cms-block-module.props.example.json` as your `props_json` baseline.
@@ -204,7 +204,7 @@ The Organization Management view uses Hasura actions for both Directus registry 
 5. Workflow will:
    - build artifacts
    - run `npm run publish:registry` to generate `dist/module.publish.json`
-   - run `npm run notify:catalog` to upload `dist/example-mfe.js` and `dist/module.publish.json` to the registry service
+   - run `npm run notify:catalog` to upload `dist/mfe-internal-operations.js` and `dist/module.publish.json` to the registry service
    - attach release artifacts in GitHub
 
 `publish:registry` writes metadata in `dist/module.publish.json`:

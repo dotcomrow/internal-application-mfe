@@ -207,7 +207,7 @@ async function main() {
   );
   const authToken = await resolvePublishAuthToken();
 
-  const bundlePath = asString(process.env.MODULE_PUBLISH_BUNDLE_PATH, "dist/example-mfe.js");
+  const bundlePath = asString(process.env.MODULE_PUBLISH_BUNDLE_PATH, "dist/mfe-internal-operations.js");
   const manifestPath = asString(process.env.MODULE_PUBLISH_MANIFEST_PATH, "dist/module.publish.json");
 
   const bundleBytes = await fs.readFile(bundlePath);
@@ -217,6 +217,10 @@ async function main() {
   const moduleKey = ensureRequired(manifest.module_key, "module.publish.module_key");
   const moduleVersion = ensureRequired(manifest.module_version, "module.publish.module_version");
   const moduleSha = asString(manifest?.bundle?.sha256, sha256Hex(bundleBytes));
+  const bundleFileName = asString(
+    manifest?.bundle?.file_name,
+    bundlePath.split(/[\\/]/u).pop() || "mfe-internal-operations.js",
+  );
 
   const payload = {
     module_key: moduleKey,
@@ -236,7 +240,7 @@ async function main() {
 
   const body = new FormData();
   body.set("payload", JSON.stringify(payload));
-  body.set("bundle_file", new Blob([bundleBytes], { type: "application/javascript" }), "example-mfe.js");
+  body.set("bundle_file", new Blob([bundleBytes], { type: "application/javascript" }), bundleFileName);
   body.set("manifest_file", new Blob([manifestBytes], { type: "application/json" }), "module.publish.json");
 
   const headers = {
