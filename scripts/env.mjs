@@ -53,6 +53,8 @@ export function readEnvironment(mode = "production") {
 }
 
 export function asEsbuildDefines(env, buildMeta = {}) {
+  const moduleVersion =
+    typeof buildMeta.moduleVersion === "string" ? buildMeta.moduleVersion.trim() : "";
   const buildVersion =
     typeof buildMeta.version === "string" ? buildMeta.version.trim() : "";
   const buildCommit =
@@ -72,6 +74,7 @@ export function asEsbuildDefines(env, buildMeta = {}) {
     __MFE_PREVIEW_CLOUD_BILLING_HASURA_ACTION_NAME__: JSON.stringify(env.MFE_PREVIEW_CLOUD_BILLING_HASURA_ACTION_NAME),
     __MFE_PREVIEW_CLOUD_BILLING_HASURA_ACTION_CANDIDATES__: JSON.stringify(env.MFE_PREVIEW_CLOUD_BILLING_HASURA_ACTION_CANDIDATES),
     __MFE_PREVIEW_CLOUD_BILLING_SERVICES__: JSON.stringify(env.MFE_PREVIEW_CLOUD_BILLING_SERVICES),
+    __MFE_MODULE_VERSION__: JSON.stringify(moduleVersion),
     __MFE_BUILD_VERSION__: JSON.stringify(buildVersion),
     __MFE_BUILD_COMMIT__: JSON.stringify(buildCommit),
     __MFE_BUILD_TIMESTAMP__: JSON.stringify(buildTimestamp),
