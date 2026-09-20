@@ -803,6 +803,7 @@ interface PlatformApp {
   template_ref: string;
   template_commit_sha: string;
   last_deployed_at: string | null;
+  deployed_app_version: string | null;
   last_error: string;
   config_json: Record<string, unknown>;
   date_created: string;
@@ -9175,6 +9176,7 @@ const PLATFORM_OPERATION_DIRECTUS_FIELDS = [
   "terraform_workspace",
   "terraform_run_id",
   "terraform_run_url",
+  "result_json",
   "error_message",
   "date_created",
   "date_updated",
@@ -9189,6 +9191,7 @@ const PLATFORM_OPERATION_STEP_DIRECTUS_FIELDS = [
   "status",
   "sequence",
   "message",
+  "result_json",
   "error_message",
   "started_at",
   "finished_at",
@@ -9508,6 +9511,24 @@ function normalizePlatformApp(raw: unknown): PlatformApp {
     template_ref: asString(source.template_ref, platformManagementConfig.defaultTemplateRef),
     template_commit_sha: asString(source.template_commit_sha),
     last_deployed_at: asString(source.last_deployed_at) || null,
+    deployed_app_version: firstNonEmptyValue([
+      source.deployed_app_version,
+      source.app_build_version,
+      source.last_deployed_version,
+      getNestedString(normalizeJsonObject(source.config_json), [
+        ["deployed_app_version"],
+        ["app_build_version"],
+        ["last_deployed_version"],
+        ["deployment", "app_build_version"],
+        ["deployment", "version"],
+        ["lastDeployment", "appBuildVersion"],
+        ["last_deployment", "app_build_version"],
+        ["shell", "app_build_version"],
+        ["shell", "version"],
+        ["shellApp", "version"],
+        ["shell_app", "version"],
+      ]),
+    ]) || null,
     last_error: asString(source.last_error),
     config_json: normalizeJsonObject(source.config_json),
     date_created: asString(source.date_created, nowStamp()),
@@ -9795,7 +9816,7 @@ async function refreshPlatformManagementStatus(): Promise<void> {
     const operationsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
       query: {
         fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
-        sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
+        sort: "-date_created",
         limit: PLATFORM_OPERATION_LIST_LIMIT,
       },
     });
@@ -9867,7 +9888,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
     const operationsPayload = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readOperations, {
       query: {
         fields: PLATFORM_OPERATION_DIRECTUS_FIELDS,
-        sort: userPreferences.sorting.searchResultsDateOrder === "oldest_first" ? "date_created" : "-date_created",
+        sort: "-date_created",
         limit: PLATFORM_OPERATION_LIST_LIMIT,
       },
     });
@@ -12370,6 +12391,7 @@ function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
     ], platformManagementConfig.defaultTemplateRef),
     template_commit_sha: "",
     last_deployed_at: null,
+    deployed_app_version: null,
     last_error: "",
     config_json: {},
     date_created: nowStamp(),
@@ -14432,6 +14454,112 @@ function getPlatformOperationsForApp(appId: string): PlatformAppOperation[] {
     .sort((left, right) =>
       compareDateStringsByPreference(left.date_created || left.requested_at, right.date_created || right.requested_at)
     );
+}
+
+function isPlatformDeploymentOperationType(operationType: PlatformOperationType): boolean {
+  return operationType === "create" || operationType === "update" || operationType === "redeploy";
+}
+
+function getPlatformOperationTimestampForRecency(operation: PlatformAppOperation): string {
+  return operation.finished_at
+    || getPlatformOperationLastUpdatedAt(operation)
+    || operation.started_at
+    || operation.date_updated
+    || operation.date_created
+    || operation.requested_at
+    || "";
+}
+
+function comparePlatformOperationsNewestFirst(left: PlatformAppOperation, right: PlatformAppOperation): number {
+  const leftTimestamp = getPlatformOperationTimestampForRecency(left);
+  const rightTimestamp = getPlatformOperationTimestampForRecency(right);
+  if (leftTimestamp === rightTimestamp) {
+    return right.id.localeCompare(left.id);
+  }
+  return rightTimestamp.localeCompare(leftTimestamp);
+}
+
+function getLatestSuccessfulPlatformDeploymentOperationForApp(appId: string): PlatformAppOperation | null {
+  return platformAppOperations
+    .filter((operation) =>
+      operation.app_id === appId &&
+      operation.status === "succeeded" &&
+      isPlatformDeploymentOperationType(operation.operation_type)
+    )
+    .sort(comparePlatformOperationsNewestFirst)[0] ?? null;
+}
+
+function getPlatformDeploymentVersionFromRecord(source: Record<string, unknown>): string {
+  return firstNonEmptyValue([
+    source.app_build_version,
+    source.appBuildVersion,
+    source.build_version,
+    source.buildVersion,
+    source.deployed_app_version,
+    source.deployedAppVersion,
+    source.last_deployed_version,
+    source.lastDeployedVersion,
+    source.version,
+    getNestedString(source, [
+      ["app", "build_version"],
+      ["app", "buildVersion"],
+      ["app", "version"],
+      ["build", "version"],
+      ["deployment", "app_build_version"],
+      ["deployment", "appBuildVersion"],
+      ["deployment", "build_version"],
+      ["deployment", "version"],
+      ["shell", "app_build_version"],
+      ["shell", "appBuildVersion"],
+      ["shell", "build_version"],
+      ["shell", "version"],
+      ["shell_app", "app_build_version"],
+      ["shell_app", "version"],
+      ["shellApp", "appBuildVersion"],
+      ["shellApp", "version"],
+      ["result", "app_build_version"],
+      ["result", "version"],
+    ]),
+  ]);
+}
+
+function getPlatformAppDeployedVersion(app: PlatformApp): string {
+  if (app.deployment_status === "not_deployed" || app.deployment_status === "destroyed") {
+    return "";
+  }
+  const appVersion = app.deployed_app_version || getPlatformDeploymentVersionFromRecord(app.config_json);
+  if (appVersion) {
+    return appVersion;
+  }
+  const latestOperation = getLatestSuccessfulPlatformDeploymentOperationForApp(app.id);
+  const operationVersion = latestOperation
+    ? getPlatformDeploymentVersionFromRecord(latestOperation.result_json)
+    : "";
+  if (operationVersion || !latestOperation) {
+    return operationVersion;
+  }
+  return [...getPlatformOperationSteps(latestOperation.id)]
+    .reverse()
+    .map((step) => getPlatformDeploymentVersionFromRecord(step.result_json))
+    .find(Boolean) ?? "";
+}
+
+function getPlatformAppLastDeployedAt(app: PlatformApp): string | null {
+  if (app.deployment_status === "not_deployed" || app.deployment_status === "destroyed") {
+    return null;
+  }
+  if (app.last_deployed_at) {
+    return app.last_deployed_at;
+  }
+  const latestOperation = getLatestSuccessfulPlatformDeploymentOperationForApp(app.id);
+  return latestOperation?.finished_at
+    || (latestOperation ? getPlatformOperationLastUpdatedAt(latestOperation) : null)
+    || null;
+}
+
+function formatPlatformAppLastDeployed(app: PlatformApp): string {
+  const deployedAt = getPlatformAppLastDeployedAt(app);
+  return deployedAt ? formatStamp(deployedAt) : "-";
 }
 
 function getPlatformOperationSteps(operationId: string): PlatformAppOperationStep[] {
@@ -17525,11 +17653,16 @@ function createPlatformManagementPage(): HTMLElement {
               p.textContent = `Terraform: ${app.terraform_workspace_production || "-"} / ${app.terraform_workspace_preview || "-"}`;
             }),
             createElement("p", (p) => {
-              p.textContent = app.last_error
-                ? `Last error: ${app.last_error}`
-                : `Updated ${formatStamp(app.date_updated || app.date_created)}`;
+              p.textContent = `Last deployed: ${formatPlatformAppLastDeployed(app)} | Version: ${getPlatformAppDeployedVersion(app) || "-"}`;
             }),
           );
+          if (app.last_error) {
+            meta.append(
+              createElement("p", (p) => {
+                p.textContent = `Last error: ${app.last_error}`;
+              }),
+            );
+          }
         }),
         createElement("div", (actions) => {
           actions.className = "inline-actions organization-app-actions";
@@ -17666,8 +17799,8 @@ function createPlatformManagementPage(): HTMLElement {
             createPlatformAppFact("Shell repo", app.template_source_repo || "-"),
             createPlatformAppFact("Template ref", app.template_ref || "-"),
             createPlatformAppFact("Template commit", app.template_commit_sha || "-"),
-            createPlatformAppFact("Last deployed", app.last_deployed_at ? formatStamp(app.last_deployed_at) : "-"),
-            createPlatformAppFact("Updated", app.date_updated ? formatStamp(app.date_updated) : formatStamp(app.date_created)),
+            createPlatformAppFact("Last deployed", formatPlatformAppLastDeployed(app)),
+            createPlatformAppFact("Deployed version", getPlatformAppDeployedVersion(app) || "-"),
           );
         }),
         createElement("div", (actions) => {
