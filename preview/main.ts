@@ -9521,22 +9521,12 @@ function normalizePlatformApp(raw: unknown): PlatformApp {
     template_commit_sha: asString(source.template_commit_sha),
     last_deployed_at: asString(source.last_deployed_at) || null,
     deployed_app_version: firstNonEmptyValue([
-      source.deployed_app_version,
-      source.app_build_version,
-      source.last_deployed_version,
-      getNestedString(normalizeJsonObject(source.config_json), [
-        ["deployed_app_version"],
-        ["app_build_version"],
-        ["last_deployed_version"],
-        ["deployment", "app_build_version"],
-        ["deployment", "version"],
-        ["lastDeployment", "appBuildVersion"],
-        ["last_deployment", "app_build_version"],
-        ["shell", "app_build_version"],
-        ["shell", "version"],
-        ["shellApp", "version"],
-        ["shell_app", "version"],
-      ]),
+      source.deployed_source_version,
+      source.deployedSourceVersion,
+      source.source_version,
+      source.sourceVersion,
+      getPlatformDeploymentSourceVersionFromRecord(source),
+      getPlatformDeploymentSourceVersionFromRecord(normalizeJsonObject(source.config_json)),
     ]) || null,
     last_error: asString(source.last_error),
     config_json: normalizeJsonObject(source.config_json),
@@ -14578,14 +14568,66 @@ function getLatestSuccessfulPlatformDeploymentStepForApp(
     .sort(comparePlatformStepsNewestFirst)[0] ?? null;
 }
 
+function getPlatformDeploymentSourceVersionFromRecord(source: Record<string, unknown>): string {
+  return firstNonEmptyValue([
+    source.source_commit,
+    source.sourceCommit,
+    source.app_build_commit,
+    source.appBuildCommit,
+    source.build_commit,
+    source.buildCommit,
+    source.git_commit,
+    source.gitCommit,
+    source.commit_sha,
+    source.commitSha,
+    source.deployed_source_version,
+    source.deployedSourceVersion,
+    source.source_version,
+    source.sourceVersion,
+    source.compiled_version,
+    source.compiledVersion,
+    source.package_version,
+    source.packageVersion,
+    getNestedString(source, [
+      ["source_commit"],
+      ["app_build_commit"],
+      ["build_commit"],
+      ["git_commit"],
+      ["commit_sha"],
+      ["source", "commit"],
+      ["source", "sha"],
+      ["source", "version"],
+      ["git", "commit"],
+      ["app", "commit"],
+      ["app", "source_commit"],
+      ["build", "commit"],
+      ["build", "source_commit"],
+      ["build", "version"],
+      ["deployment", "source_commit"],
+      ["deployment", "app_build_commit"],
+      ["deployment", "source_version"],
+      ["shell", "source_commit"],
+      ["shell", "app_build_commit"],
+      ["shell", "source_version"],
+      ["shell_app", "source_commit"],
+      ["shell_app", "app_build_commit"],
+      ["shellApp", "sourceCommit"],
+      ["shellApp", "appBuildCommit"],
+      ["result", "source_commit"],
+      ["result", "app_build_commit"],
+    ]),
+  ]);
+}
+
 function getPlatformDeploymentVersionFromRecord(source: Record<string, unknown>): string {
   return firstNonEmptyValue([
+    getPlatformDeploymentSourceVersionFromRecord(source),
+    source.deployed_app_version,
+    source.deployedAppVersion,
     source.app_build_version,
     source.appBuildVersion,
     source.build_version,
     source.buildVersion,
-    source.deployed_app_version,
-    source.deployedAppVersion,
     source.last_deployed_version,
     source.lastDeployedVersion,
     source.version,
@@ -14616,7 +14658,7 @@ function getPlatformAppDeployedVersion(app: PlatformApp): string {
   if (app.deployment_status === "not_deployed" || app.deployment_status === "destroyed") {
     return "";
   }
-  const appVersion = app.deployed_app_version || getPlatformDeploymentVersionFromRecord(app.config_json);
+  const appVersion = app.deployed_app_version || getPlatformDeploymentSourceVersionFromRecord(app.config_json);
   if (appVersion) {
     return appVersion;
   }
@@ -17749,7 +17791,7 @@ function createPlatformManagementPage(): HTMLElement {
               p.textContent = `Terraform: ${app.terraform_workspace_production || "-"} / ${app.terraform_workspace_preview || "-"}`;
             }),
             createElement("p", (p) => {
-              p.textContent = `Last deployed: ${formatPlatformAppLastDeployed(app)} | Version: ${getPlatformAppDeployedVersion(app) || "-"}`;
+              p.textContent = `Last deployed: ${formatPlatformAppLastDeployed(app)} | Source version: ${getPlatformAppDeployedVersion(app) || "-"}`;
             }),
           );
           if (app.last_error) {
@@ -17900,7 +17942,7 @@ function createPlatformManagementPage(): HTMLElement {
             createPlatformAppFact("Template ref", app.template_ref || "-"),
             createPlatformAppFact("Template commit", app.template_commit_sha || "-"),
             createPlatformAppFact("Last deployed", formatPlatformAppLastDeployed(app)),
-            createPlatformAppFact("Deployed version", getPlatformAppDeployedVersion(app) || "-"),
+            createPlatformAppFact("Deployed source version", getPlatformAppDeployedVersion(app) || "-"),
           );
         }),
         createElement("div", (actions) => {
