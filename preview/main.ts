@@ -884,6 +884,14 @@ interface PlatformDeployQueueResponse {
   message?: string;
 }
 
+type PlatformAppConfirmationAction = "update" | "delete";
+
+interface PlatformAppConfirmationDialogState {
+  action: PlatformAppConfirmationAction;
+  appId: string;
+  onConfirm?: () => Promise<void> | void;
+}
+
 interface PlatformNotificationQueueResponse {
   ok: boolean;
   duplicate: boolean;
@@ -3170,6 +3178,7 @@ let selectedPlatformAppDetailId: string | null = null;
 let editingPlatformOrganizationId: string | null = null;
 let creatingPlatformOrganization = false;
 let platformOperationInFlightKey: string | null = null;
+let platformAppConfirmationDialog: PlatformAppConfirmationDialogState | null = null;
 let platformDeploySecretsDialogOpen = false;
 let platformDeploySecretsLoading = false;
 let platformDeploySecretsSaving = false;
@@ -12724,6 +12733,53 @@ async function openPlatformDeploySecretsDialog(): Promise<void> {
   }
 }
 
+function openPlatformAppConfirmationDialog(
+  app: PlatformApp,
+  action: PlatformAppConfirmationAction,
+  onConfirm?: () => Promise<void> | void,
+): void {
+  if (platformOperationInFlightKey) {
+    return;
+  }
+  platformAppConfirmationDialog = { action, appId: app.id, onConfirm };
+  render();
+}
+
+function closePlatformAppConfirmationDialog(): void {
+  if (platformOperationInFlightKey) {
+    return;
+  }
+  platformAppConfirmationDialog = null;
+  render();
+}
+
+async function confirmPlatformAppConfirmationDialog(): Promise<void> {
+  if (!platformAppConfirmationDialog || platformOperationInFlightKey) {
+    return;
+  }
+
+  const dialogState = platformAppConfirmationDialog;
+  const app = getPlatformAppById(dialogState.appId);
+  platformAppConfirmationDialog = null;
+  render();
+
+  if (!app) {
+    setToast("The selected app is no longer available.", "error");
+    return;
+  }
+
+  if (dialogState.onConfirm) {
+    await dialogState.onConfirm();
+    return;
+  }
+
+  if (dialogState.action === "update") {
+    await queuePlatformAppOperation(app, "update");
+    return;
+  }
+  await deletePlatformApp(app);
+}
+
 function setPlatformDeploySecretsFormBusy(form: HTMLFormElement, isBusy: boolean): void {
   form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
     input.disabled = isBusy;
@@ -12762,14 +12818,7 @@ function setPlatformDeploySecretsDialogFeedback(
 
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
   if (!canDeletePlatformAppRecord(app)) {
-    if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key}? This will destroy managed resources first, then remove the app from Applications.`)) {
-      return;
-    }
     await queuePlatformAppOperation(app, "delete");
-    return;
-  }
-
-  if (!window.confirm(`Delete ${app.keycloak_realm}/${app.app_key} from Applications?`)) {
     return;
   }
 
@@ -14489,6 +14538,46 @@ function getLatestSuccessfulPlatformDeploymentOperationForApp(appId: string): Pl
     .sort(comparePlatformOperationsNewestFirst)[0] ?? null;
 }
 
+function getPlatformStepTimestampForRecency(step: PlatformAppOperationStep): string {
+  return step.finished_at
+    || step.date_updated
+    || step.started_at
+    || step.date_created
+    || "";
+}
+
+function comparePlatformStepsNewestFirst(left: PlatformAppOperationStep, right: PlatformAppOperationStep): number {
+  const leftTimestamp = getPlatformStepTimestampForRecency(left);
+  const rightTimestamp = getPlatformStepTimestampForRecency(right);
+  if (leftTimestamp === rightTimestamp) {
+    return right.id.localeCompare(left.id);
+  }
+  return rightTimestamp.localeCompare(leftTimestamp);
+}
+
+function getLatestSuccessfulPlatformDeploymentStepForApp(
+  appId: string,
+  stepKey: string,
+): PlatformAppOperationStep | null {
+  const deploymentOperationIds = new Set(
+    platformAppOperations
+      .filter((operation) =>
+        operation.app_id === appId &&
+        operation.status === "succeeded" &&
+        isPlatformDeploymentOperationType(operation.operation_type)
+      )
+      .map((operation) => operation.id),
+  );
+  return platformAppOperationSteps
+    .filter((step) =>
+      step.app_id === appId &&
+      step.step_key === stepKey &&
+      step.status === "succeeded" &&
+      (deploymentOperationIds.size === 0 || deploymentOperationIds.has(step.operation_id))
+    )
+    .sort(comparePlatformStepsNewestFirst)[0] ?? null;
+}
+
 function getPlatformDeploymentVersionFromRecord(source: Record<string, unknown>): string {
   return firstNonEmptyValue([
     source.app_build_version,
@@ -14530,6 +14619,13 @@ function getPlatformAppDeployedVersion(app: PlatformApp): string {
   const appVersion = app.deployed_app_version || getPlatformDeploymentVersionFromRecord(app.config_json);
   if (appVersion) {
     return appVersion;
+  }
+  const productionStep = getLatestSuccessfulPlatformDeploymentStepForApp(app.id, "prod-deploy");
+  const productionVersion = productionStep
+    ? getPlatformDeploymentVersionFromRecord(productionStep.result_json)
+    : "";
+  if (productionVersion) {
+    return productionVersion;
   }
   const latestOperation = getLatestSuccessfulPlatformDeploymentOperationForApp(app.id);
   const operationVersion = latestOperation
@@ -17695,6 +17791,10 @@ function createPlatformManagementPage(): HTMLElement {
               button.disabled = isLockedForDeployment;
               button.textContent = deploymentLockLabel || (deployOperation === "create" ? "Deploy app" : "Update app");
               button.addEventListener("click", () => {
+                if (deployOperation === "update") {
+                  openPlatformAppConfirmationDialog(app, "update");
+                  return;
+                }
                 void queuePlatformAppOperation(app, deployOperation);
               });
             }),
@@ -17707,7 +17807,7 @@ function createPlatformManagementPage(): HTMLElement {
                 : "Remove this app from Applications";
               button.textContent = "Delete app";
               button.addEventListener("click", () => {
-                void deletePlatformApp(app);
+                openPlatformAppConfirmationDialog(app, "delete");
               });
             }),
           );
@@ -17823,6 +17923,10 @@ function createPlatformManagementPage(): HTMLElement {
               button.disabled = isLockedForDeployment;
               button.textContent = deploymentLockLabel || (deployOperation === "create" ? "Deploy app" : "Update app");
               button.addEventListener("click", () => {
+                if (deployOperation === "update") {
+                  openPlatformAppConfirmationDialog(app, "update");
+                  return;
+                }
                 void queuePlatformAppOperation(app, deployOperation);
               });
             }),
@@ -17832,7 +17936,7 @@ function createPlatformManagementPage(): HTMLElement {
               button.disabled = isLockedForDeployment;
               button.textContent = "Delete app";
               button.addEventListener("click", () => {
-                void deletePlatformApp(app);
+                openPlatformAppConfirmationDialog(app, "delete");
               });
             }),
             createElement("button", (button) => {
@@ -17998,6 +18102,15 @@ function createPlatformManagementPage(): HTMLElement {
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         if (isLockedForDeployment) {
+          return;
+        }
+        if (
+          isEditingApp &&
+          activeApp.id &&
+          activeApp.deployment_status !== "not_deployed" &&
+          activeApp.deployment_status !== "destroyed"
+        ) {
+          openPlatformAppConfirmationDialog(activeApp, "update", () => upsertPlatformAppFromForm(form, true));
           return;
         }
         void upsertPlatformAppFromForm(form, true);
@@ -21870,6 +21983,90 @@ function createPublishToProdDialog(): HTMLElement | null {
   });
 }
 
+function createPlatformAppConfirmationDialog(): HTMLElement | null {
+  if (!platformAppConfirmationDialog) {
+    return null;
+  }
+
+  const app = getPlatformAppById(platformAppConfirmationDialog.appId);
+  if (!app) {
+    return null;
+  }
+
+  const action = platformAppConfirmationDialog.action;
+  const appLabel = `${app.keycloak_realm}/${app.app_key}`;
+  const willDestroyResources = action === "delete" && !canDeletePlatformAppRecord(app);
+  const messageId = "platform-app-confirmation-description";
+  const titleId = "platform-app-confirmation-title";
+  const title = action === "update" ? "Confirm app update" : "Confirm app deletion";
+  const message = action === "update"
+    ? `Confirm queueing a deployment update for ${appLabel}.`
+    : `Confirm deleting ${appLabel}.`;
+  const warning = action === "update"
+    ? "This will run the deployment workflow and update managed production and preview resources for this app."
+    : willDestroyResources
+      ? "This will destroy managed resources first, then remove the app from Applications after the destroy operation completes."
+      : "This will remove the app record from Applications.";
+  const confirmText = action === "update" ? "Update app" : "Delete app";
+
+  return createElement("div", (backdrop) => {
+    backdrop.className = "publish-modal-backdrop";
+    backdrop.addEventListener("click", (event) => {
+      if (event.target !== backdrop || platformOperationInFlightKey) {
+        return;
+      }
+      closePlatformAppConfirmationDialog();
+    });
+
+    backdrop.append(
+      createElement("section", (dialog) => {
+        dialog.className = "publish-modal";
+        dialog.setAttribute("role", "dialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.setAttribute("aria-labelledby", titleId);
+        dialog.setAttribute("aria-describedby", messageId);
+        dialog.append(
+          createElement("h3", (heading) => {
+            heading.className = "publish-modal__title";
+            heading.id = titleId;
+            heading.textContent = title;
+          }),
+          createElement("p", (paragraph) => {
+            paragraph.className = "publish-modal__text";
+            paragraph.id = messageId;
+            paragraph.textContent = message;
+          }),
+          createElement("p", (paragraph) => {
+            paragraph.className = "publish-modal__warning";
+            paragraph.textContent = warning;
+          }),
+          createElement("div", (actions) => {
+            actions.className = "publish-modal__actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.disabled = Boolean(platformOperationInFlightKey);
+                button.textContent = "Cancel";
+                button.addEventListener("click", closePlatformAppConfirmationDialog);
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = action === "delete" ? "danger" : "publish-modal__confirm";
+                button.disabled = Boolean(platformOperationInFlightKey);
+                button.textContent = confirmText;
+                button.addEventListener("click", () => {
+                  void confirmPlatformAppConfirmationDialog();
+                });
+              }),
+            );
+          }),
+        );
+      }),
+    );
+  });
+}
+
 function createPlatformDeploySecretsDialog(): HTMLElement | null {
   if (!platformDeploySecretsDialogOpen) {
     return null;
@@ -22534,10 +22731,14 @@ function render(): void {
     }
   });
   const publishDialog = createPublishToProdDialog();
+  const platformAppConfirmDialog = createPlatformAppConfirmationDialog();
   const platformDeploySecretsDialog = createPlatformDeploySecretsDialog();
   const rootChildren: HTMLElement[] = [shell];
   if (publishDialog) {
     rootChildren.push(publishDialog);
+  }
+  if (platformAppConfirmDialog) {
+    rootChildren.push(platformAppConfirmDialog);
   }
   if (platformDeploySecretsDialog) {
     rootChildren.push(platformDeploySecretsDialog);
