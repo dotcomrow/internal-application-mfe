@@ -11377,6 +11377,30 @@ function formatPlatformNotificationSubscriptionSearchResult(
   return `${owner} - ${result.id} - ${seen}`;
 }
 
+function matchesPlatformNotificationSubscriptionSearch(
+  result: PlatformNotificationBrowserSubscriptionSearchResult,
+  field: PlatformNotificationSubscriptionSearchField,
+  query: string,
+): boolean {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery) {
+    return true;
+  }
+  const searchableValues: Record<Exclude<PlatformNotificationSubscriptionSearchField, "all">, string> = {
+    id: result.id,
+    user_id: result.user_id,
+    email: result.user_email,
+    display_name: result.display_name,
+  };
+  if (field !== "all") {
+    return searchableValues[field].toLocaleLowerCase().includes(normalizedQuery);
+  }
+  return [
+    ...Object.values(searchableValues),
+    result.browser_installation_id,
+  ].some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
+}
+
 async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElement): Promise<void> {
   const app = getPlatformNotificationTestTargetApp(form);
   const scope = getPlatformNotificationAppScope(app, form);
@@ -11428,24 +11452,29 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
   render();
 
   try {
-    const response = await requestPlatformAction<unknown>(
-      platformManagementConfig.notificationBrowserSubscriptionSearchActionName ||
-        PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
+    const response = await requestPlatformAction<PlatformDirectusListResponse>(
+      PLATFORM_DIRECTUS_ACTIONS.readBrowserSubscriptions,
       {
-        body: {
-          query: platformNotificationSubscriptionSearchQuery,
-          field: platformNotificationSubscriptionSearchField,
-          organization_id: scope.organizationId,
-          app_id: scope.appId,
-          status: "active",
-          limit: 25,
+        query: {
+          fields: PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS,
+          sort: "-last_seen_at,-date_updated,-date_created",
+          limit: platformNotificationSubscriptionBrowseFilters.scanLimit,
+          "filter[organization_id][_eq]": scope.organizationId,
+          "filter[app_id][_eq]": scope.appId,
+          "filter[status][_eq]": "active",
         },
       },
     );
-    platformNotificationSubscriptionSearchResults = normalizePlatformNotificationBrowserSubscriptionSearchResults(response);
+    const matchingResults = normalizePlatformNotificationBrowserSubscriptionSearchResults(response)
+      .filter((result) => matchesPlatformNotificationSubscriptionSearch(
+        result,
+        platformNotificationSubscriptionSearchField,
+        platformNotificationSubscriptionSearchQuery,
+      ));
+    platformNotificationSubscriptionSearchResults = matchingResults.slice(0, 25);
     platformNotificationSubscriptionSearchStatus = "done";
     platformNotificationSubscriptionSearchMessage = platformNotificationSubscriptionSearchResults.length
-      ? `Found ${platformNotificationSubscriptionSearchResults.length} active browser subscription(s).`
+      ? `Found ${matchingResults.length} active browser subscription(s)${matchingResults.length > 25 ? "; showing the first 25" : ""}.`
       : "No active browser subscriptions matched this search.";
   } catch (error) {
     platformNotificationSubscriptionSearchStatus = "error";
