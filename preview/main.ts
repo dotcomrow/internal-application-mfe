@@ -901,7 +901,7 @@ interface PlatformNotificationQueueResponse {
   queue_topic: string;
 }
 
-type PlatformNotificationSubscriptionSearchField = "all" | "id" | "user_id" | "email" | "name";
+type PlatformNotificationSubscriptionSearchField = "all" | "id" | "user_id" | "email" | "display_name";
 type PlatformNotificationSubscriptionSearchStatus = "idle" | "searching" | "done" | "error";
 type PlatformNotificationSubscriptionBrowseField = PlatformNotificationSubscriptionSearchField | "browser_installation_id" | "source";
 type PlatformNotificationSubscriptionBrowseStatus = "idle" | "loading" | "done" | "error";
@@ -9211,6 +9211,7 @@ const PLATFORM_OPERATION_STEP_DIRECTUS_FIELDS = [
 
 const PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS = [
   "id",
+  "display_name",
   "source",
   "browser_installation_id",
   "endpoint_hash",
@@ -10990,7 +10991,10 @@ function normalizePlatformNotificationQueueResponse(payload: unknown): PlatformN
 
 function normalizePlatformNotificationSubscriptionSearchField(value: unknown): PlatformNotificationSubscriptionSearchField {
   const normalized = asString(value, "").trim();
-  if (normalized === "id" || normalized === "user_id" || normalized === "email" || normalized === "name") {
+  if (normalized === "name") {
+    return "display_name";
+  }
+  if (normalized === "id" || normalized === "user_id" || normalized === "email" || normalized === "display_name") {
     return normalized;
   }
   return "all";
@@ -11002,11 +11006,12 @@ function normalizePlatformNotificationSubscriptionBrowseField(value: unknown): P
     normalized === "id" ||
     normalized === "user_id" ||
     normalized === "email" ||
+    normalized === "display_name" ||
     normalized === "name" ||
     normalized === "browser_installation_id" ||
     normalized === "source"
   ) {
-    return normalized;
+    return normalized === "name" ? "display_name" : normalized;
   }
   return "all";
 }
@@ -11591,7 +11596,7 @@ function platformNotificationSubscriptionDirectusSearchPath(
   if (field === "email") {
     return ["user_email"];
   }
-  if (field === "name") {
+  if (field === "display_name") {
     return ["metadata_json", "notification_link", "display_name"];
   }
   if (field === "source") {
@@ -11653,7 +11658,14 @@ function buildPlatformNotificationSubscriptionDirectusQuery(
 
   if (filters.query) {
     const searchPath = platformNotificationSubscriptionDirectusSearchPath(filters.field);
-    if (searchPath) {
+    if (filters.field === "display_name") {
+      [
+        ["display_name"],
+        ["metadata_json", "notification_link", "display_name"],
+      ].forEach((path, index) => {
+        setPlatformNotificationDirectusOrFilter(query, index, path, "_icontains", filters.query);
+      });
+    } else if (searchPath) {
       setPlatformNotificationDirectusFilter(query, searchPath, "_icontains", filters.query);
     } else {
       [
@@ -11662,13 +11674,19 @@ function buildPlatformNotificationSubscriptionDirectusQuery(
         ["user_id"],
         ["user_email"],
         ["source"],
+        ["display_name"],
         ["metadata_json", "notification_link", "display_name"],
       ].forEach((path, index) => {
         setPlatformNotificationDirectusOrFilter(query, index, path, "_icontains", filters.query);
       });
     }
-  } else if (filters.namePrefix && filters.field === "name") {
-    setPlatformNotificationDirectusFilter(query, ["metadata_json", "notification_link", "display_name"], "_starts_with", filters.namePrefix);
+  } else if (filters.namePrefix && filters.field === "display_name") {
+    [
+      ["display_name"],
+      ["metadata_json", "notification_link", "display_name"],
+    ].forEach((path, index) => {
+      setPlatformNotificationDirectusOrFilter(query, index, path, "_starts_with", filters.namePrefix);
+    });
   }
 
   return stripEmptyPlatformValues(query);
@@ -15992,7 +16010,7 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
                     <option value="browser_installation_id">Browser installation ID</option>
                     <option value="user_id">User ID</option>
                     <option value="email">Email</option>
-                    <option value="name">Saved name</option>
+                    <option value="display_name">Display name</option>
                     <option value="source">Source</option>
                   </select>
                 </label>
@@ -16157,7 +16175,7 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
           });
           const namePrefixField = form.querySelector<HTMLElement>("[data-subscription-name-prefix]");
           const namePrefixInput = form.elements.namedItem("subscription_browse_name_prefix");
-          const showNamePrefix = nextFilters.field === "name" && !nextFilters.query;
+          const showNamePrefix = nextFilters.field === "display_name" && !nextFilters.query;
           if (namePrefixField) {
             namePrefixField.hidden = !showNamePrefix;
           }
@@ -16971,7 +16989,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
                   <option value="id">Subscription ID</option>
                   <option value="user_id">User ID</option>
                   <option value="email">Email</option>
-                  <option value="name">Name</option>
+                  <option value="display_name">Display name</option>
                 </select>
               </label>
               <label>
