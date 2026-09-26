@@ -9211,7 +9211,6 @@ const PLATFORM_OPERATION_STEP_DIRECTUS_FIELDS = [
 
 const PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS = [
   "id",
-  "display_name",
   "source",
   "browser_installation_id",
   "endpoint_hash",
@@ -11597,7 +11596,7 @@ function platformNotificationSubscriptionDirectusSearchPath(
     return ["user_email"];
   }
   if (field === "display_name") {
-    return ["metadata_json", "notification_link", "display_name"];
+    return ["metadata_json"];
   }
   if (field === "source") {
     return ["source"];
@@ -11658,14 +11657,7 @@ function buildPlatformNotificationSubscriptionDirectusQuery(
 
   if (filters.query) {
     const searchPath = platformNotificationSubscriptionDirectusSearchPath(filters.field);
-    if (filters.field === "display_name") {
-      [
-        ["display_name"],
-        ["metadata_json", "notification_link", "display_name"],
-      ].forEach((path, index) => {
-        setPlatformNotificationDirectusOrFilter(query, index, path, "_icontains", filters.query);
-      });
-    } else if (searchPath) {
+    if (searchPath) {
       setPlatformNotificationDirectusFilter(query, searchPath, "_icontains", filters.query);
     } else {
       [
@@ -11674,19 +11666,13 @@ function buildPlatformNotificationSubscriptionDirectusQuery(
         ["user_id"],
         ["user_email"],
         ["source"],
-        ["display_name"],
-        ["metadata_json", "notification_link", "display_name"],
+        ["metadata_json"],
       ].forEach((path, index) => {
         setPlatformNotificationDirectusOrFilter(query, index, path, "_icontains", filters.query);
       });
     }
   } else if (filters.namePrefix && filters.field === "display_name") {
-    [
-      ["display_name"],
-      ["metadata_json", "notification_link", "display_name"],
-    ].forEach((path, index) => {
-      setPlatformNotificationDirectusOrFilter(query, index, path, "_starts_with", filters.namePrefix);
-    });
+    setPlatformNotificationDirectusFilter(query, ["metadata_json"], "_icontains", filters.namePrefix);
   }
 
   return stripEmptyPlatformValues(query);
