@@ -919,6 +919,7 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
   user_id: string;
   user_email: string;
   display_name: string;
+  user_agent: string;
   organization_id: string;
   app_id: string;
   status: string;
@@ -930,7 +931,6 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
 
 interface PlatformNotificationBrowserSubscriptionBrowseResult extends PlatformNotificationBrowserSubscriptionSearchResult {
   source: string;
-  user_agent: string;
   has_endpoint: boolean;
   endpoint_hash_prefix: string;
   expiration_time: string;
@@ -11079,8 +11079,9 @@ function platformNotificationSubscriptionLink(value: unknown): Record<string, un
 
 function platformNotificationSubscriptionDisplayName(value: unknown): string {
   const source = asRecord(value);
+  const metadata = platformNotificationSubscriptionMetadata(value);
   const link = platformNotificationSubscriptionLink(value);
-  return asString(source?.display_name) || asString(link?.display_name);
+  return asString(source?.display_name) || asString(metadata.display_name) || asString(link?.display_name);
 }
 
 function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unknown): PlatformNotificationBrowserSubscriptionSearchResult | null {
@@ -11095,6 +11096,7 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
     user_id: asString(source.user_id),
     user_email: asString(source.user_email),
     display_name: platformNotificationSubscriptionDisplayName(source),
+    user_agent: asString(source.user_agent),
     organization_id: platformDirectusRelationId(source.organization_id),
     app_id: platformDirectusRelationId(source.app_id),
     status: asString(source.status),
@@ -11390,7 +11392,7 @@ function matchesPlatformNotificationSubscriptionSearch(
     id: result.id,
     user_id: result.user_id,
     email: result.user_email,
-    display_name: result.display_name,
+    display_name: `${result.display_name} ${result.user_agent}`,
   };
   if (field !== "all") {
     return searchableValues[field].toLocaleLowerCase().includes(normalizedQuery);
@@ -11398,6 +11400,7 @@ function matchesPlatformNotificationSubscriptionSearch(
   return [
     ...Object.values(searchableValues),
     result.browser_installation_id,
+    result.user_agent,
   ].some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
 }
 
@@ -11625,12 +11628,34 @@ function platformNotificationSubscriptionDirectusSearchPath(
     return ["user_email"];
   }
   if (field === "display_name") {
-    return ["metadata_json"];
+    return null;
   }
   if (field === "source") {
     return ["source"];
   }
   return null;
+}
+
+function matchesPlatformNotificationSubscriptionBrowseSearch(
+  result: PlatformNotificationBrowserSubscriptionBrowseResult,
+  filters: PlatformNotificationSubscriptionBrowseFilters,
+): boolean {
+  const query = filters.query.trim().toLocaleLowerCase();
+  if (!query) {
+    return !filters.namePrefix || result.display_name.toLocaleLowerCase().startsWith(filters.namePrefix.toLocaleLowerCase());
+  }
+  const values: Record<Exclude<PlatformNotificationSubscriptionBrowseField, "all">, string> = {
+    id: result.id,
+    browser_installation_id: result.browser_installation_id,
+    user_id: result.user_id,
+    email: result.user_email,
+    display_name: `${result.display_name} ${result.user_agent}`,
+    source: result.source,
+  };
+  if (filters.field !== "all") {
+    return values[filters.field].toLocaleLowerCase().includes(query);
+  }
+  return [...Object.values(values), result.user_agent].some((value) => value.toLocaleLowerCase().includes(query));
 }
 
 function platformNotificationSubscriptionDirectusSort(filters: PlatformNotificationSubscriptionBrowseFilters): string {
@@ -11688,20 +11713,7 @@ function buildPlatformNotificationSubscriptionDirectusQuery(
     const searchPath = platformNotificationSubscriptionDirectusSearchPath(filters.field);
     if (searchPath) {
       setPlatformNotificationDirectusFilter(query, searchPath, "_icontains", filters.query);
-    } else {
-      [
-        ["id"],
-        ["browser_installation_id"],
-        ["user_id"],
-        ["user_email"],
-        ["source"],
-        ["metadata_json"],
-      ].forEach((path, index) => {
-        setPlatformNotificationDirectusOrFilter(query, index, path, "_icontains", filters.query);
-      });
     }
-  } else if (filters.namePrefix && filters.field === "display_name") {
-    setPlatformNotificationDirectusFilter(query, ["metadata_json"], "_icontains", filters.namePrefix);
   }
 
   return stripEmptyPlatformValues(query);
@@ -11740,26 +11752,39 @@ async function loadPlatformNotificationSubscriptionBrowser(
   render();
 
   try {
+    const requiresClientSearch = filters.field === "all" || filters.field === "display_name";
+    const directusFilters = requiresClientSearch ? { ...filters, query: "", namePrefix: "" } : filters;
+    const directusBrowseLimit = requiresClientSearch ? filters.scanLimit : filters.limit;
+    const directusBrowseOffset = requiresClientSearch ? 0 : offset;
     const [statsPayload, browsePayload] = await Promise.all([
       requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBrowserSubscriptions, {
-        query: buildPlatformNotificationSubscriptionDirectusQuery(scope, filters, filters.scanLimit, 0),
+        query: buildPlatformNotificationSubscriptionDirectusQuery(scope, directusFilters, filters.scanLimit, 0),
       }),
       requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBrowserSubscriptions, {
-        query: buildPlatformNotificationSubscriptionDirectusQuery(scope, filters, filters.limit, offset),
+        query: buildPlatformNotificationSubscriptionDirectusQuery(scope, directusFilters, directusBrowseLimit, directusBrowseOffset),
       }),
     ]);
     const browseRaw = platformDirectusArray(browsePayload);
     const statsRaw = platformDirectusArray(statsPayload);
-    const browseResults = browseRaw
+    const normalizedBrowseResults = browseRaw
       .map(normalizePlatformNotificationBrowserSubscriptionBrowseResult)
       .filter((entry): entry is PlatformNotificationBrowserSubscriptionBrowseResult => Boolean(entry));
-    const statsResults = statsRaw
+    const normalizedStatsResults = statsRaw
       .map(normalizePlatformNotificationBrowserSubscriptionBrowseResult)
       .filter((entry): entry is PlatformNotificationBrowserSubscriptionBrowseResult => Boolean(entry));
+    const statsResults = requiresClientSearch
+      ? normalizedStatsResults.filter((entry) => matchesPlatformNotificationSubscriptionBrowseSearch(entry, filters))
+      : normalizedStatsResults;
+    const browseMatches = requiresClientSearch
+      ? normalizedBrowseResults.filter((entry) => matchesPlatformNotificationSubscriptionBrowseSearch(entry, filters))
+      : normalizedBrowseResults;
+    const browseResults = requiresClientSearch ? browseMatches.slice(offset, offset + filters.limit) : browseMatches;
     const browseMeta = platformDirectusMeta(browsePayload);
-    const matchingRecords = platformDirectusMetaNumber(browsePayload, ["filter_count", "total_count"], offset + browseResults.length);
+    const matchingRecords = requiresClientSearch
+      ? browseMatches.length
+      : platformDirectusMetaNumber(browsePayload, ["filter_count", "total_count"], offset + browseResults.length);
     const totalRecords = platformDirectusMetaNumber(browsePayload, ["total_count", "filter_count"], matchingRecords);
-    const matchingExact = "filter_count" in browseMeta || "total_count" in browseMeta;
+    const matchingExact = requiresClientSearch || "filter_count" in browseMeta || "total_count" in browseMeta;
     const nextOffset = offset + browseResults.length < matchingRecords || (!matchingExact && browseResults.length >= filters.limit)
       ? offset + browseResults.length
       : null;
