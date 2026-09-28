@@ -11379,6 +11379,61 @@ function formatPlatformNotificationSubscriptionSearchResult(
   return `${owner} - ${result.id} - ${seen}`;
 }
 
+function syncPlatformNotificationSubscriptionSearchPanel(form: HTMLFormElement): boolean {
+  if (!form.isConnected) {
+    return false;
+  }
+  const searchButton = form.querySelector<HTMLButtonElement>("[data-notification-subscription-search]");
+  if (searchButton) {
+    const appId = form.elements.namedItem("notification_app_id");
+    const organizationId = form.elements.namedItem("notification_organization_id");
+    const hasScope = appId instanceof HTMLInputElement && Boolean(appId.value) &&
+      organizationId instanceof HTMLInputElement && Boolean(organizationId.value);
+    searchButton.disabled = !hasScope || platformNotificationSubscriptionSearchStatus === "searching";
+    searchButton.textContent = platformNotificationSubscriptionSearchStatus === "searching"
+      ? "Searching..."
+      : "Search subscriptions";
+  }
+  const browserSubscriptionInput = form.elements.namedItem("browser_subscription_id");
+  if (browserSubscriptionInput instanceof HTMLInputElement) {
+    browserSubscriptionInput.value = platformNotificationTestBrowserSubscriptionId;
+  }
+  const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const templateSelect = form.elements.namedItem("template_id");
+  if (submitButton && templateSelect instanceof HTMLSelectElement) {
+    submitButton.disabled = !platformNotificationTestBrowserSubscriptionId || !templateSelect.value;
+  }
+  const resultsContainer = form.querySelector<HTMLElement>("[data-notification-subscription-results]");
+  if (!resultsContainer) {
+    return true;
+  }
+  resultsContainer.textContent = "";
+  if (platformNotificationSubscriptionSearchMessage) {
+    resultsContainer.append(
+      createElement("p", (message) => {
+        message.className = "section-muted organization-notification-test__lookup-message";
+        message.textContent = platformNotificationSubscriptionSearchMessage;
+      }),
+    );
+  }
+  resultsContainer.append(
+    ...platformNotificationSubscriptionSearchResults.map((result) => createElement("button", (button) => {
+      button.type = "button";
+      button.className = result.id === platformNotificationTestBrowserSubscriptionId
+        ? "organization-notification-test__result organization-notification-test__result--selected"
+        : "organization-notification-test__result";
+      button.textContent = formatPlatformNotificationSubscriptionSearchResult(result);
+      button.addEventListener("click", () => {
+        platformNotificationTestBrowserSubscriptionId = result.id;
+        platformNotificationTestUserTarget = result.user_email || result.user_id || result.display_name;
+        platformNotificationSubscriptionSearchMessage = `Selected ${result.id}.`;
+        syncPlatformNotificationSubscriptionSearchPanel(form);
+      });
+    })),
+  );
+  return true;
+}
+
 function matchesPlatformNotificationSubscriptionSearch(
   result: PlatformNotificationBrowserSubscriptionSearchResult,
   field: PlatformNotificationSubscriptionSearchField,
@@ -11410,13 +11465,17 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
   if (!scope) {
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = "Select a notification app before searching browser subscriptions.";
-    render();
+    if (!syncPlatformNotificationSubscriptionSearchPanel(form)) {
+      render();
+    }
     return;
   }
   if (!scope.organizationId) {
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = "Select an organization before searching browser subscriptions.";
-    render();
+    if (!syncPlatformNotificationSubscriptionSearchPanel(form)) {
+      render();
+    }
     return;
   }
   platformNotificationTargetAppId = scope.appId;
@@ -11431,7 +11490,9 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
   if (!isPlatformNotificationBrowserPushProvider(testProvider)) {
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = "Subscription search is only available for browser push providers.";
-    render();
+    if (!syncPlatformNotificationSubscriptionSearchPanel(form)) {
+      render();
+    }
     return;
   }
   platformNotificationTestTargetType = normalizePlatformNotificationTargetTypeForProvider(
@@ -11452,7 +11513,9 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
   platformNotificationSubscriptionSearchMessage = "Searching browser subscriptions...";
   platformNotificationSubscriptionSearchResults = [];
   platformNotificationTestBrowserSubscriptionId = "";
-  render();
+  if (!syncPlatformNotificationSubscriptionSearchPanel(form)) {
+    render();
+  }
 
   try {
     const response = await requestPlatformAction<PlatformDirectusListResponse>(
@@ -11483,7 +11546,9 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = formatPlatformManagementError(error, "Unable to search browser subscriptions.");
   } finally {
-    render();
+    if (!syncPlatformNotificationSubscriptionSearchPanel(form)) {
+      render();
+    }
   }
 }
 
@@ -17311,34 +17376,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           });
         }
         const resultsContainer = form.querySelector<HTMLElement>("[data-notification-subscription-results]");
-        if (resultsContainer) {
-          resultsContainer.textContent = "";
-          if (platformNotificationSubscriptionSearchMessage) {
-            resultsContainer.append(
-              createElement("p", (p) => {
-                p.className = "section-muted organization-notification-test__lookup-message";
-                p.textContent = platformNotificationSubscriptionSearchMessage;
-              }),
-            );
-          }
-          if (platformNotificationSubscriptionSearchResults.length) {
-            resultsContainer.append(
-              ...platformNotificationSubscriptionSearchResults.map((result) => createElement("button", (button) => {
-                button.type = "button";
-                button.className = result.id === platformNotificationTestBrowserSubscriptionId
-                  ? "organization-notification-test__result organization-notification-test__result--selected"
-                  : "organization-notification-test__result";
-                button.textContent = formatPlatformNotificationSubscriptionSearchResult(result);
-                button.addEventListener("click", () => {
-                  platformNotificationTestBrowserSubscriptionId = result.id;
-                  platformNotificationTestUserTarget = result.user_email || result.user_id || result.display_name;
-                  platformNotificationSubscriptionSearchMessage = `Selected ${result.id}.`;
-                  render();
-                });
-              })),
-            );
-          }
-        }
+        if (resultsContainer) syncPlatformNotificationSubscriptionSearchPanel(form);
         const refreshButton = form.querySelector<HTMLButtonElement>("[data-notification-test-refresh]");
         if (refreshButton) {
           refreshButton.disabled = !app || isBusy || platformNotificationTestTargetType !== "current_browser";
@@ -22819,6 +22857,14 @@ function render(): void {
     return;
   }
   const scrollState = getRenderScrollState(captureMfeManagementScrollState());
+  const activeElement = document.activeElement;
+  if (
+    activeElement instanceof HTMLElement &&
+    appRoot.contains(activeElement) &&
+    activeElement.closest(".platform-notifications-page")
+  ) {
+    activeElement.blur();
+  }
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
   const navMode = getFunctionNavigationMode();
   const showToast = toastState.message.length > 0;

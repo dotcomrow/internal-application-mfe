@@ -2148,7 +2148,6 @@ button:disabled {
   min-height: 0;
   max-width: 100%;
   overflow-x: hidden;
-  overflow-anchor: none;
 }
 .platform-notification-templates-page {
   display: grid;
