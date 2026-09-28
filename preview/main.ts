@@ -22668,7 +22668,6 @@ const CANCEL_INTERACTION_SCROLL_EVENTS = [
   "wheel",
   "touchmove",
   "pointermove",
-  "scroll",
 ] as const;
 
 function restorePendingInteractionScrollState(event?: Event): void {
@@ -22686,19 +22685,11 @@ function cancelPendingInteractionScrollOnUserScroll(event: Event): void {
   if (!pendingInteractionScrollState) {
     return;
   }
-  const target = getEventElementTarget(event);
-  const isRelatedScroll = event.type === "scroll" && Boolean(
-    target === document.documentElement
-      || target === document.body
-      || target === document.scrollingElement
-      || (target instanceof HTMLElement && appRoot && (target.contains(appRoot) || appRoot.contains(target))),
-  );
-  if (!isRelatedScroll && !isMfeInteractionEvent(event)) {
+  if (!isMfeInteractionEvent(event)) {
     return;
   }
   if (
     event.type !== "wheel"
-      && event.type !== "scroll"
       && getInteractionScrollGestureDistance(event) < INTERACTION_SCROLL_CANCEL_THRESHOLD_PX
   ) {
     return;
