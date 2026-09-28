@@ -15744,6 +15744,7 @@ function createPlatformNotificationSubscriptionMetric(
 function createPlatformNotificationSubscriptionStatsView(stats: PlatformNotificationSubscriptionStats): HTMLElement {
   return createElement("div", (container) => {
     container.className = "platform-notifications-subscriptions__stats";
+    container.dataset.mfeScrollAnchor = "notifications-subscription-stats";
     container.append(
       createPlatformNotificationSubscriptionMetric(
         "Total records",
@@ -15853,6 +15854,7 @@ function createPlatformNotificationSubscriptionResultCard(result: PlatformNotifi
   const selected = result.id === platformNotificationTestBrowserSubscriptionId;
   return createElement("article", (card) => {
     card.className = `platform-notifications-subscriptions__result-card${selected ? " platform-notifications-subscriptions__result-card--selected" : ""}`;
+    card.dataset.mfeScrollAnchor = `notifications-subscription-${result.id}`;
     card.append(
       createElement("div", (header) => {
         header.className = "platform-notifications-subscriptions__result-header";
@@ -15985,6 +15987,7 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
 
   return createElement("article", (panel) => {
     panel.className = "form-card platform-notifications-subscriptions";
+    panel.dataset.mfeScrollAnchor = "notifications-subscriptions-panel";
     panel.append(
       createElement("div", (header) => {
         header.className = "section-title-wrap section-title-wrap--inline";
@@ -16044,7 +16047,7 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
                 </label>
               </div>
             </fieldset>
-            <details class="platform-notifications-subscriptions__advanced"${advancedFilterActive ? " open" : ""}>
+            <details class="platform-notifications-subscriptions__advanced" data-platform-details-key="notifications-subscription-advanced"${advancedFilterActive ? " open" : ""}>
               <summary>Advanced filters</summary>
               <div class="platform-notifications-subscriptions__advanced-body">
             <fieldset class="platform-notifications-subscriptions__filter-group">
@@ -16655,9 +16658,11 @@ function createPlatformNotificationsPage(): HTMLElement {
 
   return createElement("section", (section) => {
     section.className = "section-card platform-notifications-page";
+    section.dataset.mfeScrollAnchor = "notifications-page";
     section.append(
       createElement("div", (titleBar) => {
         titleBar.className = "section-title-wrap section-title-wrap--inline";
+        titleBar.dataset.mfeScrollAnchor = "notifications-header";
         titleBar.append(
           createElement("div", (copy) => {
             copy.append(
@@ -16761,6 +16766,7 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
   const selectedOrganizationId = getPlatformNotificationSelectedOrganizationId();
   return createElement("article", (panel) => {
     panel.className = "form-card platform-notifications-target";
+    panel.dataset.mfeScrollAnchor = "notifications-target";
     panel.append(
       createElement("div", (header) => {
         header.className = "section-title-wrap section-title-wrap--inline";
@@ -16936,6 +16942,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
 
   return createElement("article", (panel) => {
     panel.className = "form-card organization-notification-test";
+    panel.dataset.mfeScrollAnchor = "notifications-test-panel";
     panel.append(
       createElement("div", (header) => {
         header.className = "section-title-wrap section-title-wrap--inline";
@@ -22369,6 +22376,12 @@ type MfeManagementScrollState = {
   bodyScrollLeft: number;
   ancestorScrollState: Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }>;
   platformDetailsOpenState: Record<string, boolean>;
+  notificationAnchor: {
+    key: string;
+    viewportTop: number;
+    scrollElement: HTMLElement;
+    scrollTop: number;
+  } | null;
 };
 
 type MfeScrollGestureStart = {
@@ -22426,7 +22439,45 @@ function captureAppRootAncestorScrollState(): Array<{ element: HTMLElement; scro
   return snapshots;
 }
 
-function captureMfeManagementScrollState(): MfeManagementScrollState {
+function findNotificationScrollElement(anchor: HTMLElement): HTMLElement {
+  let current: HTMLElement | null = anchor.parentElement;
+  while (current) {
+    const overflowY = window.getComputedStyle(current).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && current.scrollHeight > current.clientHeight) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
+function captureNotificationScrollAnchor(preferredTarget?: Element | null): MfeManagementScrollState["notificationAnchor"] {
+  const notificationPage = appRoot?.querySelector<HTMLElement>(".platform-notifications-page");
+  if (!notificationPage) {
+    return null;
+  }
+  const preferredAnchor = preferredTarget?.closest<HTMLElement>("[data-mfe-scroll-anchor]");
+  const anchors = Array.from(notificationPage.querySelectorAll<HTMLElement>("[data-mfe-scroll-anchor]"));
+  const anchor = preferredAnchor && notificationPage.contains(preferredAnchor)
+    ? preferredAnchor
+    : anchors.find((candidate) => {
+      const rect = candidate.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < window.innerHeight;
+    }) ?? notificationPage;
+  const key = anchor.dataset.mfeScrollAnchor;
+  if (!key) {
+    return null;
+  }
+  const scrollElement = findNotificationScrollElement(anchor);
+  return {
+    key,
+    viewportTop: anchor.getBoundingClientRect().top,
+    scrollElement,
+    scrollTop: scrollElement.scrollTop,
+  };
+}
+
+function captureMfeManagementScrollState(preferredTarget?: Element | null): MfeManagementScrollState {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
   const organizationList = appRoot?.querySelector<HTMLElement>(".organization-app-list__items");
   const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
@@ -22455,6 +22506,7 @@ function captureMfeManagementScrollState(): MfeManagementScrollState {
     bodyScrollLeft: document.body?.scrollLeft ?? 0,
     ancestorScrollState: captureAppRootAncestorScrollState(),
     platformDetailsOpenState,
+    notificationAnchor: captureNotificationScrollAnchor(preferredTarget),
   };
 }
 
@@ -22580,7 +22632,7 @@ function rememberPreInteractionScrollState(event?: Event): void {
     scheduleScrollStateRestore(pendingInteractionScrollState);
     return;
   }
-  pendingInteractionScrollState = captureMfeManagementScrollState();
+  pendingInteractionScrollState = captureMfeManagementScrollState(event ? getEventElementTarget(event) : null);
   pendingInteractionScrollStateExpiresAt = Date.now() + INTERACTION_SCROLL_RESTORE_WINDOW_MS;
   if (event?.type === "focusin" || event?.type === "keydown") {
     scheduleScrollStateRestore(pendingInteractionScrollState);
@@ -22754,6 +22806,20 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
     const y = Math.max(0, Math.floor(Math.max(state.windowScrollY, state.documentScrollTop, state.bodyScrollTop)));
     const x = Math.max(0, Math.floor(Math.max(state.windowScrollX, state.documentScrollLeft, state.bodyScrollLeft)));
     window.scrollTo(x, y);
+  }
+  if (state.notificationAnchor && state.notificationAnchor.scrollElement.isConnected) {
+    const nextAnchor = appRoot?.querySelector<HTMLElement>(
+      `[data-mfe-scroll-anchor="${CSS.escape(state.notificationAnchor.key)}"]`,
+    );
+    if (nextAnchor) {
+      const delta = nextAnchor.getBoundingClientRect().top - state.notificationAnchor.viewportTop;
+      if (Number.isFinite(delta) && Math.abs(delta) >= 0.5) {
+        state.notificationAnchor.scrollElement.scrollTop = Math.max(
+          0,
+          state.notificationAnchor.scrollTop + delta,
+        );
+      }
+    }
   }
 }
 
