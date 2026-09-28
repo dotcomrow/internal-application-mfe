@@ -11519,15 +11519,18 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
 
   try {
     const response = await requestPlatformAction<PlatformDirectusListResponse>(
-      PLATFORM_DIRECTUS_ACTIONS.readBrowserSubscriptions,
+      platformManagementConfig.notificationBrowserSubscriptionSearchActionName ||
+        PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
       {
-        query: {
-          fields: PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS,
-          sort: "-last_seen_at,-date_updated,-date_created",
-          limit: platformNotificationSubscriptionBrowseFilters.scanLimit,
-          "filter[organization_id][_eq]": scope.organizationId,
-          "filter[app_id][_eq]": scope.appId,
-          "filter[status][_eq]": "active",
+        body: {
+          query: platformNotificationSubscriptionSearchQuery,
+          field: platformNotificationSubscriptionSearchField === "display_name"
+            ? "name"
+            : platformNotificationSubscriptionSearchField,
+          organization_id: scope.organizationId,
+          app_id: scope.appId,
+          status: "active",
+          limit: 100,
         },
       },
     );
