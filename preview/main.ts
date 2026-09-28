@@ -3062,7 +3062,7 @@ const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotific
   persistent: "any",
   hasEndpoint: "any",
   dateField: "last_seen_at",
-  datePreset: "last_24_hours",
+  datePreset: "all",
   dateStart: "",
   dateEnd: "",
   bucket: "hour",
@@ -11583,16 +11583,6 @@ function resolvePlatformNotificationBrowseDateRange(
   };
 }
 
-function booleanFilterToPayload(value: PlatformNotificationSubscriptionBooleanFilter): boolean | undefined {
-  if (value === "yes") {
-    return true;
-  }
-  if (value === "no") {
-    return false;
-  }
-  return undefined;
-}
-
 function setPlatformNotificationDirectusFilter(
   query: Record<string, unknown>,
   path: string[],
@@ -11600,16 +11590,6 @@ function setPlatformNotificationDirectusFilter(
   value: unknown,
 ): void {
   query[`filter[${path.join("][")}][${operator}]`] = value;
-}
-
-function setPlatformNotificationDirectusOrFilter(
-  query: Record<string, unknown>,
-  index: number,
-  path: string[],
-  operator: string,
-  value: unknown,
-): void {
-  query[`filter[_or][${index}][${path.join("][")}][${operator}]`] = value;
 }
 
 function platformNotificationSubscriptionDirectusSearchPath(
@@ -11640,6 +11620,9 @@ function matchesPlatformNotificationSubscriptionBrowseSearch(
   result: PlatformNotificationBrowserSubscriptionBrowseResult,
   filters: PlatformNotificationSubscriptionBrowseFilters,
 ): boolean {
+  if (filters.persistent !== "any" && result.persistent !== (filters.persistent === "yes")) {
+    return false;
+  }
   const query = filters.query.trim().toLocaleLowerCase();
   if (!query) {
     return !filters.namePrefix || result.display_name.toLocaleLowerCase().startsWith(filters.namePrefix.toLocaleLowerCase());
@@ -11693,9 +11676,6 @@ function buildPlatformNotificationSubscriptionDirectusQuery(
   }
   if (filters.permission) {
     setPlatformNotificationDirectusFilter(query, ["permission"], "_eq", filters.permission);
-  }
-  if (filters.persistent !== "any") {
-    setPlatformNotificationDirectusFilter(query, ["metadata_json", "notification_link", "persistent"], "_eq", booleanFilterToPayload(filters.persistent));
   }
   if (filters.hasEndpoint === "yes") {
     setPlatformNotificationDirectusFilter(query, ["endpoint_hash"], "_nnull", true);
@@ -11752,7 +11732,7 @@ async function loadPlatformNotificationSubscriptionBrowser(
   render();
 
   try {
-    const requiresClientSearch = filters.field === "all" || filters.field === "display_name";
+    const requiresClientSearch = filters.field === "all" || filters.field === "display_name" || filters.persistent !== "any";
     const directusFilters = requiresClientSearch ? { ...filters, query: "", namePrefix: "" } : filters;
     const directusBrowseLimit = requiresClientSearch ? filters.scanLimit : filters.limit;
     const directusBrowseOffset = requiresClientSearch ? 0 : offset;
@@ -22636,6 +22616,7 @@ const CANCEL_INTERACTION_SCROLL_EVENTS = [
   "wheel",
   "touchmove",
   "pointermove",
+  "scroll",
 ] as const;
 
 function restorePendingInteractionScrollState(event?: Event): void {
@@ -22650,10 +22631,24 @@ function restorePendingInteractionScrollState(event?: Event): void {
 }
 
 function cancelPendingInteractionScrollOnUserScroll(event: Event): void {
-  if (!pendingInteractionScrollState || !isMfeInteractionEvent(event)) {
+  if (!pendingInteractionScrollState) {
     return;
   }
-  if (event.type !== "wheel" && getInteractionScrollGestureDistance(event) < INTERACTION_SCROLL_CANCEL_THRESHOLD_PX) {
+  const target = getEventElementTarget(event);
+  const isRelatedScroll = event.type === "scroll" && Boolean(
+    target === document.documentElement
+      || target === document.body
+      || target === document.scrollingElement
+      || (target instanceof HTMLElement && appRoot && (target.contains(appRoot) || appRoot.contains(target))),
+  );
+  if (!isRelatedScroll && !isMfeInteractionEvent(event)) {
+    return;
+  }
+  if (
+    event.type !== "wheel"
+      && event.type !== "scroll"
+      && getInteractionScrollGestureDistance(event) < INTERACTION_SCROLL_CANCEL_THRESHOLD_PX
+  ) {
     return;
   }
   cancelPendingInteractionScrollState();
