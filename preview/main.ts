@@ -918,6 +918,7 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
   browser_installation_id: string;
   user_id: string;
   user_email: string;
+  is_preferred: boolean;
   display_name: string;
   user_agent: string;
   organization_id: string;
@@ -1207,6 +1208,7 @@ const PLATFORM_NOTIFICATION_ACTIONS = {
   searchBrowserSubscriptions: "gravitee_platform_notification_api_searchbrowsersubscriptions",
   browseBrowserSubscriptions: "gravitee_platform_notification_api_browsebrowsersubscriptions",
   getBrowserSubscriptionStats: "gravitee_platform_notification_api_getbrowsersubscriptionstats",
+  setPreferredBrowserSubscription: "gravitee_platform_notification_api_setpreferredbrowsersubscription",
   getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
   queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
@@ -3051,6 +3053,9 @@ let platformManagementConfig =
 let userPreferences =
   parseUserPreferencesState(readStorageState(USER_PREFERENCES_STATE_KEY)) ??
   { ...DEFAULT_USER_PREFERENCES, updatedAt: nowStamp() };
+let preferenceBrowserSubscriptionsStatus: "idle" | "loading" | "ready" | "error" = "idle";
+let preferenceBrowserSubscriptionsMessage = "";
+let preferenceBrowserSubscriptions: PlatformNotificationBrowserSubscriptionSearchResult[] = [];
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
 type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user" | "email";
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
@@ -9217,6 +9222,7 @@ const PLATFORM_NOTIFICATION_BROWSER_SUBSCRIPTION_DIRECTUS_FIELDS = [
   "expiration_time",
   "user_id",
   "user_email",
+  "is_preferred",
   "organization_id",
   "app_id",
   "permission",
@@ -11095,6 +11101,7 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
     browser_installation_id: asString(source.browser_installation_id),
     user_id: asString(source.user_id),
     user_email: asString(source.user_email),
+    is_preferred: asBooleanValue(source.is_preferred) ?? false,
     display_name: platformNotificationSubscriptionDisplayName(source),
     user_agent: asString(source.user_agent),
     organization_id: platformDirectusRelationId(source.organization_id),
@@ -11530,7 +11537,7 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
           organization_id: scope.organizationId,
           app_id: scope.appId,
           status: "active",
-          limit: 100,
+          limit: 500,
         },
       },
     );
@@ -11540,10 +11547,10 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
         platformNotificationSubscriptionSearchField,
         platformNotificationSubscriptionSearchQuery,
       ));
-    platformNotificationSubscriptionSearchResults = matchingResults.slice(0, 25);
+    platformNotificationSubscriptionSearchResults = matchingResults;
     platformNotificationSubscriptionSearchStatus = "done";
     platformNotificationSubscriptionSearchMessage = platformNotificationSubscriptionSearchResults.length
-      ? `Found ${matchingResults.length} active browser subscription(s)${matchingResults.length > 25 ? "; showing the first 25" : ""}.`
+      ? `Found ${matchingResults.length} active browser subscription(s).`
       : "No active browser subscriptions matched this search.";
   } catch (error) {
     platformNotificationSubscriptionSearchStatus = "error";
@@ -12365,6 +12372,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             organization_id: scope.organizationId,
             app_id: scope.appId,
             actor_user_id: actorUser.user_id || undefined,
+            browser_installation_id: context?.browser_push.browser_installation_id || undefined,
             notification_key: notificationKey,
             provider_key: testProvider.key,
             channels: [testChannel],
@@ -18320,6 +18328,73 @@ function resetUserPreferences(): void {
   render();
 }
 
+async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> {
+  if (preferenceBrowserSubscriptionsStatus === "loading" || (!force && preferenceBrowserSubscriptionsStatus === "ready")) {
+    return;
+  }
+  const user = readPlatformNotificationUserHint();
+  const identityField = user.user_id ? "user_id" : "email";
+  const identityValue = user.user_id || user.email;
+  if (!identityValue) {
+    preferenceBrowserSubscriptionsStatus = "error";
+    preferenceBrowserSubscriptionsMessage = "Sign in again so registered notification devices can be matched to your account.";
+    render();
+    return;
+  }
+  preferenceBrowserSubscriptionsStatus = "loading";
+  preferenceBrowserSubscriptionsMessage = "Loading registered notification devices...";
+  render();
+  try {
+    const response = await requestPlatformAction<PlatformDirectusListResponse>(
+      PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
+      {
+        body: {
+          query: identityValue,
+          field: identityField,
+          statuses: ["active"],
+          limit: 250,
+          scan_limit: 500,
+        },
+      },
+    );
+    const normalized = normalizePlatformNotificationSubscriptionBrowseResponse(response).browser_subscriptions;
+    preferenceBrowserSubscriptions = normalized.filter((subscription) => user.user_id
+      ? subscription.user_id === user.user_id
+      : subscription.user_email.toLocaleLowerCase() === user.email.toLocaleLowerCase()
+    );
+    preferenceBrowserSubscriptionsStatus = "ready";
+    preferenceBrowserSubscriptionsMessage = preferenceBrowserSubscriptions.length
+      ? `${preferenceBrowserSubscriptions.length} registered device${preferenceBrowserSubscriptions.length === 1 ? "" : "s"}.`
+      : "No active browser notification devices are registered for this account.";
+  } catch (error) {
+    preferenceBrowserSubscriptionsStatus = "error";
+    preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(error, "Unable to load registered notification devices.");
+  }
+  render();
+}
+
+async function setPreferredNotificationDevice(subscriptionId: string): Promise<void> {
+  const user = readPlatformNotificationUserHint();
+  preferenceBrowserSubscriptionsStatus = "loading";
+  preferenceBrowserSubscriptionsMessage = "Saving favorite notification device...";
+  render();
+  try {
+    await requestPlatformAction<unknown>(PLATFORM_NOTIFICATION_ACTIONS.setPreferredBrowserSubscription, {
+      body: {
+        browser_subscription_id: subscriptionId,
+        ...(user.user_id ? { user_id: user.user_id } : { user_email: user.email }),
+      },
+    });
+    preferenceBrowserSubscriptionsStatus = "idle";
+    setToast("Favorite notification device saved.", "success");
+    await loadPreferenceBrowserSubscriptions(true);
+  } catch (error) {
+    preferenceBrowserSubscriptionsStatus = "error";
+    preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(error, "Unable to save the favorite notification device.");
+    render();
+  }
+}
+
 function createPreferencesPage(): HTMLElement {
   const providers = getConfiguredNotificationPreferenceProviders();
   const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
@@ -18333,6 +18408,10 @@ function createPreferencesPage(): HTMLElement {
     userPreferences.notifications.fallbackProviderKey,
     providers,
   )?.key ?? "";
+
+  if (preferenceBrowserSubscriptionsStatus === "idle") {
+    window.queueMicrotask(() => void loadPreferenceBrowserSubscriptions());
+  }
 
   return createElement("section", (section) => {
     section.className = "section-card preferences-page";
@@ -18389,6 +18468,55 @@ function createPreferencesPage(): HTMLElement {
                   : "Not saved yet";
               }),
             );
+          }),
+        );
+      }),
+      createElement("div", (devices) => {
+        devices.className = "form-card preferences-form";
+        devices.append(
+          createElement("div", (header) => {
+            header.className = "section-title-wrap";
+            header.append(
+              createElement("h3", (heading) => {
+                heading.textContent = "Registered notification devices";
+              }),
+              createElement("p", (copy) => {
+                copy.className = "section-muted";
+                copy.textContent = "The favorite device receives browser notifications for this account. Without a favorite, notifications use the registered browser that made the request, then fall back to another active device.";
+              }),
+            );
+          }),
+          createElement("p", (status) => {
+            status.className = "section-muted";
+            status.textContent = preferenceBrowserSubscriptionsMessage || "Loading registered notification devices...";
+          }),
+          createElement("div", (list) => {
+            list.className = "preferences-provider-list";
+            for (const subscription of preferenceBrowserSubscriptions) {
+              list.append(createElement("article", (device) => {
+                device.className = "preferences-provider";
+                const label = subscription.user_agent || subscription.browser_installation_id || subscription.id;
+                device.append(
+                  createElement("strong", (name) => {
+                    name.textContent = subscription.is_preferred ? `${label} (favorite)` : label;
+                  }),
+                  createElement("span", (detail) => {
+                    detail.textContent = [subscription.user_email, subscription.browser_installation_id, subscription.last_seen_at ? `Last seen ${formatStamp(subscription.last_seen_at)}` : ""]
+                      .filter(Boolean)
+                      .join(" · ");
+                  }),
+                );
+                if (!subscription.is_preferred) {
+                  device.append(createElement("button", (button) => {
+                    button.type = "button";
+                    button.className = "secondary";
+                    button.textContent = "Make favorite";
+                    button.disabled = preferenceBrowserSubscriptionsStatus === "loading";
+                    button.addEventListener("click", () => void setPreferredNotificationDevice(subscription.id));
+                  }));
+                }
+              }));
+            }
           }),
         );
       }),
