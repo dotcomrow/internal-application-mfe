@@ -2704,6 +2704,8 @@ button:disabled {
   margin: 0;
 }
 .organization-notification-test__result {
+  display: grid;
+  gap: 0.18rem;
   text-align: left;
   border: 1px solid var(--app-border);
   border-radius: 0.45rem;
@@ -2713,6 +2715,19 @@ button:disabled {
   font-size: 0.78rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+.organization-notification-test__result-heading {
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+.organization-notification-test__result-mono,
+.organization-notification-test__result-agent {
+  color: var(--app-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.7rem;
+}
+.organization-notification-test__result-agent {
+  margin-top: 0.12rem;
 }
 .organization-notification-test__result--selected {
   border-color: var(--app-brand);

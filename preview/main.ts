@@ -921,6 +921,7 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
   is_preferred: boolean;
   display_name: string;
   user_agent: string;
+  source: string;
   organization_id: string;
   app_id: string;
   status: string;
@@ -931,7 +932,6 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
 }
 
 interface PlatformNotificationBrowserSubscriptionBrowseResult extends PlatformNotificationBrowserSubscriptionSearchResult {
-  source: string;
   has_endpoint: boolean;
   endpoint_hash_prefix: string;
   expiration_time: string;
@@ -11104,6 +11104,7 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
     is_preferred: asBooleanValue(source.is_preferred) ?? false,
     display_name: platformNotificationSubscriptionDisplayName(source),
     user_agent: asString(source.user_agent),
+    source: asString(source.source),
     organization_id: platformDirectusRelationId(source.organization_id),
     app_id: platformDirectusRelationId(source.app_id),
     status: asString(source.status),
@@ -11378,12 +11379,41 @@ function buildPlatformNotificationSubscriptionStatsFromRecords(
   };
 }
 
-function formatPlatformNotificationSubscriptionSearchResult(
-  result: PlatformNotificationBrowserSubscriptionSearchResult,
-): string {
-  const owner = result.display_name || result.user_email || result.user_id || "Unlinked browser";
-  const seen = result.last_seen_at ? `Seen ${result.last_seen_at}` : "No recent activity";
-  return `${owner} - ${result.id} - ${seen}`;
+function platformNotificationBrowserDescription(userAgent: string): string {
+  if (!userAgent) {
+    return "Unknown browser and device";
+  }
+  const browser = /EdgiOS\//.test(userAgent)
+    ? "Microsoft Edge"
+    : /CriOS\//.test(userAgent)
+      ? "Google Chrome"
+      : /FxiOS\//.test(userAgent)
+        ? "Mozilla Firefox"
+        : /OPiOS\//.test(userAgent)
+          ? "Opera"
+          : /Version\/.+Safari\//.test(userAgent)
+            ? "Safari"
+            : /Edg\//.test(userAgent)
+              ? "Microsoft Edge"
+              : /Chrome\//.test(userAgent)
+                ? "Google Chrome"
+                : /Firefox\//.test(userAgent)
+                  ? "Mozilla Firefox"
+                  : "Browser";
+  const device = /iPhone/.test(userAgent)
+    ? "iPhone"
+    : /iPad/.test(userAgent)
+      ? "iPad"
+      : /Android/.test(userAgent)
+        ? (/Mobile/.test(userAgent) ? "Android phone" : "Android device")
+        : /Windows/.test(userAgent)
+          ? "Windows"
+          : /Macintosh|Mac OS X/.test(userAgent)
+            ? "Mac"
+            : /Linux/.test(userAgent)
+              ? "Linux"
+              : "unknown device";
+  return `${browser} on ${device}`;
 }
 
 function syncPlatformNotificationSubscriptionSearchPanel(form: HTMLFormElement): boolean {
@@ -11429,7 +11459,33 @@ function syncPlatformNotificationSubscriptionSearchPanel(form: HTMLFormElement):
       button.className = result.id === platformNotificationTestBrowserSubscriptionId
         ? "organization-notification-test__result organization-notification-test__result--selected"
         : "organization-notification-test__result";
-      button.textContent = formatPlatformNotificationSubscriptionSearchResult(result);
+      const owner = result.display_name || result.user_email || result.user_id || "Unlinked browser";
+      const app = getPlatformAppById(result.app_id);
+      const appLabel = app?.display_name || app?.app_key || result.app_id || "Unknown app";
+      button.append(
+        createElement("span", (heading) => {
+          heading.className = "organization-notification-test__result-heading";
+          heading.textContent = `${platformNotificationBrowserDescription(result.user_agent)}${result.is_preferred ? " · Favorite" : ""}`;
+        }),
+        createElement("span", (identity) => {
+          identity.textContent = `${owner} · ${appLabel}`;
+        }),
+        createElement("span", (state) => {
+          state.textContent = `${result.status || "unknown status"} · Permission ${result.permission || "unknown"} · ${result.last_seen_at ? `Last seen ${formatStamp(result.last_seen_at)}` : "Never seen"}`;
+        }),
+        createElement("span", (installation) => {
+          installation.className = "organization-notification-test__result-mono";
+          installation.textContent = `Installation ${result.browser_installation_id || "unknown"}`;
+        }),
+        createElement("span", (subscription) => {
+          subscription.className = "organization-notification-test__result-mono";
+          subscription.textContent = `Subscription ${result.id}`;
+        }),
+        createElement("span", (agent) => {
+          agent.className = "organization-notification-test__result-agent";
+          agent.textContent = result.user_agent ? `User agent: ${result.user_agent}` : "User agent unavailable";
+        }),
+      );
       button.addEventListener("click", () => {
         platformNotificationTestBrowserSubscriptionId = result.id;
         platformNotificationTestUserTarget = result.user_email || result.user_id || result.display_name;
@@ -11897,7 +11953,7 @@ function getPlatformNotificationTargetTypeLabel(targetType: PlatformNotification
     return "Browser subscription";
   }
   if (targetType === "user") {
-    return "Search browser records";
+    return "User's favorite device";
   }
   return "Email address";
 }
@@ -12164,6 +12220,22 @@ function createPlatformNotificationTestRecipient(
     };
   }
 
+  if (targetType === "user") {
+    const address = emailTarget.trim().toLocaleLowerCase();
+    if (!address) {
+      throw new Error("Enter the user's email address before sending the test.");
+    }
+    return {
+      type: "user",
+      address,
+      channels: ["browser_push"],
+      data: {
+        user_email: address,
+        notification_test_target_type: targetType,
+      },
+    };
+  }
+
   if (targetType !== "current_browser") {
     if (!subscriptionId) {
       throw new Error("Search for and select a browser subscription before sending the test.");
@@ -12417,7 +12489,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
                   ? platformNotificationTestBrowserSubscriptionId
                   : undefined,
                 target_user: platformNotificationTestTargetType === "user"
-                  ? platformNotificationTestUserTarget
+                  ? platformNotificationTestEmailTarget
                   : undefined,
               } : undefined,
             },
@@ -17011,7 +17083,8 @@ function createPlatformNotificationTestPanel(): HTMLElement {
   const canSubmit = Boolean(app) && !isBusy &&
     (
       (testProvider.channel === "browser_push" && platformNotificationTestTargetType === "current_browser" && Boolean(selectedTestTemplate)) ||
-      (testProvider.channel === "browser_push" && Boolean(platformNotificationTestBrowserSubscriptionId) && Boolean(selectedTestTemplate)) ||
+      (testProvider.channel === "browser_push" && platformNotificationTestTargetType === "browser_subscription" && Boolean(platformNotificationTestBrowserSubscriptionId) && Boolean(selectedTestTemplate)) ||
+      (testProvider.channel === "browser_push" && platformNotificationTestTargetType === "user" && Boolean(effectiveEmailTarget) && Boolean(selectedTestTemplate)) ||
       (testProvider.channel === "email" && Boolean(effectiveEmailTarget) && Boolean(selectedTestTemplate))
     );
   const targetLabel = getPlatformNotificationTestTargetLabel(app);
@@ -17063,7 +17136,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               <input name="current_subscription_id" type="text" readonly />
             </label>
             <label data-notification-target-email hidden>
-              Recipient email address
+              <span data-notification-target-email-label>Recipient email address</span>
               <input name="email_target" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="person@example.com" />
             </label>
           </div>
@@ -17170,6 +17243,10 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             return false;
           }
           if (currentProvider.channel === "email") {
+            const emailControl = form.elements.namedItem("email_target");
+            return emailControl instanceof HTMLInputElement && Boolean(emailControl.value.trim());
+          }
+          if (currentProvider.channel === "browser_push" && currentTargetType === "user") {
             const emailControl = form.elements.namedItem("email_target");
             return emailControl instanceof HTMLInputElement && Boolean(emailControl.value.trim());
           }
@@ -17328,14 +17405,18 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         const currentTargetField = form.querySelector<HTMLElement>("[data-notification-target-current]");
         const lookupTargetField = form.querySelector<HTMLElement>("[data-notification-target-lookup]");
         const emailTargetField = form.querySelector<HTMLElement>("[data-notification-target-email]");
+        const emailTargetLabel = form.querySelector<HTMLElement>("[data-notification-target-email-label]");
         const basicContentField = form.querySelector<HTMLElement>("[data-notification-basic-content]");
         const syncTargetFields = () => {
           const targetType = targetSelect instanceof HTMLSelectElement
             ? normalizePlatformNotificationTargetTypeForProvider(targetSelect.value, testProvider)
             : platformNotificationTestTargetType;
           if (currentTargetField) currentTargetField.hidden = targetType !== "current_browser";
-          if (lookupTargetField) lookupTargetField.hidden = testProvider.channel !== "browser_push" || targetType === "current_browser";
-          if (emailTargetField) emailTargetField.hidden = testProvider.channel !== "email";
+          if (lookupTargetField) lookupTargetField.hidden = testProvider.channel !== "browser_push" || targetType !== "browser_subscription";
+          if (emailTargetField) emailTargetField.hidden = testProvider.channel !== "email" && targetType !== "user";
+          if (emailTargetLabel) {
+            emailTargetLabel.textContent = targetType === "user" ? "User email address" : "Recipient email address";
+          }
           if (basicContentField) basicContentField.hidden = usesTemplateSelector;
         };
         syncTargetFields();
