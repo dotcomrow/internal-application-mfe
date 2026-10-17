@@ -18333,11 +18333,10 @@ async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> 
     return;
   }
   const user = readPlatformNotificationUserHint();
-  const identityField = user.user_id ? "user_id" : "email";
-  const identityValue = user.user_id || user.email;
-  if (!identityValue) {
+  const userEmail = user.email.trim().toLocaleLowerCase();
+  if (!userEmail) {
     preferenceBrowserSubscriptionsStatus = "error";
-    preferenceBrowserSubscriptionsMessage = "Sign in again so registered notification devices can be matched to your account.";
+    preferenceBrowserSubscriptionsMessage = "Sign in again so registered notification devices can be matched to your email address.";
     render();
     return;
   }
@@ -18349,8 +18348,8 @@ async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> 
       PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
       {
         body: {
-          query: identityValue,
-          field: identityField,
+          query: userEmail,
+          field: "email",
           statuses: ["active"],
           limit: 250,
           scan_limit: 500,
@@ -18358,9 +18357,8 @@ async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> 
       },
     );
     const normalized = normalizePlatformNotificationSubscriptionBrowseResponse(response).browser_subscriptions;
-    preferenceBrowserSubscriptions = normalized.filter((subscription) => user.user_id
-      ? subscription.user_id === user.user_id
-      : subscription.user_email.toLocaleLowerCase() === user.email.toLocaleLowerCase()
+    preferenceBrowserSubscriptions = normalized.filter(
+      (subscription) => subscription.user_email.trim().toLocaleLowerCase() === userEmail,
     );
     preferenceBrowserSubscriptionsStatus = "ready";
     preferenceBrowserSubscriptionsMessage = preferenceBrowserSubscriptions.length
@@ -18375,6 +18373,13 @@ async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> 
 
 async function setPreferredNotificationDevice(subscriptionId: string): Promise<void> {
   const user = readPlatformNotificationUserHint();
+  const userEmail = user.email.trim().toLocaleLowerCase();
+  if (!userEmail) {
+    preferenceBrowserSubscriptionsStatus = "error";
+    preferenceBrowserSubscriptionsMessage = "Sign in again so your favorite device can be matched to your email address.";
+    render();
+    return;
+  }
   preferenceBrowserSubscriptionsStatus = "loading";
   preferenceBrowserSubscriptionsMessage = "Saving favorite notification device...";
   render();
@@ -18382,7 +18387,7 @@ async function setPreferredNotificationDevice(subscriptionId: string): Promise<v
     await requestPlatformAction<unknown>(PLATFORM_NOTIFICATION_ACTIONS.setPreferredBrowserSubscription, {
       body: {
         browser_subscription_id: subscriptionId,
-        ...(user.user_id ? { user_id: user.user_id } : { user_email: user.email }),
+        user_email: userEmail,
       },
     });
     preferenceBrowserSubscriptionsStatus = "idle";
