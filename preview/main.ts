@@ -1156,7 +1156,9 @@ const PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER = "https://auth.suncoast.systems
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 const PLATFORM_APP_LIST_LIMIT = 500;
 const PLATFORM_OPERATION_LIST_LIMIT = 80;
+const PLATFORM_ORGANIZATION_STATUSES = ["active", "inactive", "archived"];
 const PLATFORM_REALMS: PlatformRealm[] = ["internal", "external"];
+const PLATFORM_CLOUD_PROVIDERS = ["cloudflare"];
 const PLATFORM_APP_STATUSES: PlatformAppStatus[] = ["draft", "active", "suspended", "archived"];
 const PLATFORM_DEPLOYMENT_STATUSES: PlatformDeploymentStatus[] = [
   "not_deployed",
@@ -17620,10 +17622,14 @@ function createPlatformOrganizationForm(activeOrganization: PlatformOrganization
       <div class="grid-two">
         <label>Organization key<input name="organization_key" required placeholder="suncoast" /></label>
         <label>Name<input name="name" required placeholder="Suncoast Systems" /></label>
-        <label>Status<input name="status" placeholder="active" /></label>
+        <label>Status<select name="status"></select></label>
         <label>Default domain<input name="default_domain" required placeholder="suncoast.systems" /></label>
-        <label>Default realm<select name="default_keycloak_realm"></select></label>
-        <label>Default cloud<input name="default_cloud_provider" required placeholder="cloudflare" /></label>
+        <label>
+          New app default realm
+          <select name="default_keycloak_realm"></select>
+          <small class="section-muted">Only preselects the realm when creating an app. The app realm remains editable.</small>
+        </label>
+        <label>Default cloud provider<select name="default_cloud_provider"></select></label>
       </div>
       <label>Description<textarea name="description" rows="2"></textarea></label>
       <label>Settings JSON<textarea name="settings_json" rows="8" spellcheck="false"></textarea></label>
@@ -17639,11 +17645,21 @@ function createPlatformOrganizationForm(activeOrganization: PlatformOrganization
       PLATFORM_REALMS,
       activeOrganization?.default_keycloak_realm ?? "external",
     );
+    fillPlatformSelect(
+      form,
+      "status",
+      PLATFORM_ORGANIZATION_STATUSES,
+      activeOrganization?.status ?? "active",
+    );
+    fillPlatformSelect(
+      form,
+      "default_cloud_provider",
+      PLATFORM_CLOUD_PROVIDERS,
+      activeOrganization?.default_cloud_provider ?? platformManagementConfig.defaultCloudProvider,
+    );
     setValue(form, "organization_key", activeOrganization?.organization_key ?? "suncoast");
     setValue(form, "name", activeOrganization?.name ?? "Suncoast Systems");
-    setValue(form, "status", activeOrganization?.status ?? "active");
     setValue(form, "default_domain", activeOrganization?.default_domain ?? platformManagementConfig.defaultDomain);
-    setValue(form, "default_cloud_provider", activeOrganization?.default_cloud_provider ?? platformManagementConfig.defaultCloudProvider);
     setValue(form, "description", activeOrganization?.description ?? "");
     setValue(form, "settings_json", formatJsonForForm(draftSettings));
 
