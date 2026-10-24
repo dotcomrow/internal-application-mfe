@@ -18335,7 +18335,7 @@ function createPlatformManagementPage(): HTMLElement {
       deriveValues(false, true);
 
       form.querySelector<HTMLButtonElement>("[data-derive]")?.addEventListener("click", () => {
-        deriveValues(true);
+        deriveValues(false);
       });
       form.querySelector<HTMLInputElement>("input[name='app_key']")?.addEventListener("blur", () => {
         if (!isEditingApp) {
