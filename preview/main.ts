@@ -12538,7 +12538,7 @@ function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
     app_key: appKey,
     display_name: appKey,
     status: "draft",
-    site_key: appKey,
+    site_key: realm,
     keycloak_realm: realm,
     cloud_provider: organization?.default_cloud_provider || platformManagementConfig.defaultCloudProvider,
     deployment_strategy: normalizePlatformDeploymentStrategy(
@@ -12648,7 +12648,8 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
   const organization = getSelectedPlatformOrganization();
   try {
     const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
-    const domain = getValue(form, "domain") || platformManagementConfig.defaultDomain;
+    const realm = normalizePlatformRealm(getValue(form, "keycloak_realm"));
+    const domain = organization?.default_domain || existing?.domain || platformManagementConfig.defaultDomain;
     const productionHostname =
       getValue(form, "production_hostname") ||
       formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
@@ -12662,9 +12663,10 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
       app_key: appKey,
       display_name: getValue(form, "display_name") || appKey,
       status: normalizePlatformAppStatus(getValue(form, "status")),
-      site_key: getValue(form, "site_key") || appKey,
-      keycloak_realm: normalizePlatformRealm(getValue(form, "keycloak_realm")),
-      cloud_provider: getValue(form, "cloud_provider") || platformManagementConfig.defaultCloudProvider,
+      site_key: realm,
+      keycloak_realm: realm,
+      cloud_provider:
+        organization?.default_cloud_provider || existing?.cloud_provider || platformManagementConfig.defaultCloudProvider,
       deployment_strategy: normalizePlatformDeploymentStrategy(
         getValue(form, "deployment_strategy"),
         platformManagementConfig.defaultDeploymentStrategy,
@@ -17973,7 +17975,7 @@ function createPlatformManagementPage(): HTMLElement {
           meta.className = "record-meta";
           meta.append(
             createElement("p", (p) => {
-              p.textContent = `App key: ${app.app_key} | Site key: ${app.site_key}`;
+              p.textContent = `App key: ${app.app_key} | Realm: ${app.keycloak_realm}`;
             }),
             createElement("p", (p) => {
               p.textContent = `Prod: ${app.production_url || "-"} | Preview: ${app.preview_url || "-"}`;
@@ -18115,7 +18117,6 @@ function createPlatformManagementPage(): HTMLElement {
           facts.className = "organization-app-detail__facts";
           facts.append(
             createPlatformAppFact("App ID", app.id),
-            createPlatformAppFact("Site key", app.site_key || "-"),
             createPlatformAppFact("Realm", app.keycloak_realm),
             createPlatformAppFact("Cloud provider", app.cloud_provider || "-"),
             createPlatformAppFact("Domain", app.domain || "-"),
@@ -18219,16 +18220,15 @@ function createPlatformManagementPage(): HTMLElement {
       form.innerHTML = `
         <div class="section-title-wrap">
           <h3>${isEditingApp ? "Edit application" : "Create application"}</h3>
-          <p class="section-muted">${isLockedForDeployment ? "This app is deploying. Changes are locked until the active operation finishes." : "Name and realm are the required shell-app inputs. Derived defaults can be edited before deploy."}</p>
+          <p class="section-muted">${isLockedForDeployment ? "This app is deploying. Changes are locked until the active operation finishes." : "Realm controls both the site boundary and Keycloak realm. Domain and cloud provider are inherited from the organization."}</p>
         </div>
         <div class="grid-two">
           <label>App name<input name="app_key" required placeholder="customer-portal" /></label>
           <label>Realm<select name="keycloak_realm"></select></label>
           <label>Display name<input name="display_name" placeholder="Customer Portal" /></label>
-          <label>Site key<input name="site_key" placeholder="customer-portal" /></label>
           <label>App status<select name="status"></select></label>
           <label>Deployment strategy<select name="deployment_strategy"></select></label>
-          <label>Domain<input name="domain" placeholder="suncoast.systems" /></label>
+          <label>Domain (from organization)<input name="domain" readonly /></label>
           <label>TFE project<input name="terraform_project" placeholder="Platform Apps" /></label>
           <label>Production hostname<input name="production_hostname" placeholder="customer-portal.suncoast.systems" /></label>
           <label>Preview hostname<input name="preview_hostname" placeholder="customer-portal-preview.suncoast.systems" /></label>
@@ -18261,8 +18261,7 @@ function createPlatformManagementPage(): HTMLElement {
 
       setValue(form, "app_key", activeApp.app_key === "app" && !isEditingApp ? "" : activeApp.app_key);
       setValue(form, "display_name", activeApp.display_name === "app" && !isEditingApp ? "" : activeApp.display_name);
-      setValue(form, "site_key", activeApp.site_key === "app" && !isEditingApp ? "" : activeApp.site_key);
-      setValue(form, "domain", activeApp.domain);
+      setValue(form, "domain", getSelectedPlatformOrganization()?.default_domain || activeApp.domain);
       setValue(form, "terraform_project", activeApp.terraform_project);
       setValue(form, "production_hostname", activeApp.production_hostname);
       setValue(form, "preview_hostname", activeApp.preview_hostname);
@@ -18300,7 +18299,6 @@ function createPlatformManagementPage(): HTMLElement {
         const previewUrl = previewHost ? `https://${previewHost}` : "";
         setValue(form, "app_key", appKey);
         if (!getValue(form, "display_name")) setValue(form, "display_name", appKey);
-        if (!getValue(form, "site_key")) setValue(form, "site_key", appKey);
         setValue(form, "production_hostname", prodHost);
         setValue(form, "preview_hostname", previewHost);
         setValue(form, "production_url", prodUrl);
