@@ -12543,7 +12543,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
 function getDefaultPlatformAppDraft(seedName = ""): PlatformApp {
   const organization = getSelectedPlatformOrganization();
   const appKey = normalizePlatformAppKey(seedName || "app");
-  const realm = organization?.default_keycloak_realm ?? "external";
+  const realm: PlatformRealm = "external";
   const domain = organization?.default_domain || platformManagementConfig.defaultDomain;
   const productionHostname = formatPlatformHostname(appKey, domain, getSelectedPlatformSettingsValue([
     ["deployment", "productionHostnamePattern"],
@@ -12642,7 +12642,6 @@ async function upsertPlatformOrganizationFromForm(form: HTMLFormElement): Promis
       status: getValue(form, "status") || "active",
       description: getValue(form, "description"),
       default_domain: getValue(form, "default_domain") || platformManagementConfig.defaultDomain,
-      default_keycloak_realm: normalizePlatformRealm(getValue(form, "default_keycloak_realm")),
       default_cloud_provider: getValue(form, "default_cloud_provider") || platformManagementConfig.defaultCloudProvider,
       settings_json: settings,
     };
@@ -17648,11 +17647,6 @@ function createPlatformOrganizationForm(activeOrganization: PlatformOrganization
         <label>Name<input name="name" required placeholder="Suncoast Systems" /></label>
         <label>Status<select name="status"></select></label>
         <label>Default domain<input name="default_domain" required placeholder="suncoast.systems" /></label>
-        <label>
-          New app default realm
-          <select name="default_keycloak_realm"></select>
-          <small class="section-muted">Only preselects the realm when creating an app. The app realm remains editable.</small>
-        </label>
         <label>Default cloud provider<select name="default_cloud_provider"></select></label>
       </div>
       <label>Description<textarea name="description" rows="2"></textarea></label>
@@ -17663,12 +17657,6 @@ function createPlatformOrganizationForm(activeOrganization: PlatformOrganization
       </div>
     `;
 
-    fillPlatformSelect(
-      form,
-      "default_keycloak_realm",
-      PLATFORM_REALMS,
-      activeOrganization?.default_keycloak_realm ?? "external",
-    );
     fillPlatformSelect(
       form,
       "status",
