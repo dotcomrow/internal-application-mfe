@@ -1,4 +1,8 @@
 import { buildEnvDefaults } from "./build-env";
+import {
+  contractModuleDefinition,
+  createContractModuleDefinition,
+} from "./contract-adapter";
 import { MODULE_KEY, MODULE_VERSION } from "./constants";
 import {
   createCmsModuleDefinition,
@@ -7,7 +11,7 @@ import {
   mount,
   resolveHostProps,
 } from "./host-adapter";
-import { moduleDefinition } from "./manifest";
+import { contractModuleManifest, moduleDefinition } from "./manifest";
 import { createModule, normalizeAsyncConfig, resolveChatProps } from "./operations-module";
 
 type MfeBuildInfo = {
@@ -22,10 +26,13 @@ type MfeBuildInfo = {
 type GlobalRegistryEntry = {
   moduleKey: string;
   createModule: typeof createModule;
+  createContractModuleDefinition: typeof createContractModuleDefinition;
+  contractModuleDefinition: typeof contractModuleDefinition;
   createCmsModuleDefinition: typeof createCmsModuleDefinition;
   cmsModuleDefinition: typeof cmsModuleDefinition;
   mount: typeof mount;
   moduleDefinition: typeof moduleDefinition;
+  contractModuleManifest: typeof contractModuleManifest;
   getStyles: typeof getStyles;
   resolveHostProps: typeof resolveHostProps;
   resolveChatProps: typeof resolveChatProps;
@@ -59,11 +66,14 @@ if (!globalScope.SuncoastMfeRegistry) {
 globalScope.SuncoastMfeRegistry[MODULE_KEY] = {
   moduleKey: MODULE_KEY,
   createModule,
+  createContractModuleDefinition,
+  contractModuleDefinition,
   createCmsModuleDefinition,
   cmsModuleDefinition,
   getStyles,
   mount,
   moduleDefinition,
+  contractModuleManifest,
   resolveHostProps,
   resolveChatProps,
   normalizeAsyncConfig,
@@ -95,9 +105,12 @@ if (typeof globalScope.__SUNCOAST_GET_MFE_BUILD_INFO__ !== "function") {
 export {
   MODULE_KEY,
   createModule,
+  createContractModuleDefinition,
+  contractModuleDefinition,
   createCmsModuleDefinition,
   cmsModuleDefinition,
   moduleDefinition,
+  contractModuleManifest,
   getStyles,
   mount,
   normalizeAsyncConfig,

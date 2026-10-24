@@ -9,6 +9,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -18,9 +21,13 @@ jobs:
         with:
           node-version: "20"
           cache: "npm"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@dotcomrow"
 
       - name: Install
         run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Typecheck
         run: npm run typecheck
@@ -36,5 +43,6 @@ jobs:
             dist/mfe-internal-operations.js
             dist/mfe-internal-operations.js.map
             dist/module.definition.json
+            dist/module.contract.json
             directus/cms-module.seed.json
             directus/cms-block-module.props.example.json

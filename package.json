@@ -2,16 +2,20 @@
   "name": "@suncoast/example-mfe",
   "version": "0.1.0",
   "private": true,
-  "description": "Example MFE package that follows the Suncoast module contract and builds to a single JS artifact.",
+  "description": "Internal operations MFE with legacy shell compatibility and @dotcomrow/shell-contract v1 integration.",
   "license": "UNLICENSED",
   "type": "module",
+  "dependencies": {
+    "@dotcomrow/shell-contract": "0.1.0"
+  },
   "scripts": {
     "clean": "rm -rf dist",
     "clean:dev": "rm -rf dev-dist",
     "typecheck": "tsc --noEmit",
+    "validate:contract": "node scripts/validate-contract.mjs",
     "build:bundle": "node scripts/build.mjs",
-    "build:definition": "mkdir -p dist && cp module.definition.json dist/module.definition.json",
-    "build": "npm run clean && npm run typecheck && npm run build:bundle && npm run build:definition",
+    "build:definition": "node scripts/build-definition.mjs",
+    "build": "npm run clean && npm run typecheck && npm run validate:contract && npm run build:bundle && npm run build:definition",
     "openobserve:sourcemaps:stage": "node scripts/stage-openobserve-sourcemaps.mjs",
     "openobserve:sourcemaps:upload": "node scripts/upload-openobserve-sourcemaps.mjs",
     "dev": "npm run clean:dev && node scripts/dev.mjs",

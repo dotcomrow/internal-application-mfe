@@ -1,6 +1,16 @@
-export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
-export type JsonObject = { [key: string]: JsonValue };
+import type { JsonValue, ShellRuntimeV1 } from "@dotcomrow/shell-contract";
+
+export type {
+  ContractError,
+  ContractResult,
+  JsonObject,
+  JsonPrimitive,
+  JsonValue,
+  ModuleDefinitionV1,
+  ModuleInstance,
+  ModuleManifestV1,
+  ShellRuntimeV1,
+} from "@dotcomrow/shell-contract";
 
 export type AsyncMode =
   | "none"
@@ -58,6 +68,8 @@ export type ModuleContext = {
   props: Record<string, unknown>;
   async: ModuleAsyncConfig;
   signal?: AbortSignal;
+  /** Contract-v1 runtime. Legacy globals remain available during the compatibility window. */
+  contractRuntime?: ShellRuntimeV1;
   environment: {
     cacheKey?: string;
     contentHash?: string;
@@ -90,6 +102,7 @@ export interface ModuleRuntime {
 
 export type ModuleFactory = (ctx: ModuleContext) => ModuleRuntime;
 
+/** @deprecated Compatibility surface for shells predating @dotcomrow/shell-contract. */
 export type CmsModuleProps = Record<string, unknown>;
 
 export type CmsModuleStyleSpec = {
@@ -99,11 +112,13 @@ export type CmsModuleStyleSpec = {
   media?: string;
 };
 
+/** @deprecated Compatibility surface for shells predating @dotcomrow/shell-contract. */
 export type CmsModuleMountContext = {
   element: HTMLElement;
   moduleKey: string;
   props: CmsModuleProps;
   signal: AbortSignal;
+  contractRuntime?: ShellRuntimeV1;
   environment: {
     cacheKey?: string;
     contentHash?: string;
@@ -116,6 +131,7 @@ export type CmsModuleMountContext = {
   };
 };
 
+/** @deprecated Use ModuleDefinitionV1 from @dotcomrow/shell-contract. */
 export type CmsModuleDefinition = {
   moduleKey: string;
   version: string;

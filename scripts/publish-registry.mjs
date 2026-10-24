@@ -61,6 +61,7 @@ async function withGhaOutput(outputs) {
 async function main() {
   const moduleSeed = JSON.parse(await fs.readFile("directus/cms-module.seed.json", "utf8"));
   const moduleDefinition = JSON.parse(await fs.readFile("module.definition.json", "utf8"));
+  const contractManifest = JSON.parse(await fs.readFile("dist/module.contract.json", "utf8"));
   const bundleBytes = await fs.readFile(bundlePath);
 
   const moduleKey = ensureRequired(
@@ -68,6 +69,13 @@ async function main() {
     "module_seed.module_key",
   );
   const moduleVersion = resolveModuleVersion();
+  const publishedContractManifest = {
+    ...contractManifest,
+    identity: {
+      ...contractManifest.identity,
+      version: moduleVersion,
+    },
+  };
 
   const releaseTag = asString(process.env.MFE_RELEASE_TAG || process.env.GITHUB_REF_NAME);
   const releaseSha = asString(process.env.MFE_RELEASE_SHA || process.env.GITHUB_SHA);
@@ -90,6 +98,7 @@ async function main() {
       size_bytes: bundleBytes.byteLength,
     },
     definition: moduleDefinition,
+    contract_manifest: publishedContractManifest,
     seed: moduleSeed,
   };
 

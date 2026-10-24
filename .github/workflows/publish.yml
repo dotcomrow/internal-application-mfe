@@ -32,6 +32,7 @@ jobs:
       source_map_version: ${{ steps.meta.outputs.source_map_version }}
     permissions:
       contents: write
+      packages: read
     env:
       MFE_BUILD_MODE: ${{ inputs.build_mode || 'production' }}
     steps:
@@ -43,9 +44,13 @@ jobs:
         with:
           node-version: "20"
           cache: "npm"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@dotcomrow"
 
       - name: Install
         run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
 
       - name: Resolve Publish Metadata
         id: meta
@@ -89,6 +94,7 @@ jobs:
           path: |
             dist/mfe-internal-operations.js
             dist/module.definition.json
+            dist/module.contract.json
             dist/module.publish.json
             dist/openobserve-sourcemaps/metadata.json
             dist/openobserve-sourcemaps/sourcemaps.zip
@@ -105,6 +111,7 @@ jobs:
           files: |
             dist/mfe-internal-operations.js
             dist/module.definition.json
+            dist/module.contract.json
             dist/module.publish.json
             directus/cms-module.seed.json
             directus/cms-block-module.props.example.json
@@ -115,7 +122,9 @@ jobs:
     runs-on: self-hosted
     permissions:
       contents: read
+      packages: read
     env:
+      NODE_AUTH_TOKEN: ${{ github.token }}
       MODULE_REGISTRY_SERVICE_URL_PROD: ${{ vars.MODULE_REGISTRY_SERVICE_URL_PROD || secrets.MODULE_REGISTRY_SERVICE_URL_PROD }}
       MODULE_REGISTRY_SERVICE_URL: ${{ vars.MODULE_REGISTRY_SERVICE_URL || secrets.MODULE_REGISTRY_SERVICE_URL }}
       MODULE_REGISTRY_SERVICE_URL_PREVIEW: ${{ vars.MODULE_REGISTRY_SERVICE_URL_PREVIEW || secrets.MODULE_REGISTRY_SERVICE_URL_PREVIEW }}
@@ -132,6 +141,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version: "20"
+          cache: "npm"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@dotcomrow"
 
       - name: Preflight Runner Tooling
         shell: bash
@@ -187,6 +204,7 @@ jobs:
           set -euo pipefail
           REQUIRED_FILES=(
             "dist/mfe-internal-operations.js"
+            "dist/module.contract.json"
             "dist/module.publish.json"
             "dist/openobserve-sourcemaps/sourcemaps.zip"
             "scripts/notify-catalog-service.mjs"

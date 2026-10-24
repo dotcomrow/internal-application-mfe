@@ -62,6 +62,7 @@ export function createCmsModuleDefinition(moduleKey = MODULE_KEY): CmsModuleDefi
         props: normalizedProps,
         async: asyncConfig,
         signal: context.signal,
+        contractRuntime: context.contractRuntime,
         environment: context.environment,
         emit: (event) => {
           context.element.dispatchEvent(

@@ -409,7 +409,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
         return;
       }
       unmountInternal();
-      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps());
+      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
     },
     update(input) {
       if (input?.props) {
@@ -422,7 +422,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
         return;
       }
       unmountInternal();
-      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps());
+      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
     },
     unmount() {
       unmountInternal();
@@ -437,7 +437,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
       if (!mountRoot) {
         return;
       }
-      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps());
+      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
     },
     async handleCommand() {
       return { ok: false, error: "Commands are not supported in this module runtime." };

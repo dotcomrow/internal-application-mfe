@@ -1,9 +1,9 @@
-# Example MFE (Suncoast Contract)
+# Internal Operations MFE
 
-Example micro-frontend package that:
+Internal application micro-frontend package that:
 
-- follows the Suncoast UI module contract (`module.definition.json`)
-- includes a host adapter for the current shell `CmsModuleDefinition` contract
+- implements `@dotcomrow/shell-contract` v1 (`module.contract.json`)
+- retains the current `CmsModuleDefinition` adapter and `module.definition.json` for compatibility
 - builds to a single browser JS file (`dist/mfe-internal-operations.js`)
 - provides Directus seed data for `cms_modules`
 - demonstrates GraphQL async communication:
@@ -32,6 +32,26 @@ Build output:
 - `dist/mfe-internal-operations.js` (single-file bundle)
 - `dist/mfe-internal-operations.js.map`
 - `dist/module.definition.json`
+- `dist/module.contract.json`
+
+## Shell Contract Integration
+
+The bundle exposes both integration surfaces during the migration:
+
+- Preferred contract-v1 export: `contractModuleDefinition`
+- Contract-v1 factory: `createContractModuleDefinition()`
+- Contract-v1 manifest: `contractModuleManifest`
+- Existing compatibility export: `createCmsModuleDefinition()`
+- Existing global registry: `globalThis.SuncoastMfeRegistry["mfe-internal-operations"]`
+
+The contract adapter passes the host-owned `ShellRuntimeV1` into the existing module runtime as `contractRuntime`, bridges module events to the contract event service, provides contract lifecycle and health methods, and does not place bearer tokens in the contract context. Existing shell mounting, Directus definitions, props, and globals remain available while individual features migrate to host services.
+
+GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
+
+```bash
+npm login --scope=@dotcomrow --auth-type=legacy --registry=https://npm.pkg.github.com
+npm ci
+```
 
 ## GraphQL Runtime Configuration
 
@@ -228,9 +248,9 @@ Module registry service endpoint called by workflow:
 
 ## Important Runtime Note
 
-This repo provides the MFE contract + bundle. Your shell runtime must include or load this module definition at runtime.
+This repo provides the MFE contract manifests and bundle. A contract-v1 shell should load `module.contract.json` and resolve `contractModuleDefinition` from the bundle.
 
-If your shell currently only mounts modules from an internal registry, wire this module using the exported host adapter:
+If the shell still mounts modules through the current internal registry, continue using the compatibility adapter:
 
 - export: `createCmsModuleDefinition()`
 
@@ -243,7 +263,8 @@ The bundle also self-registers at:
 - `npm run clean` - remove `dist`
 - `npm run clean:dev` - remove `dev-dist`
 - `npm run typecheck` - TS type check
-- `npm run build` - compile single JS + copy module definition
+- `npm run validate:contract` - validate the contract-v1 manifest and its legacy identity mapping
+- `npm run build` - compile the single JS bundle and copy both module manifests
 - `npm run dev` - local preview server with live rebuild + preview harness
 - `npm run publish:registry` - generate local publish manifest from built artifacts
 - `npm run notify:catalog` - upload built bundle + publish manifest to module registry API

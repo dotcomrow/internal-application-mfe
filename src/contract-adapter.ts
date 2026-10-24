@@ -1,0 +1,174 @@
+import {
+  contractFailure,
+  contractSuccess,
+} from "@dotcomrow/shell-contract";
+import type {
+  ContractResult,
+  JsonObject,
+  JsonValue,
+  ModuleCommand,
+  ModuleDefinitionV1,
+  ModuleInstance,
+  ModuleManifestV1,
+  ShellRuntimeV1,
+} from "@dotcomrow/shell-contract";
+import { buildEnvDefaults } from "./build-env";
+import { MODULE_KEY, MODULE_VERSION } from "./constants";
+import type { ModuleAsyncConfig, ModuleContext, ModuleRuntime } from "./contracts";
+import { contractModuleManifest } from "./manifest";
+import { createModule, normalizeAsyncConfig, resolveChatProps } from "./operations-module";
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function eventId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${MODULE_KEY}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+}
+
+function resolvedManifest(): ModuleManifestV1 {
+  return {
+    ...contractModuleManifest,
+    identity: {
+      ...contractModuleManifest.identity,
+      version: buildEnvDefaults.moduleVersion || MODULE_VERSION,
+      buildId:
+        buildEnvDefaults.buildVersion
+        || buildEnvDefaults.buildCommit
+        || MODULE_VERSION,
+    },
+  };
+}
+
+function reportEventFailure(runtime: ShellRuntimeV1, eventType: string, result: ContractResult<void>): void {
+  if (result.ok) return;
+  runtime.services.telemetry.error(result.error, {
+    moduleKey: MODULE_KEY,
+    eventType,
+  });
+}
+
+function createLegacyRuntime(
+  runtime: ShellRuntimeV1,
+  props: JsonObject,
+  element: HTMLElement,
+): ModuleRuntime {
+  const normalizedProps = resolveChatProps(props, normalizeAsyncConfig(props.async));
+  const context: ModuleContext = {
+    moduleKey: runtime.module.moduleKey || MODULE_KEY,
+    instanceId: runtime.module.instanceId,
+    hostElement: element,
+    props: {
+      ...asRecord(props),
+      ...normalizedProps,
+      async: normalizedProps.async,
+    },
+    async: normalizedProps.async as ModuleAsyncConfig,
+    signal: runtime.signal,
+    contractRuntime: runtime,
+    environment: {
+      cacheKey: [
+        runtime.app.appId,
+        runtime.app.siteKey,
+        runtime.app.releaseChannel,
+        runtime.app.slug,
+        runtime.module.moduleKey,
+        runtime.module.instanceId,
+      ].join(":"),
+      source: "@dotcomrow/shell-contract:v1",
+    },
+    emit: (event) => {
+      void runtime.services.events.publish({
+        id: eventId(),
+        type: event.type,
+        version: "1.0.0",
+        source: event.sourceModuleKey || MODULE_KEY,
+        timestamp: event.timestamp,
+        payload: event.payload,
+      }).then((result) => reportEventFailure(runtime, event.type, result));
+    },
+  };
+  return createModule(context);
+}
+
+function commandFailure(message: string): ContractResult<JsonValue | void> {
+  return contractFailure({
+    code: "INVALID_INPUT",
+    message,
+    retryable: false,
+  });
+}
+
+export function createContractModuleDefinition(): ModuleDefinitionV1 {
+  return {
+    manifest: resolvedManifest(),
+    create({ runtime, props }): ModuleInstance {
+      let currentProps = props;
+      let legacyRuntime: ModuleRuntime | null = null;
+      let abortListener: (() => void) | null = null;
+
+      const unmount = async () => {
+        if (abortListener) {
+          runtime.signal.removeEventListener("abort", abortListener);
+          abortListener = null;
+        }
+        if (legacyRuntime) {
+          await legacyRuntime.unmount();
+          legacyRuntime = null;
+        }
+      };
+
+      return {
+        async mount({ element }) {
+          await unmount();
+          legacyRuntime = createLegacyRuntime(runtime, currentProps, element);
+          await legacyRuntime.init?.({ props: asRecord(currentProps) });
+          await legacyRuntime.mount({ element });
+          abortListener = () => void unmount();
+          runtime.signal.addEventListener("abort", abortListener, { once: true });
+        },
+        async update(nextProps) {
+          currentProps = nextProps;
+          await legacyRuntime?.update?.({ props: asRecord(nextProps) });
+        },
+        async handleCommand(command: ModuleCommand) {
+          if (!legacyRuntime?.handleCommand) {
+            return commandFailure(`Unsupported command: ${command.name}`);
+          }
+          const result = await legacyRuntime.handleCommand({
+            name: command.name,
+            payload: command.payload,
+          });
+          if (!result) return contractSuccess(undefined);
+          if (!result.ok) return commandFailure(result.error || `Command failed: ${command.name}`);
+          return contractSuccess(result.data);
+        },
+        async suspend(reason) {
+          await legacyRuntime?.suspend?.(reason);
+        },
+        async resume() {
+          await legacyRuntime?.resume?.();
+        },
+        health() {
+          return {
+            status: legacyRuntime ? "healthy" : "degraded",
+            message: legacyRuntime ? "Internal operations module is mounted." : "Internal operations module is not mounted.",
+            details: {
+              contract: "@dotcomrow/shell-contract",
+              contractVersion: runtime.contract.version,
+              migrationMode: "dual-stack",
+            },
+          };
+        },
+        unmount,
+      };
+    },
+  };
+}
+
+export const contractModuleDefinition = createContractModuleDefinition();

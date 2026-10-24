@@ -1,0 +1,158 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.1.0/packages/shell-contract/schemas/module-manifest.schema.json",
+  "kind": "suncoast.module",
+  "manifestVersion": "1.0",
+  "contract": {
+    "name": "@dotcomrow/shell-contract",
+    "supported": {
+      "minimum": "1.0.0",
+      "maximumExclusive": "2.0.0"
+    }
+  },
+  "identity": {
+    "moduleKey": "mfe-internal-operations",
+    "displayName": "Internal Operations MFE",
+    "description": "Internal administration application for platform status, modules, authentication applications, deployments, billing, notifications, and preferences.",
+    "version": "0.1.0",
+    "buildId": "resolved-at-build",
+    "provider": "mfe"
+  },
+  "execution": {
+    "mode": "inline",
+    "entry": "./mfe-internal-operations.js",
+    "exportName": "contractModuleDefinition",
+    "preload": "visible"
+  },
+  "capabilities": [
+    {
+      "name": "auth",
+      "level": "required",
+      "reason": "Authenticates internal administrators and authorizes protected platform operations.",
+      "configuration": {
+        "exposesTokens": false,
+        "legacyGlobalFallback": true
+      }
+    },
+    {
+      "name": "http",
+      "level": "required",
+      "reason": "Calls named module-registry, auth-gateway, VM-statistics, deployment, and notification targets.",
+      "configuration": {
+        "targets": [
+          "module-registry",
+          "auth-gateway",
+          "vm-statistics",
+          "platform-deploy",
+          "platform-notifications"
+        ],
+        "legacyDirectFetchFallback": true
+      }
+    },
+    {
+      "name": "graphql",
+      "level": "required",
+      "reason": "Queries and mutates platform-management, billing, runtime-status, and notification data.",
+      "configuration": {
+        "targets": [
+          "platform-graphql"
+        ],
+        "legacyDirectFetchFallback": true
+      }
+    },
+    {
+      "name": "storage",
+      "level": "required",
+      "reason": "Persists versioned application configuration and user preferences.",
+      "configuration": {
+        "namespaces": [
+          "user-preferences",
+          "view-state"
+        ],
+        "sensitivity": "private",
+        "legacyLocalStorageFallback": true
+      }
+    },
+    {
+      "name": "device",
+      "level": "optional",
+      "reason": "Adapts navigation and layout for touch, phone, tablet, and desktop displays."
+    },
+    {
+      "name": "events",
+      "level": "optional",
+      "reason": "Publishes versioned lifecycle and interaction events to the host."
+    },
+    {
+      "name": "navigation",
+      "level": "optional",
+      "reason": "Coordinates titles, back behavior, preferences routes, and dirty-state update blocking."
+    },
+    {
+      "name": "network",
+      "level": "optional",
+      "reason": "Renders deliberate degraded states as connectivity changes."
+    },
+    {
+      "name": "notifications",
+      "level": "optional",
+      "reason": "Registers browser push and manages notification device preferences through the shell-owned service worker.",
+      "configuration": {
+        "serviceWorkerOwner": "shell"
+      }
+    },
+    {
+      "name": "telemetry",
+      "level": "optional",
+      "reason": "Records redacted module lifecycle and operation diagnostics."
+    },
+    {
+      "name": "updates",
+      "level": "optional",
+      "reason": "Defers shell activation while administrative work is dirty or in progress."
+    }
+  ],
+  "io": {
+    "propsSchema": {
+      "uri": "./module.definition.json#/io/props_schema"
+    },
+    "eventsOut": [],
+    "commandsIn": []
+  },
+  "offline": {
+    "availableOffline": false,
+    "fallback": "read-only",
+    "cache": {
+      "classification": "sensitive",
+      "strategy": "network-only",
+      "maxAgeSeconds": 0
+    },
+    "mutations": {
+      "allowed": true,
+      "safety": "destructive",
+      "conflictPolicy": "reject",
+      "requiresForeground": true,
+      "requiresConfirmation": true
+    }
+  },
+  "security": {
+    "trust": "first-party",
+    "handlesSensitiveData": true
+  },
+  "lifecycle": {
+    "supportsUpdate": true,
+    "supportsSuspend": true,
+    "supportsHydration": false,
+    "unmountTimeoutMs": 5000
+  },
+  "observability": {
+    "namespace": "mfe.internal.operations",
+    "exposesHealth": true
+  },
+  "metadata": {
+    "bundleGlobal": "InternalOperationsMfeBundle",
+    "legacyDefinition": "module.definition.json",
+    "migrationMode": "dual-stack",
+    "legacyGlobalsRequired": true,
+    "preferredIntegration": "contractModuleDefinition"
+  }
+}

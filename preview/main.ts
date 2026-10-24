@@ -2,6 +2,7 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+import type { ShellRuntimeV1 } from "@dotcomrow/shell-contract";
 
 type ViewId =
   | "overview"
@@ -23293,6 +23294,7 @@ function render(): void {
 export function mountInternalOperationsMfe(
   host: HTMLElement,
   rawProps?: MfeManagerProps | Record<string, unknown> | null,
+  contractRuntime?: ShellRuntimeV1,
 ): InternalOperationsAppHandle {
   if (!(host instanceof HTMLElement)) {
     throw new Error("Invalid mount host");
@@ -23314,6 +23316,12 @@ export function mountInternalOperationsMfe(
   appRoot.style.padding = "0";
   installInteractionScrollCapture();
 
+  contractRuntime?.services.telemetry.event("mfe.internal.operations.mounted", {
+    moduleKey: contractRuntime.module.moduleKey,
+    instanceId: contractRuntime.module.instanceId,
+    contractVersion: contractRuntime.contract.version,
+  });
+
   if (typeof window !== "undefined" && !runtimeProfileListener) {
     runtimeProfileListener = handleRuntimeDeviceProfileEvent;
     window.addEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
@@ -23333,6 +23341,10 @@ export function mountInternalOperationsMfe(
   maybeLoadDataForActiveView(state.activeView);
   return {
     unmount() {
+      contractRuntime?.services.telemetry.event("mfe.internal.operations.unmounted", {
+        moduleKey: contractRuntime.module.moduleKey,
+        instanceId: contractRuntime.module.instanceId,
+      });
       if (mfeSearchDebounceHandle !== null) {
         window.clearTimeout(mfeSearchDebounceHandle);
         mfeSearchDebounceHandle = null;
