@@ -10238,6 +10238,30 @@ function formatPlatformHostname(appKey: string, domain: string, pattern: string)
     .trim();
 }
 
+function formatPlatformSubdomainHostname(subdomain: string, domain: string): string {
+  const normalizedSubdomain = normalizePlatformAppKey(subdomain);
+  const normalizedDomain = domain.replace(/^https?:\/\//i, "").replace(/\/+$/, "").trim() || DEFAULT_PLATFORM_DOMAIN;
+  return `${normalizedSubdomain}.${normalizedDomain}`;
+}
+
+function getPlatformHostnameSubdomain(hostname: string, domain: string, fallback: string): string {
+  const normalizedDomain = domain.replace(/^https?:\/\//i, "").replace(/\/+$/, "").trim() || DEFAULT_PLATFORM_DOMAIN;
+  const normalizedHostname = hostname
+    .replace(/^https?:\/\//i, "")
+    .split("/")[0]
+    .replace(/\/+$/, "")
+    .trim()
+    .toLowerCase();
+  const suffix = `.${normalizedDomain.toLowerCase()}`;
+  if (normalizedHostname.endsWith(suffix)) {
+    const subdomain = normalizedHostname.slice(0, -suffix.length);
+    if (subdomain) {
+      return normalizePlatformAppKey(subdomain);
+    }
+  }
+  return normalizePlatformAppKey(fallback);
+}
+
 function buildPlatformCacheRefreshUrl(baseUrl: string): string {
   const normalized = baseUrl.trim().replace(/\/+$/, "");
   return normalized ? `${normalized}/api/cache/refresh?mode=refresh` : "";
@@ -12650,14 +12674,12 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
     const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
     const realm = normalizePlatformRealm(getValue(form, "keycloak_realm"));
     const domain = organization?.default_domain || existing?.domain || platformManagementConfig.defaultDomain;
-    const productionHostname =
-      getValue(form, "production_hostname") ||
-      formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
-    const previewHostname =
-      getValue(form, "preview_hostname") ||
-      formatPlatformHostname(appKey, domain, platformManagementConfig.previewHostnamePattern);
-    const productionUrl = getValue(form, "production_url") || (productionHostname ? `https://${productionHostname}` : "");
-    const previewUrl = getValue(form, "preview_url") || (previewHostname ? `https://${previewHostname}` : "");
+    const productionSubdomain = normalizePlatformAppKey(getValue(form, "production_subdomain") || appKey);
+    const previewSubdomain = normalizePlatformAppKey(getValue(form, "preview_subdomain") || `${appKey}-preview`);
+    const productionHostname = formatPlatformSubdomainHostname(productionSubdomain, domain);
+    const previewHostname = formatPlatformSubdomainHostname(previewSubdomain, domain);
+    const productionUrl = `https://${productionHostname}`;
+    const previewUrl = `https://${previewHostname}`;
     const payload = stripEmptyPlatformValues({
       organization_id: organization?.id ?? existing?.organization_id ?? null,
       app_key: appKey,
@@ -12678,8 +12700,8 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
       production_url: productionUrl,
       preview_url: previewUrl,
       cache_refresh_enabled: parseBooleanInput(getValue(form, "cache_refresh_enabled")),
-      production_cache_refresh_url: getValue(form, "production_cache_refresh_url") || buildPlatformCacheRefreshUrl(productionUrl),
-      preview_cache_refresh_url: getValue(form, "preview_cache_refresh_url") || buildPlatformCacheRefreshUrl(previewUrl),
+      production_cache_refresh_url: buildPlatformCacheRefreshUrl(productionUrl),
+      preview_cache_refresh_url: buildPlatformCacheRefreshUrl(previewUrl),
       app_auth_slug_production: getValue(form, "app_auth_slug_production") || appKey,
       app_auth_slug_preview: getValue(form, "app_auth_slug_preview") || `${appKey}-preview`,
       terraform_workspace_production: getValue(form, "terraform_workspace_production") || appKey,
@@ -18230,10 +18252,12 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Deployment strategy<select name="deployment_strategy"></select></label>
           <label>Domain (from organization)<input name="domain" readonly /></label>
           <label>TFE project<input name="terraform_project" placeholder="Platform Apps" /></label>
-          <label>Production hostname<input name="production_hostname" placeholder="customer-portal.suncoast.systems" /></label>
-          <label>Preview hostname<input name="preview_hostname" placeholder="customer-portal-preview.suncoast.systems" /></label>
-          <label>Production URL<input name="production_url" placeholder="https://customer-portal.suncoast.systems" /></label>
-          <label>Preview URL<input name="preview_url" placeholder="https://customer-portal-preview.suncoast.systems" /></label>
+          <label>Production subdomain<input name="production_subdomain" placeholder="customer-portal" /></label>
+          <label>Preview subdomain<input name="preview_subdomain" placeholder="customer-portal-preview" /></label>
+          <label>Production hostname<input name="production_hostname" readonly /></label>
+          <label>Preview hostname<input name="preview_hostname" readonly /></label>
+          <label>Production URL<input name="production_url" readonly /></label>
+          <label>Preview URL<input name="preview_url" readonly /></label>
           <label>Prod auth app slug<input name="app_auth_slug_production" placeholder="customer-portal" /></label>
           <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
           <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
@@ -18243,8 +18267,8 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Pinned commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
           <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
         </div>
-        <label>Production cache refresh URL<input name="production_cache_refresh_url" placeholder="https://app.example/api/cache/refresh?mode=refresh" /></label>
-        <label>Preview cache refresh URL<input name="preview_cache_refresh_url" placeholder="https://app-preview.example/api/cache/refresh?mode=refresh" /></label>
+        <label>Production cache refresh URL<input name="production_cache_refresh_url" readonly /></label>
+        <label>Preview cache refresh URL<input name="preview_cache_refresh_url" readonly /></label>
         <label>App config JSON<textarea name="config_json" rows="5" spellcheck="false"></textarea></label>
         <div class="inline-actions form-actions">
           <button type="submit">${isEditingApp ? "Save and update app" : "Create and deploy app"}</button>
@@ -18261,12 +18285,11 @@ function createPlatformManagementPage(): HTMLElement {
 
       setValue(form, "app_key", activeApp.app_key === "app" && !isEditingApp ? "" : activeApp.app_key);
       setValue(form, "display_name", activeApp.display_name === "app" && !isEditingApp ? "" : activeApp.display_name);
-      setValue(form, "domain", getSelectedPlatformOrganization()?.default_domain || activeApp.domain);
+      const organizationDomain = getSelectedPlatformOrganization()?.default_domain || activeApp.domain || platformManagementConfig.defaultDomain;
+      setValue(form, "domain", organizationDomain);
       setValue(form, "terraform_project", activeApp.terraform_project);
-      setValue(form, "production_hostname", activeApp.production_hostname);
-      setValue(form, "preview_hostname", activeApp.preview_hostname);
-      setValue(form, "production_url", activeApp.production_url);
-      setValue(form, "preview_url", activeApp.preview_url);
+      setValue(form, "production_subdomain", getPlatformHostnameSubdomain(activeApp.production_hostname, organizationDomain, activeApp.app_key));
+      setValue(form, "preview_subdomain", getPlatformHostnameSubdomain(activeApp.preview_hostname, organizationDomain, `${activeApp.app_key}-preview`));
       setValue(form, "app_auth_slug_production", activeApp.app_auth_slug_production);
       setValue(form, "app_auth_slug_preview", activeApp.app_auth_slug_preview);
       setValue(form, "terraform_workspace_production", activeApp.terraform_workspace_production);
@@ -18274,8 +18297,6 @@ function createPlatformManagementPage(): HTMLElement {
       setValue(form, "template_source_repo", activeApp.template_source_repo);
       setValue(form, "template_ref", activeApp.template_ref);
       setValue(form, "template_commit_sha", activeApp.template_commit_sha);
-      setValue(form, "production_cache_refresh_url", activeApp.production_cache_refresh_url);
-      setValue(form, "preview_cache_refresh_url", activeApp.preview_cache_refresh_url);
       setValue(form, "config_json", formatJsonForForm(activeApp.config_json));
 
       if (isLockedForDeployment) {
@@ -18287,18 +18308,30 @@ function createPlatformManagementPage(): HTMLElement {
         form.querySelector<HTMLButtonElement>("[data-derive]")?.setAttribute("disabled", "true");
       }
 
-      const deriveValues = () => {
-        if (isLockedForDeployment) {
+      const deriveValues = (resetSubdomains = false, initialize = false) => {
+        if (isLockedForDeployment && !initialize) {
           return;
         }
         const appKey = normalizePlatformAppKey(getValue(form, "app_key"));
         const domain = getValue(form, "domain") || platformManagementConfig.defaultDomain;
-        const prodHost = formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
-        const previewHost = formatPlatformHostname(appKey, domain, platformManagementConfig.previewHostnamePattern);
-        const prodUrl = prodHost ? `https://${prodHost}` : "";
-        const previewUrl = previewHost ? `https://${previewHost}` : "";
+        const defaultProdHost = formatPlatformHostname(appKey, domain, platformManagementConfig.productionHostnamePattern);
+        const defaultPreviewHost = formatPlatformHostname(appKey, domain, platformManagementConfig.previewHostnamePattern);
+        const defaultProductionSubdomain = getPlatformHostnameSubdomain(defaultProdHost, domain, appKey);
+        const defaultPreviewSubdomain = getPlatformHostnameSubdomain(defaultPreviewHost, domain, `${appKey}-preview`);
+        const productionSubdomain = normalizePlatformAppKey(
+          resetSubdomains ? defaultProductionSubdomain : getValue(form, "production_subdomain") || defaultProductionSubdomain,
+        );
+        const previewSubdomain = normalizePlatformAppKey(
+          resetSubdomains ? defaultPreviewSubdomain : getValue(form, "preview_subdomain") || defaultPreviewSubdomain,
+        );
+        const prodHost = formatPlatformSubdomainHostname(productionSubdomain, domain);
+        const previewHost = formatPlatformSubdomainHostname(previewSubdomain, domain);
+        const prodUrl = `https://${prodHost}`;
+        const previewUrl = `https://${previewHost}`;
         setValue(form, "app_key", appKey);
         if (!getValue(form, "display_name")) setValue(form, "display_name", appKey);
+        setValue(form, "production_subdomain", productionSubdomain);
+        setValue(form, "preview_subdomain", previewSubdomain);
         setValue(form, "production_hostname", prodHost);
         setValue(form, "preview_hostname", previewHost);
         setValue(form, "production_url", prodUrl);
@@ -18311,13 +18344,21 @@ function createPlatformManagementPage(): HTMLElement {
         setValue(form, "preview_cache_refresh_url", buildPlatformCacheRefreshUrl(previewUrl));
       };
 
+      deriveValues(false, true);
+
       form.querySelector<HTMLButtonElement>("[data-derive]")?.addEventListener("click", () => {
-        deriveValues();
+        deriveValues(true);
       });
       form.querySelector<HTMLInputElement>("input[name='app_key']")?.addEventListener("blur", () => {
         if (!isEditingApp) {
-          deriveValues();
+          deriveValues(true);
         }
+      });
+      form.querySelector<HTMLInputElement>("input[name='production_subdomain']")?.addEventListener("blur", () => {
+        deriveValues(false);
+      });
+      form.querySelector<HTMLInputElement>("input[name='preview_subdomain']")?.addEventListener("blur", () => {
+        deriveValues(false);
       });
       form.querySelector<HTMLButtonElement>("[data-clear]")?.addEventListener("click", () => {
         editingPlatformAppId = null;
