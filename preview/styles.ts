@@ -2640,6 +2640,23 @@ button:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 0.78rem;
 }
+.organization-app-form__readonly {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  color: var(--app-text);
+  font-size: 0.86rem;
+}
+.organization-app-form__readonly > strong {
+  min-width: 0;
+  padding: 0.45rem 0;
+  font-size: 0.86rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.organization-app-form__readonly--full {
+  margin-top: 0.7rem;
+}
 .organization-notification-test {
   display: grid;
   gap: 0.6rem;

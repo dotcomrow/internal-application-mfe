@@ -18222,6 +18222,15 @@ function createPlatformManagementPage(): HTMLElement {
     });
   }
 
+  function setPlatformAppReadonlyValue(form: HTMLFormElement, name: string, value: string): void {
+    setValue(form, name, value);
+    const display = form.querySelector<HTMLElement>(`[data-readonly-value="${name}"]`);
+    if (display) {
+      display.textContent = value || "-";
+      display.title = value;
+    }
+  }
+
   function createPlatformAppForm(activeApp: PlatformApp, isEditingApp: boolean): HTMLElement {
     const isLockedForDeployment = isEditingApp && isPlatformAppLockedForDeployment(activeApp);
 
@@ -18238,14 +18247,34 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Display name<input name="display_name" placeholder="Customer Portal" /></label>
           <label>App status<select name="status"></select></label>
           <label>Deployment strategy<select name="deployment_strategy"></select></label>
-          <label>Domain (from organization)<input name="domain" readonly /></label>
+          <div class="organization-app-form__readonly">
+            <span>Domain (from organization)</span>
+            <strong data-readonly-value="domain">-</strong>
+            <input name="domain" type="hidden" />
+          </div>
           <label>TFE project<input name="terraform_project" placeholder="Platform Apps" /></label>
           <label>Production subdomain<input name="production_subdomain" placeholder="customer-portal" /></label>
           <label>Preview subdomain<input name="preview_subdomain" placeholder="customer-portal-preview" /></label>
-          <label>Production hostname<input name="production_hostname" readonly /></label>
-          <label>Preview hostname<input name="preview_hostname" readonly /></label>
-          <label>Production URL<input name="production_url" readonly /></label>
-          <label>Preview URL<input name="preview_url" readonly /></label>
+          <div class="organization-app-form__readonly">
+            <span>Production hostname</span>
+            <strong data-readonly-value="production_hostname">-</strong>
+            <input name="production_hostname" type="hidden" />
+          </div>
+          <div class="organization-app-form__readonly">
+            <span>Preview hostname</span>
+            <strong data-readonly-value="preview_hostname">-</strong>
+            <input name="preview_hostname" type="hidden" />
+          </div>
+          <div class="organization-app-form__readonly">
+            <span>Production URL</span>
+            <strong data-readonly-value="production_url">-</strong>
+            <input name="production_url" type="hidden" />
+          </div>
+          <div class="organization-app-form__readonly">
+            <span>Preview URL</span>
+            <strong data-readonly-value="preview_url">-</strong>
+            <input name="preview_url" type="hidden" />
+          </div>
           <label>Prod auth app slug<input name="app_auth_slug_production" placeholder="customer-portal" /></label>
           <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
           <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
@@ -18255,8 +18284,16 @@ function createPlatformManagementPage(): HTMLElement {
           <label>Pinned commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
           <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
         </div>
-        <label>Production cache refresh URL<input name="production_cache_refresh_url" readonly /></label>
-        <label>Preview cache refresh URL<input name="preview_cache_refresh_url" readonly /></label>
+        <div class="organization-app-form__readonly organization-app-form__readonly--full">
+          <span>Production cache refresh URL</span>
+          <strong data-readonly-value="production_cache_refresh_url">-</strong>
+          <input name="production_cache_refresh_url" type="hidden" />
+        </div>
+        <div class="organization-app-form__readonly organization-app-form__readonly--full">
+          <span>Preview cache refresh URL</span>
+          <strong data-readonly-value="preview_cache_refresh_url">-</strong>
+          <input name="preview_cache_refresh_url" type="hidden" />
+        </div>
         <label>App config JSON<textarea name="config_json" rows="5" spellcheck="false"></textarea></label>
         <div class="inline-actions form-actions">
           <button type="submit">${isEditingApp ? "Save and update app" : "Create and deploy app"}</button>
@@ -18274,7 +18311,7 @@ function createPlatformManagementPage(): HTMLElement {
       setValue(form, "app_key", activeApp.app_key === "app" && !isEditingApp ? "" : activeApp.app_key);
       setValue(form, "display_name", activeApp.display_name === "app" && !isEditingApp ? "" : activeApp.display_name);
       const organizationDomain = getSelectedPlatformOrganization()?.default_domain || activeApp.domain || platformManagementConfig.defaultDomain;
-      setValue(form, "domain", organizationDomain);
+      setPlatformAppReadonlyValue(form, "domain", organizationDomain);
       setValue(form, "terraform_project", activeApp.terraform_project);
       setValue(form, "production_subdomain", getPlatformHostnameSubdomain(activeApp.production_hostname, organizationDomain, activeApp.app_key));
       setValue(form, "preview_subdomain", getPlatformHostnameSubdomain(activeApp.preview_hostname, organizationDomain, `${activeApp.app_key}-preview`));
@@ -18320,16 +18357,16 @@ function createPlatformManagementPage(): HTMLElement {
         if (!getValue(form, "display_name")) setValue(form, "display_name", appKey);
         setValue(form, "production_subdomain", productionSubdomain);
         setValue(form, "preview_subdomain", previewSubdomain);
-        setValue(form, "production_hostname", prodHost);
-        setValue(form, "preview_hostname", previewHost);
-        setValue(form, "production_url", prodUrl);
-        setValue(form, "preview_url", previewUrl);
+        setPlatformAppReadonlyValue(form, "production_hostname", prodHost);
+        setPlatformAppReadonlyValue(form, "preview_hostname", previewHost);
+        setPlatformAppReadonlyValue(form, "production_url", prodUrl);
+        setPlatformAppReadonlyValue(form, "preview_url", previewUrl);
         setValue(form, "app_auth_slug_production", appKey);
         setValue(form, "app_auth_slug_preview", `${appKey}-preview`);
         setValue(form, "terraform_workspace_production", appKey);
         setValue(form, "terraform_workspace_preview", `${appKey}-preview`);
-        setValue(form, "production_cache_refresh_url", buildPlatformCacheRefreshUrl(prodUrl));
-        setValue(form, "preview_cache_refresh_url", buildPlatformCacheRefreshUrl(previewUrl));
+        setPlatformAppReadonlyValue(form, "production_cache_refresh_url", buildPlatformCacheRefreshUrl(prodUrl));
+        setPlatformAppReadonlyValue(form, "preview_cache_refresh_url", buildPlatformCacheRefreshUrl(previewUrl));
       };
 
       deriveValues(false, true);
