@@ -7582,6 +7582,8 @@ let contractVmStatsHttpFallbackReported = false;
 let contractVmStatsHttpActiveReported = false;
 let contractRuntimeStatusGraphqlFallbackReported = false;
 let contractRuntimeStatusGraphqlActiveReported = false;
+let contractCloudBillingGraphqlFallbackReported = false;
+let contractCloudBillingGraphqlActiveReported = false;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
 }
@@ -7618,6 +7620,8 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   contractVmStatsHttpActiveReported = false;
   contractRuntimeStatusGraphqlFallbackReported = false;
   contractRuntimeStatusGraphqlActiveReported = false;
+  contractCloudBillingGraphqlFallbackReported = false;
+  contractCloudBillingGraphqlActiveReported = false;
 
   if (changed && previous) {
     vmStatsHasuraExchangeTokenCache = null;
@@ -7670,6 +7674,8 @@ function installContractAuthBridge(runtime: ShellRuntimeV1 | undefined): void {
   contractVmStatsHttpActiveReported = false;
   contractRuntimeStatusGraphqlFallbackReported = false;
   contractRuntimeStatusGraphqlActiveReported = false;
+  contractCloudBillingGraphqlFallbackReported = false;
+  contractCloudBillingGraphqlActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 
   if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
@@ -7704,6 +7710,8 @@ function uninstallContractAuthBridge(): void {
   contractVmStatsHttpActiveReported = false;
   contractRuntimeStatusGraphqlFallbackReported = false;
   contractRuntimeStatusGraphqlActiveReported = false;
+  contractCloudBillingGraphqlFallbackReported = false;
+  contractCloudBillingGraphqlActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 }
 
@@ -9392,6 +9400,44 @@ async function requestCloudBillingGraphql<TData>(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<GraphQLEnvelope<TData>> {
+  const runtime = activeContractRuntime;
+  if (runtime && contractCapabilityAvailable(runtime, "graphql")) {
+    const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
+      target: "platform-graphql",
+      document: query,
+      variables: variables as JsonObject,
+      timeoutMs: cloudBillingConfig.requestTimeoutMs,
+      cacheMode: "bypass",
+    });
+    if (result.ok) {
+      if (!contractCloudBillingGraphqlActiveReported) {
+        contractCloudBillingGraphqlActiveReported = true;
+        runtime.services.telemetry.event("mfe.internal.operations.contract_cloud_billing_graphql_active", {
+          target: "platform-graphql",
+          credentialOwner: "shell",
+        });
+      }
+      return result.value as unknown as GraphQLEnvelope<TData>;
+    }
+    if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
+      if (!contractCloudBillingGraphqlFallbackReported) {
+        contractCloudBillingGraphqlFallbackReported = true;
+        runtime.services.telemetry.event("mfe.internal.operations.contract_cloud_billing_graphql_fallback", {
+          target: "platform-graphql",
+          migrationFallback: true,
+          errorCode: result.error.code,
+        });
+      }
+    } else {
+      const details = asRecord(result.error.details);
+      const rawStatus = details?.status;
+      const status = typeof rawStatus === "number"
+        ? rawStatus
+        : Number.parseInt(asString(rawStatus), 10) || 0;
+      throw createHttpError(status, extractErrorMessage(details?.response, result.error.message));
+    }
+  }
+
   const token = await resolvePlatformGraphqlAuthToken();
   const headers = new Headers(buildAuthHeaders(token));
   headers.set("content-type", "application/json");

@@ -188,6 +188,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               vmStatisticsHttpAvailable: Boolean(httpCapability && httpCapability.available !== false),
               vmStatisticsGraphqlSource: "runtime.services.graphql:platform-graphql",
               runtimeStatusGraphqlSource: "runtime.services.graphql:platform-graphql",
+              cloudBillingGraphqlSource: "runtime.services.graphql:platform-graphql",
             },
           };
         },
