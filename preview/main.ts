@@ -13,6 +13,7 @@ import type {
   NetworkSnapshot,
   NotificationContext,
   ShellRuntimeV1,
+  UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
 
 type ViewId =
@@ -1099,6 +1100,23 @@ const PLATFORM_MANAGEMENT_CONFIG_STATE_KEY = "internal-application-mfe-platform-
 const USER_PREFERENCES_STATE_KEY = "internal-application-mfe-user-preferences-v1";
 const PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY = "internal-application-mfe-browser-notification-installation-id-v1";
 const PLATFORM_BROWSER_NOTIFICATION_SUBSCRIPTION_ID_KEY = "internal-application-mfe-browser-notification-subscription-id-v1";
+const CONTRACT_STORAGE_KEY_BY_LEGACY_KEY = new Map<string, string>([
+  [STORAGE_KEY, "view-state/application"],
+  [MFE_REGISTRY_STATE_KEY, "view-state/module-registry"],
+  [AUTH_GATEWAY_STATE_KEY, "view-state/auth-gateway"],
+  [VM_STATS_CONFIG_STATE_KEY, "view-state/vm-statistics"],
+  [RUNTIME_STATUS_CONFIG_STATE_KEY, "view-state/runtime-status"],
+  [CLOUD_BILLING_CONFIG_STATE_KEY, "view-state/cloud-billing"],
+  [PLATFORM_MANAGEMENT_CONFIG_STATE_KEY, "view-state/platform-management"],
+  [USER_PREFERENCES_STATE_KEY, "user-preferences/main"],
+]);
+const CONTRACT_ADMIN_CACHE_NAMESPACES = [
+  "platform-management",
+  "vm-statistics",
+  "runtime-status",
+  "cloud-billing",
+  "notifications",
+] as const;
 const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
@@ -2727,11 +2745,13 @@ function readStorageState(key: string): string | null {
 }
 
 function writeStorageState(key: string, value: string): void {
+  legacyStorageMutationGeneration += 1;
   try {
     localStorage.setItem(key, value);
   } catch {
     // localStorage is optional at runtime.
   }
+  scheduleContractStorageWrite(key, value);
 }
 
 function readStorage(): string | null {
@@ -2743,11 +2763,217 @@ function readStorage(): string | null {
 }
 
 function writeStorage(value: string): void {
+  legacyStorageMutationGeneration += 1;
   try {
     localStorage.setItem(STORAGE_KEY, value);
   } catch {
     // localStorage is optional at runtime.
   }
+  scheduleContractStorageWrite(STORAGE_KEY, value);
+}
+
+function scheduleContractStorageWrite(legacyKey: string, value: string): void {
+  const runtime = activeContractRuntime;
+  const contractKey = CONTRACT_STORAGE_KEY_BY_LEGACY_KEY.get(legacyKey);
+  if (
+    !runtime
+    || !contractKey
+    || !contractStorageHydrated
+    || !contractCapabilityAvailable(runtime, "storage")
+  ) {
+    return;
+  }
+
+  const previous = contractStorageWriteChains.get(contractKey) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(async () => {
+      if (activeContractRuntime !== runtime || !contractStorageHydrated) return;
+      const result = await runtime.services.storage.set(contractKey, value, { sensitivity: "private" });
+      if (!result.ok) {
+        runtime.services.telemetry.error(result.error, {
+          capability: "storage",
+          action: "set",
+          key: contractKey,
+        });
+      }
+    });
+  contractStorageWriteChains.set(contractKey, next);
+  void next.finally(() => {
+    if (contractStorageWriteChains.get(contractKey) === next) {
+      contractStorageWriteChains.delete(contractKey);
+    }
+  });
+}
+
+function applyContractStoredValue(legacyKey: string, value: string): void {
+  if (legacyKey === STORAGE_KEY) {
+    const parsed = parseStatePayload(value);
+    if (parsed) Object.assign(state, normalizeState(parsed));
+    return;
+  }
+  if (legacyKey === MFE_REGISTRY_STATE_KEY) {
+    const parsed = parseMfeManagerState(value);
+    if (parsed) mfeRegistryConfig = parsed;
+    return;
+  }
+  if (legacyKey === AUTH_GATEWAY_STATE_KEY) {
+    const parsed = parseAuthGatewayManagerState(value);
+    if (parsed) authGatewayConfig = parsed;
+    return;
+  }
+  if (legacyKey === VM_STATS_CONFIG_STATE_KEY) {
+    const parsed = parseVmStatsManagerState(value);
+    if (parsed) vmStatsConfig = parsed;
+    return;
+  }
+  if (legacyKey === RUNTIME_STATUS_CONFIG_STATE_KEY) {
+    const parsed = parseRuntimeStatusManagerState(value);
+    if (parsed) runtimeStatusConfig = parsed;
+    return;
+  }
+  if (legacyKey === CLOUD_BILLING_CONFIG_STATE_KEY) {
+    const parsed = parseCloudBillingManagerState(value);
+    if (parsed) cloudBillingConfig = parsed;
+    return;
+  }
+  if (legacyKey === PLATFORM_MANAGEMENT_CONFIG_STATE_KEY) {
+    const parsed = parsePlatformManagementManagerState(value);
+    if (parsed) platformManagementConfig = parsed;
+    return;
+  }
+  if (legacyKey === USER_PREFERENCES_STATE_KEY) {
+    const parsed = parseUserPreferencesState(value);
+    if (parsed) userPreferences = parsed;
+  }
+}
+
+function persistAllContractBackedState(): void {
+  saveState();
+  persistMfeRegistryConfig();
+  persistAuthGatewayConfig();
+  persistVmStatsConfig();
+  persistRuntimeStatusConfig();
+  persistCloudBillingConfig();
+  persistPlatformManagementConfig();
+  persistUserPreferences();
+}
+
+async function hydrateContractStorage(
+  runtime: ShellRuntimeV1,
+  rawProps: MfeManagerProps | Record<string, unknown> | null | undefined,
+): Promise<void> {
+  const sequence = ++contractStorageHydrationSequence;
+  contractStorageHydrated = false;
+  const mutationGeneration = legacyStorageMutationGeneration;
+
+  if (!contractCapabilityAvailable(runtime, "storage")) {
+    if (!contractStorageFallbackReported) {
+      contractStorageFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_storage_fallback", {
+        migrationFallback: true,
+        reason: "capability_unavailable",
+      });
+    }
+    return;
+  }
+
+  const entries = [...CONTRACT_STORAGE_KEY_BY_LEGACY_KEY.entries()];
+  const reads = await Promise.all(entries.map(async ([legacyKey, contractKey]) => {
+    try {
+      const result = await runtime.services.storage.get<string>(contractKey);
+      if (!result.ok) {
+        runtime.services.telemetry.error(result.error, {
+          capability: "storage",
+          action: "get",
+          key: contractKey,
+        });
+        return { legacyKey, found: false, failed: true, value: "" };
+      }
+      const storedValue = result.value?.value;
+      return {
+        legacyKey,
+        found: storedValue !== undefined && storedValue !== null,
+        failed: false,
+        value: typeof storedValue === "string" ? storedValue : JSON.stringify(storedValue ?? ""),
+      };
+    } catch (error) {
+      runtime.services.telemetry.error(error, {
+        capability: "storage",
+        action: "get",
+        key: contractKey,
+      });
+      return { legacyKey, found: false, failed: true, value: "" };
+    }
+  }));
+
+  if (sequence !== contractStorageHydrationSequence || activeContractRuntime !== runtime) return;
+  const localStateChangedDuringRead = mutationGeneration !== legacyStorageMutationGeneration;
+  let restoredRecords = 0;
+  let failedRecords = 0;
+  if (!localStateChangedDuringRead) {
+    for (const record of reads) {
+      if (record.failed) {
+        failedRecords += 1;
+      } else if (record.found) {
+        applyContractStoredValue(record.legacyKey, record.value);
+        restoredRecords += 1;
+      }
+    }
+
+    setModuleRegistryConfigFromProps(rawProps);
+    setAuthGatewayConfigFromProps(rawProps);
+    setVmStatsConfigFromProps(rawProps);
+    setRuntimeStatusConfigFromProps(rawProps);
+    setCloudBillingConfigFromProps(rawProps);
+    setPlatformManagementConfigFromProps(rawProps);
+    if (contractCapabilityAvailable(runtime, "navigation")) {
+      const navigationView = navigationViewFromTarget(runtime.services.navigation.current());
+      if (navigationView) state.activeView = navigationView;
+    }
+  }
+
+  contractStorageHydrated = true;
+  persistAllContractBackedState();
+  if (!contractStorageActiveReported) {
+    contractStorageActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_storage_active", {
+      restoredRecords,
+      migratedRecords: entries.length - restoredRecords - failedRecords,
+      preservedLocalMutation: localStateChangedDuringRead,
+      legacyDualWrite: true,
+    });
+  }
+  render();
+  maybeLoadDataForActiveView(state.activeView);
+}
+
+async function invalidateContractAdministrativeCaches(reason: string): Promise<void> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "cache")) {
+    if (runtime && !contractCacheFallbackReported) {
+      contractCacheFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_cache_fallback", {
+        migrationFallback: true,
+        reason: "capability_unavailable",
+      });
+    }
+    return;
+  }
+
+  const results = await Promise.all(
+    CONTRACT_ADMIN_CACHE_NAMESPACES.map((namespace) => runtime.services.cache.invalidate(namespace)),
+  );
+  let invalidatedEntries = 0;
+  for (const result of results) {
+    if (result.ok) invalidatedEntries += result.value;
+    else runtime.services.telemetry.error(result.error, { capability: "cache", action: "invalidate", reason });
+  }
+  runtime.services.telemetry.event("mfe.internal.operations.contract_cache_invalidated", {
+    policy: "network-only",
+    reason,
+    invalidatedEntries,
+  });
 }
 
 function normalizeAuthGatewayAccount(raw: unknown): AuthGatewayAccount {
@@ -7633,6 +7859,10 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
 
   if (changed && previous) {
     vmStatsHasuraExchangeTokenCache = null;
+    void invalidateContractAdministrativeCaches("auth_snapshot_changed");
+    if (activeContractRuntime) {
+      void hydrateContractStorage(activeContractRuntime, activeMountRawProps);
+    }
   }
 
   if (changed) {
@@ -7816,6 +8046,21 @@ let contractNetworkActiveReported = false;
 let contractNetworkFallbackReported = false;
 let contractNavigationActiveReported = false;
 let contractNavigationFallbackReported = false;
+let activeContractUpdateSnapshot: UpdateSnapshot | null = null;
+let activeContractUpdateUnsubscribe: (() => void) | null = null;
+let contractUpdateApplying = false;
+let contractUpdateActiveReported = false;
+let contractUpdateFallbackReported = false;
+let contractStorageHydrated = false;
+let contractStorageHydrationSequence = 0;
+let legacyStorageMutationGeneration = 0;
+let contractStorageActiveReported = false;
+let contractStorageFallbackReported = false;
+let contractCacheActiveReported = false;
+let contractCacheFallbackReported = false;
+let contractSyncPolicyReported = false;
+let activeMountRawProps: MfeManagerProps | Record<string, unknown> | null | undefined;
+const contractStorageWriteChains = new Map<string, Promise<void>>();
 
 type SuncoastShellAuth = {
   isLoggedIn?: boolean;
@@ -8361,19 +8606,52 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1 | undefined): v
   } else {
     reportContractCapabilityFallback(runtime, "navigation", "capability_unavailable");
   }
+
+  if (contractCapabilityAvailable(runtime, "cache")) {
+    if (!contractCacheActiveReported) {
+      contractCacheActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_cache_policy_active", {
+        authenticatedData: "network-only",
+        invalidatesOnAuthChange: true,
+      });
+    }
+  } else if (!contractCacheFallbackReported) {
+    contractCacheFallbackReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_cache_fallback", {
+      migrationFallback: true,
+      reason: "capability_unavailable",
+    });
+  }
+
+  if (!contractSyncPolicyReported) {
+    contractSyncPolicyReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_sync_policy_active", {
+      capabilityAvailable: contractCapabilityAvailable(runtime, "sync"),
+      automaticReplay: false,
+      administrativeMutations: "foreground-only",
+    });
+  }
+
+  installContractUpdateBridge(runtime);
 }
 
 function uninstallContractExperienceBridge(): void {
+  if (activeContractRuntime && contractCapabilityAvailable(activeContractRuntime, "navigation")) {
+    activeContractRuntime.services.navigation.setDirtyState({ dirty: false });
+  }
   activeContractDeviceUnsubscribe?.();
   activeContractNetworkUnsubscribe?.();
   activeContractNavigationUnsubscribe?.();
+  activeContractUpdateUnsubscribe?.();
   legacyNetworkUnsubscribe?.();
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
   activeContractNavigationUnsubscribe = null;
+  activeContractUpdateUnsubscribe = null;
   legacyNetworkUnsubscribe = null;
   activeContractDeviceSnapshot = null;
   activeContractNetworkSnapshot = null;
+  activeContractUpdateSnapshot = null;
   cachedShellNavigationMode = null;
   contractDeviceActiveReported = false;
   contractDeviceFallbackReported = false;
@@ -8381,6 +8659,14 @@ function uninstallContractExperienceBridge(): void {
   contractNetworkFallbackReported = false;
   contractNavigationActiveReported = false;
   contractNavigationFallbackReported = false;
+  contractUpdateApplying = false;
+  contractUpdateActiveReported = false;
+  contractUpdateFallbackReported = false;
+  contractStorageActiveReported = false;
+  contractStorageFallbackReported = false;
+  contractCacheActiveReported = false;
+  contractCacheFallbackReported = false;
+  contractSyncPolicyReported = false;
   uninstallLegacyDeviceProfileListener();
 }
 
@@ -8416,6 +8702,88 @@ function syncContractNavigation(view: ViewId): void {
       action: "navigate",
       view,
     });
+  }
+}
+
+function contractWorkInProgressReason(): string | null {
+  if (publishToProdSubmitting) return "A module promotion is in progress.";
+  if (platformOperationInFlightKey) return "A platform application operation is in progress.";
+  if (platformDeploySecretsSaving) return "Platform deployment secrets are being saved.";
+  if (runtimeStatusActionInFlightKey) return "A runtime status action is in progress.";
+  if (platformNotificationTestStatus === "sending") return "A notification delivery test is in progress.";
+  return null;
+}
+
+function syncContractDirtyState(): void {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "navigation")) return;
+  const reason = contractWorkInProgressReason();
+  runtime.services.navigation.setDirtyState({
+    dirty: Boolean(reason),
+    ...(reason ? { reason } : {}),
+  });
+}
+
+function installContractUpdateBridge(runtime: ShellRuntimeV1): void {
+  if (!contractCapabilityAvailable(runtime, "updates")) {
+    if (!contractUpdateFallbackReported) {
+      contractUpdateFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_updates_fallback", {
+        migrationFallback: true,
+        reason: "capability_unavailable",
+      });
+    }
+    return;
+  }
+
+  try {
+    activeContractUpdateSnapshot = runtime.services.updates.getSnapshot();
+    activeContractUpdateUnsubscribe = runtime.services.updates.subscribe((snapshot) => {
+      if (activeContractRuntime !== runtime) return;
+      activeContractUpdateSnapshot = snapshot;
+      render();
+    });
+    if (!contractUpdateActiveReported) {
+      contractUpdateActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_updates_active", {
+        state: activeContractUpdateSnapshot.state,
+        currentVersion: activeContractUpdateSnapshot.currentVersion,
+        automaticActivation: false,
+      });
+    }
+  } catch (error) {
+    runtime.services.telemetry.error(error, { capability: "updates", action: "initialize" });
+    if (!contractUpdateFallbackReported) {
+      contractUpdateFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_updates_fallback", {
+        migrationFallback: true,
+        reason: "initialization_failed",
+      });
+    }
+  }
+}
+
+async function activateContractUpdate(): Promise<void> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateApplying) return;
+  const blockedReason = contractWorkInProgressReason();
+  if (blockedReason) {
+    setToast(`Update deferred. ${blockedReason}`, "info");
+    return;
+  }
+  if (activeContractNetworkSnapshot?.online === false) {
+    setToast("Reconnect before applying the shell update.", "info");
+    return;
+  }
+
+  contractUpdateApplying = true;
+  render();
+  const result = await runtime.services.updates.activate({ reload: true });
+  if (!result.ok) {
+    runtime.services.telemetry.error(result.error, { capability: "updates", action: "activate" });
+    setToast(result.error.message || "Unable to apply the shell update.", "error");
+    contractUpdateApplying = false;
+    render();
   }
 }
 
@@ -23237,6 +23605,33 @@ function createNetworkStatusBanner(): HTMLElement | null {
   });
 }
 
+function createUpdateStatusBanner(): HTMLElement | null {
+  const snapshot = activeContractUpdateSnapshot;
+  if (!snapshot || (snapshot.state !== "available" && snapshot.state !== "ready")) {
+    return null;
+  }
+  const blockedReason = contractWorkInProgressReason();
+  return createElement("div", (banner) => {
+    banner.className = "update-status-banner";
+    banner.setAttribute("role", "status");
+    banner.setAttribute("aria-live", "polite");
+    banner.append(
+      createElement("span", (message) => {
+        message.textContent = blockedReason
+          ? `A shell update is ready and will remain deferred. ${blockedReason}`
+          : `A shell update is ready${snapshot.availableVersion ? ` (${snapshot.availableVersion})` : ""}.`;
+      }),
+      createElement("button", (button) => {
+        button.type = "button";
+        button.className = "secondary";
+        button.textContent = contractUpdateApplying ? "Applying..." : "Apply update";
+        button.disabled = contractUpdateApplying || Boolean(blockedReason) || activeContractNetworkSnapshot?.online === false;
+        button.addEventListener("click", () => void activateContractUpdate());
+      }),
+    );
+  });
+}
+
 function createPublishToProdDialog(): HTMLElement | null {
   if (!publishToProdDialog) {
     return null;
@@ -24100,7 +24495,12 @@ function render(): void {
   });
   content.className = "page-content";
   const networkStatusBanner = createNetworkStatusBanner();
-  content.replaceChildren(...(networkStatusBanner ? [networkStatusBanner, createContent()] : [createContent()]));
+  const updateStatusBanner = createUpdateStatusBanner();
+  content.replaceChildren(
+    ...[networkStatusBanner, updateStatusBanner, createContent()].filter(
+      (element): element is HTMLElement => Boolean(element),
+    ),
+  );
 
   const topbar = createElement("div", (topbarNode) => {
     topbarNode.className = "app-topbar";
@@ -24146,6 +24546,7 @@ function render(): void {
     rootChildren.push(platformDeploySecretsDialog);
   }
   appRoot.replaceChildren(...rootChildren);
+  syncContractDirtyState();
 
   restoreMfeManagementScrollState(scrollState);
   if (systemStatusHardwareDialogOpen) {
@@ -24208,6 +24609,7 @@ export function mountInternalOperationsMfe(
   applyPreviewStyles();
   appRoot = host;
   activeContractRuntime = contractRuntime;
+  activeMountRawProps = rawProps;
   installContractAuthBridge(contractRuntime);
   if (!appRoot.id) {
     appRoot.id = "app";
@@ -24241,6 +24643,9 @@ export function mountInternalOperationsMfe(
   installContractExperienceBridge(contractRuntime);
   render();
   maybeLoadDataForActiveView(state.activeView);
+  if (contractRuntime) {
+    void hydrateContractStorage(contractRuntime, rawProps);
+  }
   return {
     unmount() {
       contractRuntime?.services.telemetry.event("mfe.internal.operations.unmounted", {
@@ -24248,6 +24653,10 @@ export function mountInternalOperationsMfe(
         instanceId: contractRuntime.module.instanceId,
       });
       if (activeContractRuntime === contractRuntime) {
+        contractStorageHydrationSequence += 1;
+        contractStorageHydrated = false;
+        contractStorageWriteChains.clear();
+        activeMountRawProps = undefined;
         uninstallContractExperienceBridge();
         uninstallContractAuthBridge();
         activeContractRuntime = undefined;

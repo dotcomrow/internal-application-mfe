@@ -162,6 +162,10 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           const deviceCapability = runtime.capabilities.find((capability) => capability.name === "device");
           const navigationCapability = runtime.capabilities.find((capability) => capability.name === "navigation");
           const networkCapability = runtime.capabilities.find((capability) => capability.name === "network");
+          const storageCapability = runtime.capabilities.find((capability) => capability.name === "storage");
+          const cacheCapability = runtime.capabilities.find((capability) => capability.name === "cache");
+          const updatesCapability = runtime.capabilities.find((capability) => capability.name === "updates");
+          const syncCapability = runtime.capabilities.find((capability) => capability.name === "sync");
           let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
           let authRoleCount = 0;
           let authPermissionCount = 0;
@@ -204,6 +208,18 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               navigationAvailable: Boolean(navigationCapability && navigationCapability.available !== false),
               networkSource: "runtime.services.network",
               networkAvailable: Boolean(networkCapability && networkCapability.available !== false),
+              storageSource: "runtime.services.storage",
+              storageAvailable: Boolean(storageCapability && storageCapability.available !== false),
+              storageMigrationMode: "legacy-read-and-dual-write",
+              cacheSource: "runtime.services.cache",
+              cacheAvailable: Boolean(cacheCapability && cacheCapability.available !== false),
+              authenticatedCachePolicy: "network-only",
+              updatesSource: "runtime.services.updates",
+              updatesAvailable: Boolean(updatesCapability && updatesCapability.available !== false),
+              updateActivationPolicy: "user-controlled-and-dirty-state-guarded",
+              syncSource: "runtime.services.sync",
+              syncAvailable: Boolean(syncCapability && syncCapability.available !== false),
+              automaticMutationReplay: false,
             },
           };
         },

@@ -75,6 +75,18 @@
       }
     },
     {
+      "name": "cache",
+      "level": "optional",
+      "reason": "Invalidates shell-owned administrative cache boundaries when the authenticated session changes; authenticated operational data remains network-only.",
+      "configuration": {
+        "classifications": [
+          "public"
+        ],
+        "authenticatedDataStrategy": "network-only",
+        "invalidateOnAuthChange": true
+      }
+    },
+    {
       "name": "device",
       "level": "optional",
       "reason": "Adapts navigation and layout for touch, phone, tablet, and desktop displays."
@@ -93,6 +105,16 @@
       "name": "network",
       "level": "optional",
       "reason": "Renders deliberate degraded states as connectivity changes."
+    },
+    {
+      "name": "sync",
+      "level": "optional",
+      "reason": "Declares that administrative mutations are foreground-only and are never queued for automatic replay.",
+      "configuration": {
+        "automaticReplay": false,
+        "queuedOperationTypes": [],
+        "destructiveOperations": "foreground-only"
+      }
     },
     {
       "name": "notifications",

@@ -60,6 +60,10 @@ Browser notification registration now prefers `runtime.services.notifications`. 
 
 Device, navigation, and connectivity integration now prefer `runtime.services.device`, `runtime.services.navigation`, and `runtime.services.network`. Shell device snapshots select the touch or desktop function navigation, the active function is deep-linkable through the `function` query parameter and follows browser back/forward navigation, and an offline status is rendered from the shell connectivity snapshot without treating connectivity hints as proof that a request will succeed. Existing runtime device globals, media queries, and browser connectivity events remain staged compatibility fallbacks when the corresponding contract capability is unavailable.
 
+Application preferences and non-sensitive view configuration now migrate to scoped `runtime.services.storage` keys. The MFE keeps legacy `localStorage` reads and dual-writes for one compatibility release, preserves edits made while asynchronous hydration is in flight, and rehydrates the correct user/tenant scope when the auth snapshot changes. Authenticated administrative data remains network-only: the MFE does not place it in `runtime.services.cache`, and it invalidates its shell-owned administrative cache namespaces when the authenticated session changes.
+
+Shell updates are surfaced through `runtime.services.updates` and remain user-controlled. Activation is disabled while a module promotion, platform operation, secret save, runtime action, or notification delivery test is in progress, with the same state reported to the shell through `runtime.services.navigation.setDirtyState`. Administrative and destructive mutations remain foreground-only; the MFE never enqueues them with `runtime.services.sync` and never automatically replays them after connectivity returns.
+
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
 ```bash

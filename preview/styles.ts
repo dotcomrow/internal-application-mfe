@@ -125,7 +125,8 @@ body {
   flex: 1 1 auto;
   min-width: 0;
 }
-.network-status-banner {
+.network-status-banner,
+.update-status-banner {
   background: color-mix(in srgb, var(--app-warning) 14%, var(--app-surface));
   border: 1px solid color-mix(in srgb, var(--app-warning) 48%, var(--app-border));
   border-radius: 8px;
@@ -133,6 +134,15 @@ body {
   font-size: 0.82rem;
   line-height: 1.35;
   padding: 0.65rem 0.75rem;
+}
+.update-status-banner {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+.update-status-banner button {
+  flex: 0 0 auto;
 }
 .app-topbar .function-nav--desktop {
   flex: 0 1 auto;
