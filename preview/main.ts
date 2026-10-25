@@ -3,6 +3,7 @@
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
 import type {
+  AuthSnapshot,
   HttpBody,
   HttpRequest,
   ShellRuntimeV1,
@@ -7394,8 +7395,108 @@ let toastState: { message: string; tone: "info" | "error" | "success"; hiding: b
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
 let activeContractRuntime: ShellRuntimeV1 | undefined;
+let activeContractAuthSnapshot: AuthSnapshot | null = null;
+let activeContractAuthUnsubscribe: (() => void) | null = null;
+let contractAuthFallbackReported = false;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
+}
+
+function contractCapabilityAvailable(runtime: ShellRuntimeV1, name: string): boolean {
+  const capability = runtime.capabilities.find((entry) => entry.name === name);
+  return Boolean(capability && capability.available !== false);
+}
+
+function authSnapshotKey(snapshot: AuthSnapshot | null): string {
+  if (!snapshot) {
+    return "unavailable";
+  }
+  return [
+    snapshot.status,
+    snapshot.subject ?? "",
+    snapshot.sessionId ?? "",
+    snapshot.expiresAt ?? "",
+    [...snapshot.roles].sort().join(","),
+    [...snapshot.permissions].sort().join(","),
+  ].join(":");
+}
+
+function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "subscription"): void {
+  const previous = activeContractAuthSnapshot;
+  const changed = authSnapshotKey(previous) !== authSnapshotKey(snapshot);
+  activeContractAuthSnapshot = snapshot;
+  contractAuthFallbackReported = false;
+
+  if (changed && previous) {
+    vmStatsHasuraExchangeTokenCache = null;
+  }
+
+  if (changed) {
+    activeContractRuntime?.services.telemetry.event("mfe.internal.operations.auth_snapshot_changed", {
+      source,
+      status: snapshot.status,
+      hasSubject: Boolean(snapshot.subject),
+      roleCount: snapshot.roles.length,
+      permissionCount: snapshot.permissions.length,
+    });
+  }
+}
+
+function readContractAuthSnapshot(): AuthSnapshot | null {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
+    return null;
+  }
+  if (activeContractAuthSnapshot) {
+    return activeContractAuthSnapshot;
+  }
+  try {
+    const snapshot = runtime.services.auth.getSnapshot();
+    setContractAuthSnapshot(snapshot, "initial");
+    return snapshot;
+  } catch {
+    if (!contractAuthFallbackReported) {
+      contractAuthFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_auth_fallback", {
+        reason: "get_snapshot_failed",
+      });
+    }
+    return null;
+  }
+}
+
+function installContractAuthBridge(runtime: ShellRuntimeV1 | undefined): void {
+  activeContractAuthUnsubscribe?.();
+  activeContractAuthUnsubscribe = null;
+  activeContractAuthSnapshot = null;
+  contractAuthFallbackReported = false;
+  vmStatsHasuraExchangeTokenCache = null;
+
+  if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
+    return;
+  }
+
+  readContractAuthSnapshot();
+  try {
+    activeContractAuthUnsubscribe = runtime.services.auth.subscribe((snapshot) => {
+      if (activeContractRuntime === runtime) {
+        setContractAuthSnapshot(snapshot, "subscription");
+      }
+    });
+  } catch {
+    contractAuthFallbackReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_auth_fallback", {
+      reason: "subscribe_failed",
+    });
+  }
+}
+
+function uninstallContractAuthBridge(): void {
+  activeContractAuthUnsubscribe?.();
+  activeContractAuthUnsubscribe = null;
+  activeContractAuthSnapshot = null;
+  contractAuthFallbackReported = false;
+  vmStatsHasuraExchangeTokenCache = null;
 }
 
 const PREVIEW_STYLE_TAG_ID = "internal-operations-mfe-styles";
@@ -10527,6 +10628,20 @@ function readPlatformUserIdentityRecords(): Array<Record<string, unknown> | null
     return [];
   }
 
+  const contractSnapshot = readContractAuthSnapshot();
+  if (contractSnapshot && contractSnapshot.status !== "unknown") {
+    return [
+      {
+        sub: contractSnapshot.subject,
+        session_id: contractSnapshot.sessionId,
+        auth_status: contractSnapshot.status,
+        roles: contractSnapshot.roles,
+        permissions: contractSnapshot.permissions,
+      },
+      asRecord(contractSnapshot.profile),
+    ];
+  }
+
   const shellGlobal = window as {
     __SUNCOAST_AUTH__?: SuncoastShellAuth;
     __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
@@ -10565,11 +10680,11 @@ function readPlatformNotificationUserHint(): PlatformBrowserNotificationContext[
     return { user_id: "", email: "", phone: "", display_name: "" };
   }
   const email = getStringFromRecords(records, ["email", "user_email", "mail"]);
-  const preferredUsername = getStringFromRecords(records, ["preferred_username", "username"]);
+  const preferredUsername = getStringFromRecords(records, ["preferred_username", "preferredUsername", "username"]);
   return {
-    user_id: getStringFromRecords(records, ["x-hasura-user-id", "sub", "user_id", "userId", "id"]),
+    user_id: getStringFromRecords(records, ["x-hasura-user-id", "sub", "subject", "user_id", "userId", "id"]),
     email: email || (preferredUsername.includes("@") ? preferredUsername : ""),
-    phone: getStringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone"]),
+    phone: getStringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone", "mobilePhone"]),
     display_name: getStringFromRecords(records, ["name", "display_name", "displayName"]) || preferredUsername,
   };
 }
@@ -23366,6 +23481,7 @@ export function mountInternalOperationsMfe(
   applyPreviewStyles();
   appRoot = host;
   activeContractRuntime = contractRuntime;
+  installContractAuthBridge(contractRuntime);
   if (!appRoot.id) {
     appRoot.id = "app";
   }
@@ -23411,6 +23527,7 @@ export function mountInternalOperationsMfe(
         instanceId: contractRuntime.module.instanceId,
       });
       if (activeContractRuntime === contractRuntime) {
+        uninstallContractAuthBridge();
         activeContractRuntime = undefined;
       }
       if (mfeSearchDebounceHandle !== null) {

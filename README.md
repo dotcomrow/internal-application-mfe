@@ -46,6 +46,8 @@ The bundle exposes both integration surfaces during the migration:
 
 The contract adapter passes the host-owned `ShellRuntimeV1` into the existing module runtime as `contractRuntime`, bridges module events to the contract event service, provides contract lifecycle and health methods, and does not place bearer tokens in the contract context. Existing shell mounting, Directus definitions, props, and globals remain available while individual features migrate to host services.
 
+Identity and session lifecycle now prefer `runtime.services.auth`. The MFE reads the token-free auth snapshot for notification attribution, observes auth changes, and clears its in-memory exchanged-token cache when the session changes. Legacy auth globals remain only as a compatibility fallback when the contract auth capability is unavailable or has not produced an initialized snapshot. Authorization-sensitive backend operations remain server-authorized; future client-side presentation gates must use `runtime.services.auth.authorize` rather than inspecting token claims.
+
 The module-registry and auth-gateway JSON clients now prefer `runtime.services.http`. The shell resolves their named targets and attaches fresh credentials without exposing those credentials to the MFE. Compatibility falls back to the legacy request path only when the contract HTTP capability or named target is unavailable before a network request begins; service and authorization failures are returned directly and are never replayed through the fallback path.
 
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
@@ -68,7 +70,7 @@ Resolution order:
 Session lifecycle ownership:
 
 - Token refresh scheduling and session-expiry warning UI are owned by the shell runtime.
-- Module-registry and auth-gateway requests use the contract HTTP service when available. GraphQL, VM statistics, and token-exchange paths still consume the legacy shell auth globals during the next migration stages.
+- Identity and auth-state observation use the contract auth service when available. Module-registry and auth-gateway requests use the contract HTTP service. GraphQL, VM statistics, and token-exchange paths still consume the legacy shell auth globals during the next migration stages.
 - For template guidance on logout events and local auth-state cleanup, see `MFE_AUTH_INTEGRATION_REFERENCE.md`.
 
 Build metadata debug helper (devtools):

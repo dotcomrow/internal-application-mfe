@@ -155,6 +155,20 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           await legacyRuntime?.resume?.();
         },
         health() {
+          const authCapability = runtime.capabilities.find((capability) => capability.name === "auth");
+          let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
+          let authRoleCount = 0;
+          let authPermissionCount = 0;
+          if (authCapability && authCapability.available !== false) {
+            try {
+              const snapshot = runtime.services.auth.getSnapshot();
+              authStatus = snapshot.status;
+              authRoleCount = snapshot.roles.length;
+              authPermissionCount = snapshot.permissions.length;
+            } catch {
+              authStatus = "unavailable";
+            }
+          }
           return {
             status: legacyRuntime ? "healthy" : "degraded",
             message: legacyRuntime ? "Internal operations module is mounted." : "Internal operations module is not mounted.",
@@ -162,6 +176,10 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               contract: "@dotcomrow/shell-contract",
               contractVersion: runtime.contract.version,
               migrationMode: "dual-stack",
+              authSource: "runtime.services.auth",
+              authStatus,
+              authRoleCount,
+              authPermissionCount,
             },
           };
         },

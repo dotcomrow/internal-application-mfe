@@ -5,8 +5,15 @@ This repo is a template baseline for MFEs that run inside a shell-owned auth/ses
 ## Ownership Model
 
 - Shell owns login, logout, token refresh, and session-expiry UX.
-- MFE consumes auth state and tokens exposed by host runtime.
+- MFE consumes token-free identity and authorization state through `runtime.services.auth`.
+- MFE requests authenticated HTTP, GraphQL, and realtime work through named shell services so credentials remain host-owned.
 - MFE may clear its own local state when sign-out is announced.
+
+## Contract Auth Service
+
+For contract-v1 modules, use `runtime.services.auth.getSnapshot()` for the current identity and `runtime.services.auth.subscribe()` for session changes. The snapshot contains status, subject, profile, roles, permissions, expiry, and session identity but never bearer, ID, refresh, exchanged, or service tokens.
+
+Use `runtime.services.auth.authorize()` for client-side presentation decisions. Treat a positive result as an early UI decision only; every protected backend operation must enforce authorization again. If auth is declared as a required capability and is unavailable, authorization-sensitive work must fail closed.
 
 ## Standard Logout Event
 
@@ -42,14 +49,16 @@ for (const eventName of AUTH_LOGOUT_EVENTS) {
 }
 ```
 
-This template module (`src/module.ts`) already implements this pattern and clears:
+The legacy example module (`src/module.ts`) implements this browser-event pattern. The active internal-operations bundle uses the contract auth subscription and clears its in-memory exchanged-token cache whenever the authenticated session identity changes or the module unmounts. A legacy-only MFE should clear, as applicable:
 
 - token-exchange cache
 - active stream subscription
 - pending submit state
 - input draft text
 
-## Token Sources (Host-Provided)
+## Legacy Token Sources
+
+The following order applies only while migrating a legacy transport that cannot yet use a named contract service:
 
 Resolve runtime tokens/URLs in this order:
 
