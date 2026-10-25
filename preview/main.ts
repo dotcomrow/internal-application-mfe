@@ -3767,11 +3767,18 @@ async function resolvePlatformGraphqlAuthToken(): Promise<string> {
 }
 
 async function buildVmStatsHeaders(useHasuraClaims = false): Promise<Headers> {
-  const token = await resolveVmStatsAuthToken(useHasuraClaims);
   const headers = new Headers({
     accept: "application/json",
     "content-type": "application/json",
   });
+  if (
+    useHasuraClaims
+    && activeContractRuntime
+    && contractCapabilityAvailable(activeContractRuntime, "graphql")
+  ) {
+    return headers;
+  }
+  const token = await resolveVmStatsAuthToken(useHasuraClaims);
   if (token) {
     headers.set("authorization", `Bearer ${token}`);
   }
@@ -3899,8 +3906,173 @@ async function executeVmStatsRequest<T>(url: string, init: RequestInit, token: s
   }
 }
 
+type VmContractGraphqlTransport = "vm_stats" | "runtime_status";
+
+type ParsedContractGraphqlRequest = {
+  document: string;
+  operationName?: string;
+  variables: JsonObject;
+};
+
+function parseContractGraphqlRequest(init: RequestInit): ParsedContractGraphqlRequest | null {
+  if (typeof init.body !== "string") return null;
+  const parsed = parseJsonPayload(init.body);
+  const record = asRecord(parsed);
+  const document = asString(record?.query);
+  if (!document) return null;
+  const operationName = asString(record?.operationName);
+  return {
+    document,
+    ...(operationName ? { operationName } : {}),
+    variables: (asRecord(record?.variables) ?? {}) as JsonObject,
+  };
+}
+
+async function requestContractVmGraphql<T>(
+  transport: VmContractGraphqlTransport,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<ContractHttpAttempt<T>> {
+  const runtime = activeContractRuntime;
+  const graphqlRequest = parseContractGraphqlRequest(init);
+  if (!runtime || !graphqlRequest || !contractCapabilityAvailable(runtime, "graphql")) {
+    return { handled: false };
+  }
+
+  const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
+    target: "platform-graphql",
+    document: graphqlRequest.document,
+    ...(graphqlRequest.operationName ? { operationName: graphqlRequest.operationName } : {}),
+    variables: graphqlRequest.variables,
+    timeoutMs,
+    cacheMode: "bypass",
+    signal: init.signal ?? undefined,
+  });
+  if (result.ok) {
+    if (transport === "vm_stats" && !contractVmStatsGraphqlActiveReported) {
+      contractVmStatsGraphqlActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_vm_stats_graphql_active", {
+        target: "platform-graphql",
+        credentialOwner: "shell",
+      });
+    }
+    if (transport === "runtime_status" && !contractRuntimeStatusGraphqlActiveReported) {
+      contractRuntimeStatusGraphqlActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_runtime_status_graphql_active", {
+        target: "platform-graphql",
+        credentialOwner: "shell",
+      });
+    }
+    return { handled: true, value: result.value as unknown as T };
+  }
+
+  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
+    if (transport === "vm_stats" && !contractVmStatsGraphqlFallbackReported) {
+      contractVmStatsGraphqlFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_vm_stats_graphql_fallback", {
+        target: "platform-graphql",
+        migrationFallback: true,
+        errorCode: result.error.code,
+      });
+    }
+    if (transport === "runtime_status" && !contractRuntimeStatusGraphqlFallbackReported) {
+      contractRuntimeStatusGraphqlFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_runtime_status_graphql_fallback", {
+        target: "platform-graphql",
+        migrationFallback: true,
+        errorCode: result.error.code,
+      });
+    }
+    return { handled: false };
+  }
+
+  const details = asRecord(result.error.details);
+  const rawStatus = details?.status;
+  const status = typeof rawStatus === "number"
+    ? rawStatus
+    : Number.parseInt(asString(rawStatus), 10) || 0;
+  throw createHttpError(status, extractErrorMessage(details?.response, result.error.message));
+}
+
+function resolveVmStatsContractPath(url: string): string | null {
+  try {
+    const baseUrl = new URL(normalizeVmStatsBaseUrl(), window.location.origin);
+    const requestUrl = new URL(url, window.location.origin);
+    const basePath = baseUrl.pathname.replace(/\/+$/, "");
+    if (requestUrl.origin !== baseUrl.origin) return null;
+    if (basePath && requestUrl.pathname !== basePath && !requestUrl.pathname.startsWith(`${basePath}/`)) {
+      return null;
+    }
+    const relativePath = basePath ? requestUrl.pathname.slice(basePath.length) : requestUrl.pathname;
+    return `${relativePath || "/"}${requestUrl.search}`;
+  } catch {
+    return null;
+  }
+}
+
+async function requestContractVmStatsHttp<T>(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<ContractHttpAttempt<T>> {
+  const runtime = activeContractRuntime;
+  const path = resolveVmStatsContractPath(url);
+  if (!runtime || !path || !contractCapabilityAvailable(runtime, "http")) {
+    return { handled: false };
+  }
+  const method = normalizeContractHttpMethod(init.method);
+  const body = normalizeContractHttpBody(init.body);
+  if (!method || body === null) return { handled: false };
+  const headers = Object.fromEntries(new Headers(init.headers).entries());
+  delete headers.authorization;
+
+  const result = await runtime.services.http.request<T>({
+    target: "vm-statistics",
+    path,
+    method,
+    headers,
+    body,
+    timeoutMs,
+    signal: init.signal ?? undefined,
+    cacheMode: init.cache === "no-store" ? "bypass" : "default",
+  });
+  if (result.ok) {
+    if (!contractVmStatsHttpActiveReported) {
+      contractVmStatsHttpActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_vm_stats_http_active", {
+        target: "vm-statistics",
+        credentialOwner: "shell",
+      });
+    }
+    return { handled: true, value: result.value.data };
+  }
+  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
+    if (!contractVmStatsHttpFallbackReported) {
+      contractVmStatsHttpFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_vm_stats_http_fallback", {
+        target: "vm-statistics",
+        migrationFallback: true,
+        errorCode: result.error.code,
+      });
+    }
+    return { handled: false };
+  }
+  const details = asRecord(result.error.details);
+  const rawStatus = details?.status;
+  const status = typeof rawStatus === "number"
+    ? rawStatus
+    : Number.parseInt(asString(rawStatus), 10) || 0;
+  throw createHttpError(status, extractErrorMessage(details?.response, result.error.message));
+}
+
 async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const timeoutMs = Math.max(DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS, vmStatsConfig.requestTimeoutMs);
+  const contractGraphql = await requestContractVmGraphql<T>("vm_stats", init, timeoutMs);
+  if (contractGraphql.handled) return contractGraphql.value;
+  if (!parseContractGraphqlRequest(init)) {
+    const contractHttp = await requestContractVmStatsHttp<T>(url, init, timeoutMs);
+    if (contractHttp.handled) return contractHttp.value;
+  }
   const sourceToken = await resolveVmStatsSourceAuthToken();
   const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
   if (sourceAttempt.ok) {
@@ -3931,6 +4103,8 @@ async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promi
 
 async function requestRuntimeStatusJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const timeoutMs = runtimeStatusConfig.requestTimeoutMs;
+  const contractGraphql = await requestContractVmGraphql<T>("runtime_status", init, timeoutMs);
+  if (contractGraphql.handled) return contractGraphql.value;
   const sourceToken = await resolveVmStatsSourceAuthToken();
   const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
   if (sourceAttempt.ok) {
@@ -7402,6 +7576,12 @@ let activeContractAuthUnsubscribe: (() => void) | null = null;
 let contractAuthFallbackReported = false;
 let contractPlatformGraphqlFallbackReported = false;
 let contractPlatformGraphqlActiveReported = false;
+let contractVmStatsGraphqlFallbackReported = false;
+let contractVmStatsGraphqlActiveReported = false;
+let contractVmStatsHttpFallbackReported = false;
+let contractVmStatsHttpActiveReported = false;
+let contractRuntimeStatusGraphqlFallbackReported = false;
+let contractRuntimeStatusGraphqlActiveReported = false;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
 }
@@ -7432,6 +7612,12 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   contractAuthFallbackReported = false;
   contractPlatformGraphqlFallbackReported = false;
   contractPlatformGraphqlActiveReported = false;
+  contractVmStatsGraphqlFallbackReported = false;
+  contractVmStatsGraphqlActiveReported = false;
+  contractVmStatsHttpFallbackReported = false;
+  contractVmStatsHttpActiveReported = false;
+  contractRuntimeStatusGraphqlFallbackReported = false;
+  contractRuntimeStatusGraphqlActiveReported = false;
 
   if (changed && previous) {
     vmStatsHasuraExchangeTokenCache = null;
@@ -7478,6 +7664,12 @@ function installContractAuthBridge(runtime: ShellRuntimeV1 | undefined): void {
   contractAuthFallbackReported = false;
   contractPlatformGraphqlFallbackReported = false;
   contractPlatformGraphqlActiveReported = false;
+  contractVmStatsGraphqlFallbackReported = false;
+  contractVmStatsGraphqlActiveReported = false;
+  contractVmStatsHttpFallbackReported = false;
+  contractVmStatsHttpActiveReported = false;
+  contractRuntimeStatusGraphqlFallbackReported = false;
+  contractRuntimeStatusGraphqlActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 
   if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
@@ -7506,6 +7698,12 @@ function uninstallContractAuthBridge(): void {
   contractAuthFallbackReported = false;
   contractPlatformGraphqlFallbackReported = false;
   contractPlatformGraphqlActiveReported = false;
+  contractVmStatsGraphqlFallbackReported = false;
+  contractVmStatsGraphqlActiveReported = false;
+  contractVmStatsHttpFallbackReported = false;
+  contractVmStatsHttpActiveReported = false;
+  contractRuntimeStatusGraphqlFallbackReported = false;
+  contractRuntimeStatusGraphqlActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 }
 

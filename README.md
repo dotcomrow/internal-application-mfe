@@ -52,6 +52,8 @@ The module-registry and auth-gateway JSON clients now prefer `runtime.services.h
 
 Platform-management GraphQL now prefers `runtime.services.graphql` with the named `platform-graphql` target. The shell owns login-token refresh, Hasura token exchange, credential caching, and bearer attachment; the MFE receives only the GraphQL response envelope. The legacy direct GraphQL/token-exchange path remains temporarily available only when the contract capability, target, or exchange configuration is unavailable before a GraphQL request begins. Authentication, authorization, exchange-service, and GraphQL failures are not replayed through the legacy path.
 
+VM-statistics snapshot/system reads now prefer `runtime.services.http` through the named `vm-statistics` target. VM-statistics and runtime-status Hasura actions prefer `runtime.services.graphql` through `platform-graphql`. Both transports are credentialed by the shell; the MFE receives only response data. Compatibility falls back only when the required contract capability or named target is unavailable before the request starts. Network, authentication, authorization, and service failures are returned directly and are not replayed through the legacy path.
+
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
 ```bash
@@ -72,7 +74,7 @@ Resolution order:
 Session lifecycle ownership:
 
 - Token refresh scheduling and session-expiry warning UI are owned by the shell runtime.
-- Identity and auth-state observation use the contract auth service when available. Module-registry and auth-gateway requests use the contract HTTP service. GraphQL, VM statistics, and token-exchange paths still consume the legacy shell auth globals during the next migration stages.
+- Identity and auth-state observation use the contract auth service when available. Module-registry, auth-gateway, and VM-statistics REST requests use the contract HTTP service. Platform-management, VM-statistics, and runtime-status GraphQL requests use the contract GraphQL service. Legacy shell auth globals remain only behind the staged compatibility paths and for features that have not yet migrated.
 - For template guidance on logout events and local auth-state cleanup, see `MFE_AUTH_INTEGRATION_REFERENCE.md`.
 
 Build metadata debug helper (devtools):
