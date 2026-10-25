@@ -56,6 +56,8 @@
         "targets": [
           "platform-graphql"
         ],
+        "credentialOwner": "shell",
+        "platformGraphqlHasuraExchange": true,
         "legacyDirectFetchFallback": true
       }
     },

@@ -156,6 +156,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
         },
         health() {
           const authCapability = runtime.capabilities.find((capability) => capability.name === "auth");
+          const graphqlCapability = runtime.capabilities.find((capability) => capability.name === "graphql");
           let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
           let authRoleCount = 0;
           let authPermissionCount = 0;
@@ -180,6 +181,8 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               authStatus,
               authRoleCount,
               authPermissionCount,
+              platformGraphqlSource: "runtime.services.graphql",
+              platformGraphqlAvailable: Boolean(graphqlCapability && graphqlCapability.available !== false),
             },
           };
         },

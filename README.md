@@ -50,6 +50,8 @@ Identity and session lifecycle now prefer `runtime.services.auth`. The MFE reads
 
 The module-registry and auth-gateway JSON clients now prefer `runtime.services.http`. The shell resolves their named targets and attaches fresh credentials without exposing those credentials to the MFE. Compatibility falls back to the legacy request path only when the contract HTTP capability or named target is unavailable before a network request begins; service and authorization failures are returned directly and are never replayed through the fallback path.
 
+Platform-management GraphQL now prefers `runtime.services.graphql` with the named `platform-graphql` target. The shell owns login-token refresh, Hasura token exchange, credential caching, and bearer attachment; the MFE receives only the GraphQL response envelope. The legacy direct GraphQL/token-exchange path remains temporarily available only when the contract capability, target, or exchange configuration is unavailable before a GraphQL request begins. Authentication, authorization, exchange-service, and GraphQL failures are not replayed through the legacy path.
+
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
 ```bash

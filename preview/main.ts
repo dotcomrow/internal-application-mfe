@@ -6,6 +6,8 @@ import type {
   AuthSnapshot,
   HttpBody,
   HttpRequest,
+  JsonObject,
+  JsonValue,
   ShellRuntimeV1,
 } from "@dotcomrow/shell-contract";
 
@@ -7398,6 +7400,8 @@ let activeContractRuntime: ShellRuntimeV1 | undefined;
 let activeContractAuthSnapshot: AuthSnapshot | null = null;
 let activeContractAuthUnsubscribe: (() => void) | null = null;
 let contractAuthFallbackReported = false;
+let contractPlatformGraphqlFallbackReported = false;
+let contractPlatformGraphqlActiveReported = false;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
 }
@@ -7426,6 +7430,8 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   const changed = authSnapshotKey(previous) !== authSnapshotKey(snapshot);
   activeContractAuthSnapshot = snapshot;
   contractAuthFallbackReported = false;
+  contractPlatformGraphqlFallbackReported = false;
+  contractPlatformGraphqlActiveReported = false;
 
   if (changed && previous) {
     vmStatsHasuraExchangeTokenCache = null;
@@ -7470,6 +7476,8 @@ function installContractAuthBridge(runtime: ShellRuntimeV1 | undefined): void {
   activeContractAuthUnsubscribe = null;
   activeContractAuthSnapshot = null;
   contractAuthFallbackReported = false;
+  contractPlatformGraphqlFallbackReported = false;
+  contractPlatformGraphqlActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 
   if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
@@ -7496,6 +7504,8 @@ function uninstallContractAuthBridge(): void {
   activeContractAuthUnsubscribe = null;
   activeContractAuthSnapshot = null;
   contractAuthFallbackReported = false;
+  contractPlatformGraphqlFallbackReported = false;
+  contractPlatformGraphqlActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 }
 
@@ -8987,7 +8997,7 @@ type ContractHttpAttempt<T> =
   | { handled: true; value: T }
   | { handled: false };
 
-const CONTRACT_HTTP_FALLBACK_CODES = new Set([
+const CONTRACT_TRANSPORT_FALLBACK_CODES = new Set([
   "CAPABILITY_UNAVAILABLE",
   "INCOMPATIBLE_CONTRACT",
   "NOT_FOUND",
@@ -9056,7 +9066,7 @@ async function requestContractJson<T>(
   if (result.ok) {
     return { handled: true, value: result.value.data };
   }
-  if (CONTRACT_HTTP_FALLBACK_CODES.has(result.error.code)) {
+  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
     runtime.services.telemetry.event("mfe.internal.operations.contract_http_fallback", {
       target,
       migrationFallback: true,
@@ -9469,10 +9479,85 @@ function resolvePlatformGraphQLEndpoint(): string {
   return normalizeGraphQLEndpoint(platformManagementConfig.graphqlEndpoint || DEFAULT_PLATFORM_GRAPHQL_ENDPOINT);
 }
 
+type ContractPlatformGraphqlAttempt<TData> =
+  | { handled: true; envelope: GraphQLEnvelope<TData> }
+  | { handled: false };
+
+async function requestContractPlatformGraphql<TData>(
+  query: string,
+  variables: Record<string, unknown>,
+): Promise<ContractPlatformGraphqlAttempt<TData>> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "graphql")) {
+    return { handled: false };
+  }
+
+  const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
+    target: "platform-graphql",
+    document: query,
+    variables: variables as JsonObject,
+    timeoutMs: platformManagementConfig.requestTimeoutMs,
+    cacheMode: "bypass",
+  });
+  if (result.ok) {
+    if (!contractPlatformGraphqlActiveReported) {
+      contractPlatformGraphqlActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_graphql_active", {
+        target: "platform-graphql",
+        credentialOwner: "shell",
+      });
+    }
+    return {
+      handled: true,
+      envelope: result.value as unknown as GraphQLEnvelope<TData>,
+    };
+  }
+
+  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
+    if (!contractPlatformGraphqlFallbackReported) {
+      contractPlatformGraphqlFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_graphql_fallback", {
+        target: "platform-graphql",
+        migrationFallback: true,
+        errorCode: result.error.code,
+      });
+    }
+    return { handled: false };
+  }
+
+  const details = asRecord(result.error.details);
+  const rawStatus = details?.status;
+  const status = typeof rawStatus === "number"
+    ? rawStatus
+    : Number.parseInt(asString(rawStatus), 10) || 0;
+  throw createHttpError(
+    status,
+    extractErrorMessage(details?.response, result.error.message),
+  );
+}
+
+function unwrapPlatformGraphqlData<TData>(envelope: GraphQLEnvelope<TData>): TData {
+  if (Array.isArray(envelope.errors) && envelope.errors.length > 0) {
+    const messages = envelope.errors
+      .map((entry) => asString(entry?.message))
+      .filter(Boolean);
+    throw new Error(messages.join("; ") || "Hasura GraphQL returned an error.");
+  }
+  if (!envelope.data) {
+    throw new Error("Hasura GraphQL response did not include data.");
+  }
+  return envelope.data;
+}
+
 async function requestPlatformGraphql<TData>(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<TData> {
+  const contractAttempt = await requestContractPlatformGraphql<TData>(query, variables);
+  if (contractAttempt.handled) {
+    return unwrapPlatformGraphqlData(contractAttempt.envelope);
+  }
+
   const token = await resolvePlatformGraphqlAuthToken();
   const headers = new Headers(buildAuthHeaders(token));
   headers.set("content-type", "application/json");
@@ -9500,17 +9585,7 @@ async function requestPlatformGraphql<TData>(
       throw createHttpError(response.status, extractErrorMessage(payload, `Hasura GraphQL failed (${response.status}).`));
     }
 
-    const envelope = payload as GraphQLEnvelope<TData>;
-    if (Array.isArray(envelope.errors) && envelope.errors.length > 0) {
-      const messages = envelope.errors
-        .map((entry) => asString(entry?.message))
-        .filter(Boolean);
-      throw new Error(messages.join("; ") || "Hasura GraphQL returned an error.");
-    }
-    if (!envelope.data) {
-      throw new Error("Hasura GraphQL response did not include data.");
-    }
-    return envelope.data;
+    return unwrapPlatformGraphqlData(payload as GraphQLEnvelope<TData>);
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw createHttpError(408, `Hasura GraphQL timed out after ${platformManagementConfig.requestTimeoutMs}ms.`);
