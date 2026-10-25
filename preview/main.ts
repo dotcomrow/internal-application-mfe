@@ -4,6 +4,7 @@
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
 import type {
   AuthSnapshot,
+  ContractErrorCode,
   DeviceSnapshot,
   HttpBody,
   HttpRequest,
@@ -13,6 +14,8 @@ import type {
   NetworkSnapshot,
   NotificationContext,
   ShellRuntimeV1,
+  SyncOperation,
+  SyncReceipt,
   UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
 
@@ -27,6 +30,7 @@ type ViewId =
   | "deployments"
   | "notifications"
   | "templates"
+  | "sync-lab"
   | "preferences";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
@@ -1070,6 +1074,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "deployments", label: "Apps", summary: "Deployments", icon: "🚀" },
   { id: "notifications", label: "Notifications", summary: "Delivery tests", icon: "🔔" },
   { id: "templates", label: "Templates", summary: "Notification content", icon: "🗂️" },
+  { id: "sync-lab", label: "PWA Sync", summary: "Durable queue tests", icon: "↻" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
@@ -2507,6 +2512,7 @@ function isView(value: unknown): value is ViewId {
     value === "deployments" ||
     value === "notifications" ||
     value === "templates" ||
+    value === "sync-lab" ||
     value === "preferences"
   );
 }
@@ -7140,6 +7146,11 @@ let contractStorageMutationGeneration = 0;
 let contractStorageActiveReported = false;
 let contractCacheActiveReported = false;
 let contractSyncPolicyReported = false;
+let contractSyncReceipts: SyncReceipt[] = [];
+let contractSyncLoading = false;
+let contractSyncLoaded = false;
+let contractSyncMessage = "";
+let activeContractSyncUnsubscribe: (() => void) | null = null;
 let activeMountRawProps: MfeManagerProps | Record<string, unknown> | null | undefined;
 const contractStorageWriteChains = new Map<string, Promise<void>>();
 
@@ -7275,12 +7286,21 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   }
 
   requireContractCapability(runtime, "sync");
+  activeContractSyncUnsubscribe = runtime.services.sync.subscribe((receipt) => {
+    if (activeContractRuntime !== runtime) return;
+    const existingIndex = contractSyncReceipts.findIndex((entry) => entry.operationId === receipt.operationId);
+    if (existingIndex >= 0) contractSyncReceipts[existingIndex] = receipt;
+    else contractSyncReceipts = [receipt, ...contractSyncReceipts];
+    if (state.activeView === "sync-lab") render();
+  });
+  void refreshContractSyncReceipts(false);
   if (!contractSyncPolicyReported) {
     contractSyncPolicyReported = true;
     runtime.services.telemetry.event("mfe.internal.operations.contract_sync_policy_active", {
       capabilityAvailable: true,
-      automaticReplay: false,
-      administrativeMutations: "foreground-only",
+      automaticReplay: "declared-read-and-idempotent-write-only",
+      administrativeMutations: "excluded-unless-explicitly-declared",
+      destructiveOperations: "foreground-confirmation-only",
     });
   }
 
@@ -7295,10 +7315,12 @@ function uninstallContractExperienceBridge(): void {
   activeContractNetworkUnsubscribe?.();
   activeContractNavigationUnsubscribe?.();
   activeContractUpdateUnsubscribe?.();
+  activeContractSyncUnsubscribe?.();
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
   activeContractNavigationUnsubscribe = null;
   activeContractUpdateUnsubscribe = null;
+  activeContractSyncUnsubscribe = null;
   activeContractDeviceSnapshot = null;
   activeContractNetworkSnapshot = null;
   activeContractUpdateSnapshot = null;
@@ -7311,6 +7333,10 @@ function uninstallContractExperienceBridge(): void {
   contractStorageActiveReported = false;
   contractCacheActiveReported = false;
   contractSyncPolicyReported = false;
+  contractSyncReceipts = [];
+  contractSyncLoading = false;
+  contractSyncLoaded = false;
+  contractSyncMessage = "";
 }
 
 function syncContractNavigation(view: ViewId): void {
@@ -8136,6 +8162,11 @@ function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void
 }
 
 function maybeLoadDataForActiveView(view: ViewId): void {
+  if (view === "sync-lab") {
+    void refreshContractSyncReceipts();
+    return;
+  }
+
   if (view === "mfe-management") {
     if (!mfeListLoaded && !mfeListLoading) {
       void loadMfeCatalog();
@@ -17748,6 +17779,349 @@ async function setPreferredNotificationDevice(subscriptionId: string): Promise<v
   }
 }
 
+type SyncProbeMode = "success" | "delayed" | "retryable" | "conflict" | "idempotent" | "destructive";
+
+function syncProbeKey(prefix: string): string {
+  const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `${prefix}-${suffix}`;
+}
+
+function buildSyncProbeOperation(mode: SyncProbeMode, deduplicationKey?: string): SyncOperation {
+  const submittedAt = nowStamp();
+  const common = {
+    version: "1.0.0",
+    payload: { mode, submittedAt },
+    conflictPolicy: mode === "conflict" ? "manual" as const : "server-wins" as const,
+    ...(deduplicationKey ? { deduplicationKey } : {}),
+    retry: {
+      maxAttempts: mode === "retryable" ? 3 : 5,
+      initialDelayMs: 1000,
+      maxDelayMs: 5000,
+      backoffMultiplier: 2,
+      retryableCodes: ["NETWORK_UNAVAILABLE", "RATE_LIMITED", "SERVICE_UNAVAILABLE", "TIMEOUT"] as ContractErrorCode[],
+    },
+  };
+  if (mode === "idempotent" || mode === "destructive") {
+    const idempotencyKey = syncProbeKey(mode);
+    const execution = {
+      kind: "http" as const,
+      request: {
+        target: "shell",
+        path: "/api/sync/probe",
+        method: "POST" as const,
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: { mode, submittedAt, demonstrationOnly: true },
+        query: { mode: "success" },
+        cacheMode: "bypass" as const,
+      },
+    };
+    if (mode === "destructive") {
+      return {
+        ...common,
+        type: "internal.sync.probe.destructive",
+        execution,
+        safety: "destructive",
+        idempotencyKey,
+        conflictPolicy: "manual",
+        requiresForeground: true,
+        requiresConfirmation: true,
+      };
+    }
+    return {
+      ...common,
+      type: "internal.sync.probe.idempotent-write",
+      execution,
+      safety: "idempotent-write",
+      idempotencyKey,
+      requiresForeground: false,
+      requiresConfirmation: false,
+    };
+  }
+  return {
+    ...common,
+    type: "internal.sync.probe.read",
+    execution: {
+      kind: "http",
+      request: {
+        target: "shell",
+        path: "/api/sync/probe",
+        method: "GET",
+        query: { mode: mode === "delayed" ? "success" : mode },
+        cacheMode: "bypass",
+      },
+    },
+    safety: "read",
+    requiresForeground: false,
+    requiresConfirmation: false,
+    ...(mode === "delayed" ? { notBefore: new Date(Date.now() + 15_000).toISOString() } : {}),
+  };
+}
+
+async function refreshContractSyncReceipts(showLoading = true): Promise<void> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "sync")) return;
+  if (showLoading) {
+    contractSyncLoading = true;
+    render();
+  }
+  const result = await runtime.services.sync.list({ limit: 100 });
+  contractSyncLoading = false;
+  contractSyncLoaded = true;
+  if (!result.ok) {
+    contractSyncMessage = result.error.message;
+  } else {
+    contractSyncReceipts = result.value;
+    contractSyncMessage = result.value.length === 0 ? "The current identity has no synchronization receipts." : "";
+  }
+  if (state.activeView === "sync-lab") render();
+}
+
+async function enqueueSyncProbe(mode: SyncProbeMode): Promise<void> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "sync");
+  if (mode === "destructive" && !window.confirm(
+    "Run the harmless destructive-operation simulation? The queue will require foreground execution, but the probe endpoint does not change data.",
+  )) return;
+  contractSyncLoading = true;
+  contractSyncMessage = `Queueing ${mode} probe...`;
+  render();
+  const result = await runtime.services.sync.enqueue(
+    buildSyncProbeOperation(mode),
+    mode === "destructive" ? { confirmed: true } : undefined,
+  );
+  contractSyncLoading = false;
+  if (!result.ok) {
+    contractSyncMessage = result.error.message;
+    setToast(result.error.message, "error");
+  } else {
+    contractSyncMessage = `Queued ${result.value.operationType} as ${result.value.operationId}.`;
+    setToast(`${mode} synchronization probe queued.`, "success");
+  }
+  await refreshContractSyncReceipts(false);
+}
+
+async function verifySyncDeduplication(): Promise<void> {
+  const runtime = requireContractRuntime();
+  const deduplicationKey = syncProbeKey("dedupe");
+  const operation = buildSyncProbeOperation("delayed", deduplicationKey);
+  const first = await runtime.services.sync.enqueue(operation);
+  const second = await runtime.services.sync.enqueue(operation);
+  if (!first.ok || !second.ok) {
+    const message = !first.ok ? first.error.message : !second.ok ? second.error.message : "Deduplication probe failed.";
+    contractSyncMessage = message;
+    setToast(message, "error");
+  } else if (first.value.operationId !== second.value.operationId) {
+    contractSyncMessage = "Deduplication failed: the same key produced two operation IDs.";
+    setToast(contractSyncMessage, "error");
+  } else {
+    contractSyncMessage = `Deduplication passed with operation ${first.value.operationId}.`;
+    setToast("Synchronization deduplication passed.", "success");
+  }
+  await refreshContractSyncReceipts(false);
+}
+
+async function flushContractSyncQueue(): Promise<void> {
+  const runtime = requireContractRuntime();
+  contractSyncLoading = true;
+  contractSyncMessage = "Flushing eligible background operations...";
+  render();
+  const result = await runtime.services.sync.flush({ foreground: false });
+  contractSyncLoading = false;
+  contractSyncMessage = result.ok
+    ? `Flush completed with ${result.value.length} processed operation${result.value.length === 1 ? "" : "s"}.`
+    : result.error.message;
+  if (!result.ok) setToast(result.error.message, "error");
+  await refreshContractSyncReceipts(false);
+}
+
+async function cancelContractSyncOperation(operationId: string): Promise<void> {
+  const result = await requireContractRuntime().services.sync.cancel(operationId);
+  if (!result.ok || !result.value) {
+    setToast(result.ok ? "The operation is already running or terminal." : result.error.message, "error");
+  } else {
+    setToast("Synchronization operation cancelled.", "success");
+  }
+  await refreshContractSyncReceipts(false);
+}
+
+async function retryContractSyncOperation(receipt: SyncReceipt): Promise<void> {
+  if (receipt.requiresConfirmation && !window.confirm(
+    `Retry ${receipt.operationType}? This operation requires a new explicit confirmation.`,
+  )) return;
+  const result = await requireContractRuntime().services.sync.retry(
+    receipt.operationId,
+    receipt.requiresConfirmation ? { confirmed: true } : undefined,
+  );
+  if (!result.ok) setToast(result.error.message, "error");
+  else setToast("Synchronization operation queued for retry.", "success");
+  await refreshContractSyncReceipts(false);
+}
+
+function syncReceiptDetail(receipt: SyncReceipt): string {
+  const parts = [
+    `${receipt.attemptCount} attempt${receipt.attemptCount === 1 ? "" : "s"}`,
+    `submitted ${formatStamp(receipt.submittedAt)}`,
+  ];
+  if (receipt.nextAttemptAt) parts.push(`next ${formatStamp(receipt.nextAttemptAt)}`);
+  if (receipt.completedAt) parts.push(`completed ${formatStamp(receipt.completedAt)}`);
+  return parts.join(" · ");
+}
+
+function createSyncLabPage(): HTMLElement {
+  if (!contractSyncLoaded && !contractSyncLoading) {
+    window.queueMicrotask(() => void refreshContractSyncReceipts());
+  }
+  return createElement("section", (section) => {
+    section.className = "section-card";
+    section.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap";
+        header.append(
+          createElement("h2", (heading) => { heading.textContent = "PWA synchronization lab"; }),
+          createElement("p", (copy) => {
+            copy.className = "section-muted";
+            copy.textContent = "Exercises the shell-owned durable queue without placing real administrative mutations into automatic replay.";
+          }),
+        );
+      }),
+      createElement("div", (metrics) => {
+        metrics.className = "metrics-grid";
+        const states: Array<SyncReceipt["state"]> = ["queued", "running", "succeeded", "failed", "conflict", "cancelled"];
+        for (const receiptState of states) {
+          const count = contractSyncReceipts.filter((receipt) => receipt.state === receiptState).length;
+          metrics.append(createElement("article", (card) => {
+            card.className = "metric-card";
+            card.append(
+              createElement("h3", (heading) => { heading.textContent = receiptState; }),
+              createElement("p", (value) => { value.textContent = String(count); }),
+            );
+          }));
+        }
+      }),
+      createElement("div", (controls) => {
+        controls.className = "form-card";
+        controls.append(
+          createElement("h3", (heading) => { heading.textContent = "Queue probes"; }),
+          createElement("p", (copy) => {
+            copy.className = "section-muted";
+            copy.textContent = "Use delayed work to test cancellation or close the installed app and return after fifteen seconds to test startup replay.";
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions form-actions";
+            const probes: Array<{ mode: SyncProbeMode; label: string }> = [
+              { mode: "success", label: "Read success" },
+              { mode: "delayed", label: "Delayed read" },
+              { mode: "idempotent", label: "Idempotent write" },
+              { mode: "retryable", label: "Retry exhaustion" },
+              { mode: "conflict", label: "Conflict" },
+              { mode: "destructive", label: "Foreground simulation" },
+            ];
+            for (const probe of probes) {
+              actions.append(createElement("button", (button) => {
+                button.type = "button";
+                button.className = probe.mode === "destructive" ? "danger" : "secondary";
+                button.textContent = probe.label;
+                button.disabled = contractSyncLoading;
+                button.addEventListener("click", () => void enqueueSyncProbe(probe.mode));
+              }));
+            }
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Test deduplication";
+                button.disabled = contractSyncLoading;
+                button.addEventListener("click", () => void verifySyncDeduplication());
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Flush eligible";
+                button.disabled = contractSyncLoading || activeContractNetworkSnapshot?.online === false;
+                button.addEventListener("click", () => void flushContractSyncQueue());
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Refresh receipts";
+                button.disabled = contractSyncLoading;
+                button.addEventListener("click", () => void refreshContractSyncReceipts());
+              }),
+            );
+          }),
+          createElement("p", (status) => {
+            status.className = "section-muted";
+            status.setAttribute("role", "status");
+            status.textContent = contractSyncLoading ? "Synchronization operation in progress..." : contractSyncMessage;
+          }),
+        );
+      }),
+      createElement("div", (list) => {
+        list.className = "record-list";
+        for (const receipt of contractSyncReceipts) {
+          list.append(createElement("article", (card) => {
+            card.className = "record-card";
+            card.append(
+              createElement("div", (header) => {
+                header.className = "record-header";
+                header.append(
+                  createElement("h3", (heading) => { heading.textContent = receipt.operationType; }),
+                  createElement("span", (chip) => {
+                    chip.className = "chip";
+                    chip.textContent = receipt.state;
+                  }),
+                );
+              }),
+              createElement("p", (detail) => {
+                detail.className = "section-muted";
+                detail.textContent = syncReceiptDetail(receipt);
+              }),
+              createElement("p", (identifier) => {
+                identifier.className = "section-muted";
+                identifier.textContent = receipt.operationId;
+              }),
+            );
+            if (receipt.error) {
+              const receiptError = receipt.error;
+              card.append(createElement("p", (error) => {
+                error.className = "organization-error";
+                error.textContent = `${receiptError.code}: ${receiptError.message}`;
+              }));
+            }
+            if (receipt.result !== undefined) {
+              card.append(createElement("pre", (result) => {
+                result.className = "code-block";
+                result.textContent = JSON.stringify(receipt.result, null, 2);
+              }));
+            }
+            card.append(createElement("div", (actions) => {
+              actions.className = "inline-actions";
+              if (["queued", "failed", "conflict"].includes(receipt.state)) {
+                actions.append(createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary";
+                  button.textContent = "Cancel";
+                  button.addEventListener("click", () => void cancelContractSyncOperation(receipt.operationId));
+                }));
+              }
+              if (receipt.state === "failed" || receipt.state === "conflict") {
+                actions.append(createElement("button", (button) => {
+                  button.type = "button";
+                  button.className = "secondary";
+                  button.textContent = "Retry";
+                  button.addEventListener("click", () => void retryContractSyncOperation(receipt));
+                }));
+              }
+            }));
+          }));
+        }
+      }),
+    );
+  });
+}
+
 function createPreferencesPage(): HTMLElement {
   const providers = getConfiguredNotificationPreferenceProviders();
   const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
@@ -21509,6 +21883,8 @@ function createContent(): HTMLElement {
       return createPlatformNotificationsPage();
     case "templates":
       return createPlatformNotificationTemplatesPage();
+    case "sync-lab":
+      return createSyncLabPage();
     case "preferences":
       return createPreferencesPage();
     case "overview":

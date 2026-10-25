@@ -1,11 +1,11 @@
 {
-  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.1.0/packages/shell-contract/schemas/module-manifest.schema.json",
+  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.2.0/packages/shell-contract/schemas/module-manifest.schema.json",
   "kind": "suncoast.module",
   "manifestVersion": "1.0",
   "contract": {
     "name": "@dotcomrow/shell-contract",
     "supported": {
-      "minimum": "1.0.0",
+      "minimum": "1.1.0",
       "maximumExclusive": "2.0.0"
     }
   },
@@ -108,11 +108,53 @@
     {
       "name": "sync",
       "level": "required",
-      "reason": "Declares that administrative mutations are foreground-only and are never queued for automatic replay.",
+      "reason": "Exercises durable read, idempotent-write, retry, conflict, cancellation, and foreground-only synchronization while keeping real administrative mutations out of the replay queue.",
       "configuration": {
-        "automaticReplay": false,
-        "queuedOperationTypes": [],
-        "destructiveOperations": "foreground-only"
+        "operations": [
+          {
+            "type": "internal.sync.probe.read",
+            "version": "1.0.0",
+            "description": "Runs a harmless same-origin read probe for immediate, delayed, retry, conflict, and cancellation testing.",
+            "safety": "read",
+            "executionKinds": ["http"],
+            "targets": ["shell"],
+            "httpMethods": ["GET"],
+            "httpPaths": ["/api/sync/probe"],
+            "automaticReplay": true,
+            "requiresForeground": false,
+            "requiresConfirmation": false
+          },
+          {
+            "type": "internal.sync.probe.idempotent-write",
+            "version": "1.0.0",
+            "description": "Runs a harmless idempotent-write echo probe with a required idempotency key.",
+            "safety": "idempotent-write",
+            "executionKinds": ["http"],
+            "targets": ["shell"],
+            "httpMethods": ["POST"],
+            "httpPaths": ["/api/sync/probe"],
+            "automaticReplay": true,
+            "requiresForeground": false,
+            "requiresConfirmation": false
+          },
+          {
+            "type": "internal.sync.probe.destructive",
+            "version": "1.0.0",
+            "description": "Simulates a destructive operation solely to verify foreground and confirmation enforcement.",
+            "safety": "destructive",
+            "executionKinds": ["http"],
+            "targets": ["shell"],
+            "httpMethods": ["POST"],
+            "httpPaths": ["/api/sync/probe"],
+            "automaticReplay": false,
+            "requiresForeground": true,
+            "requiresConfirmation": true
+          }
+        ],
+        "maxQueuedOperations": 100,
+        "maxPayloadBytes": 262144,
+        "maxResultBytes": 65536,
+        "purgePendingOnIdentityChange": true
       }
     },
     {

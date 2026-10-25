@@ -34,6 +34,36 @@ if (contractManifest.execution.entry !== "./mfe-internal-operations.js") {
   throw new Error("Contract execution entry must resolve beside the published manifest.");
 }
 
+if (contractManifest.contract.supported.minimum !== "1.1.0") {
+  throw new Error("Contract-only synchronization requires shell contract 1.1.0 or newer.");
+}
+
+const syncCapability = contractManifest.capabilities.find((capability) => capability.name === "sync");
+const syncOperationTypes = new Set(
+  (syncCapability?.configuration?.operations ?? []).map((operation) => operation.type),
+);
+for (const operationType of [
+  "internal.sync.probe.read",
+  "internal.sync.probe.idempotent-write",
+  "internal.sync.probe.destructive",
+]) {
+  if (!syncOperationTypes.has(operationType)) {
+    throw new Error(`Sync capability must declare ${operationType}.`);
+  }
+}
+for (const operation of syncCapability?.configuration?.operations ?? []) {
+  if (operation.executionKinds.length !== 1
+    || operation.executionKinds[0] !== "http"
+    || operation.targets.length !== 1
+    || operation.targets[0] !== "shell"
+    || operation.httpPaths.length !== 1
+    || operation.httpPaths[0] !== "/api/sync/probe"
+    || operation.httpMethods.length !== 1
+    || !["GET", "POST"].includes(operation.httpMethods[0])) {
+    throw new Error(`Sync probe ${operation.type} must be restricted to the shell HTTP target.`);
+  }
+}
+
 if (contractManifest.io.propsSchema.uri !== "./module.definition.json#/io/props_schema") {
   throw new Error("Contract props schema must reference the compatibility definition's props schema.");
 }

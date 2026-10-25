@@ -51,7 +51,9 @@ All manifest capabilities are required. Mounting fails before rendering when any
 - `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification data through `platform-graphql`.
 - `runtime.services.storage` is the only persistence path for preferences and view configuration; there are no `localStorage` reads or dual-writes.
 - `runtime.services.notifications` owns the service worker, browser-push registration, subscription persistence, and keep-alive.
-- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, and `sync` own their respective lifecycle behavior. Administrative mutations remain foreground-only and are never automatically replayed.
+- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, and `sync` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Real administrative mutations remain outside the queue.
+
+The synchronization manifest allowlist declares three probe operation types. Queue records are scoped to the current app, site, release channel, module, and authenticated subject. They contain no credentials; the shell reacquires credentials at execution time and purges pending work when identity changes.
 
 The production build runs `validate:bundle`, which rejects legacy registry globals, shell/auth globals, browser token storage, direct service-worker registration, direct push subscription, and compatibility telemetry markers if any survive bundling.
 
@@ -206,7 +208,7 @@ Module registry service endpoint called by workflow:
 
 ## Important Runtime Note
 
-This MFE requires a contract-v1 shell. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. There is no legacy mounting surface.
+This MFE requires a shell implementing `@dotcomrow/shell-contract` protocol 1.1 or newer. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. There is no legacy mounting surface.
 
 ## Scripts
 

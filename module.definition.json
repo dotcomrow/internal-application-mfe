@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.0.0",
+  "contract_version": "1.1.0",
   "module_key": "mfe-internal-operations",
   "provider": "mfe",
   "component_type": "mfe.internal.operations",
@@ -605,7 +605,7 @@
       }
     },
     "queue": {
-      "supported": false,
+      "supported": true,
       "max_inflight": 64,
       "drop_policy": "backpressure",
       "ordering_key": "instance_id"
@@ -613,11 +613,11 @@
   },
   "capabilities": {
     "network": true,
-    "storage": false,
-    "navigation": false,
+    "storage": true,
+    "navigation": true,
     "sensors": false,
     "notifications": true,
-    "background_tasks": false
+    "background_tasks": true
   },
   "lifecycle": {
     "hooks": [
@@ -631,7 +631,7 @@
     "supports_suspend": false
   },
   "compatibility": {
-    "min_host_contract_version": "1.0.0",
+    "min_host_contract_version": "1.1.0",
     "breaking_change_policy": "semver-major"
   }
 }
