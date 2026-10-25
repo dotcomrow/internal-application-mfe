@@ -2,7 +2,11 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
-import type { ShellRuntimeV1 } from "@dotcomrow/shell-contract";
+import type {
+  HttpBody,
+  HttpRequest,
+  ShellRuntimeV1,
+} from "@dotcomrow/shell-contract";
 
 type ViewId =
   | "overview"
@@ -7263,18 +7267,11 @@ async function confirmPublishToProdDialog(): Promise<void> {
   render();
 
   try {
-    const token = await readShellAuthTokenWithRetry();
-    if (!token) {
-      setToast("Sign in required to publish to prod.", "error");
-      return;
-    }
-
     await promoteMfeVersion(
       dialogState.moduleKey,
       dialogState.moduleVersion,
       dialogState.sourceChannel,
       dialogState.targetChannel,
-      token,
     );
   } finally {
     publishToProdSubmitting = false;
@@ -7396,6 +7393,7 @@ let toastState: { message: string; tone: "info" | "error" | "success"; hiding: b
 };
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
+let activeContractRuntime: ShellRuntimeV1 | undefined;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
 }
@@ -8884,7 +8882,105 @@ function parseJsonPayload(text: string): unknown | null {
   }
 }
 
+type ContractHttpAttempt<T> =
+  | { handled: true; value: T }
+  | { handled: false };
+
+const CONTRACT_HTTP_FALLBACK_CODES = new Set([
+  "CAPABILITY_UNAVAILABLE",
+  "INCOMPATIBLE_CONTRACT",
+  "NOT_FOUND",
+]);
+
+function normalizeContractHttpMethod(method: string | undefined): HttpRequest["method"] | null {
+  const normalized = (method || "GET").trim().toUpperCase();
+  if (
+    normalized === "GET"
+    || normalized === "HEAD"
+    || normalized === "POST"
+    || normalized === "PUT"
+    || normalized === "PATCH"
+    || normalized === "DELETE"
+  ) {
+    return normalized;
+  }
+  return null;
+}
+
+function normalizeContractHttpBody(body: BodyInit | null | undefined): HttpBody | undefined | null {
+  if (body === undefined || body === null) {
+    return undefined;
+  }
+  if (
+    typeof body === "string"
+    || body instanceof ArrayBuffer
+    || body instanceof Blob
+    || body instanceof FormData
+    || body instanceof URLSearchParams
+  ) {
+    return body;
+  }
+  return null;
+}
+
+async function requestContractJson<T>(
+  target: string,
+  path: string,
+  init: RequestInit,
+): Promise<ContractHttpAttempt<T>> {
+  const runtime = activeContractRuntime;
+  const httpCapability = runtime?.capabilities.find((capability) => capability.name === "http");
+  if (!runtime || httpCapability?.available === false) {
+    return { handled: false };
+  }
+
+  const method = normalizeContractHttpMethod(init.method);
+  const body = normalizeContractHttpBody(init.body);
+  if (!method || body === null) {
+    return { handled: false };
+  }
+
+  const headers = Object.fromEntries(new Headers(init.headers).entries());
+  delete headers.authorization;
+
+  const result = await runtime.services.http.request<T>({
+    target,
+    path,
+    method,
+    headers,
+    body,
+    signal: init.signal ?? undefined,
+    cacheMode: init.cache === "no-store" ? "bypass" : "default",
+  });
+  if (result.ok) {
+    return { handled: true, value: result.value.data };
+  }
+  if (CONTRACT_HTTP_FALLBACK_CODES.has(result.error.code)) {
+    runtime.services.telemetry.event("mfe.internal.operations.contract_http_fallback", {
+      target,
+      migrationFallback: true,
+      errorCode: result.error.code,
+    });
+    return { handled: false };
+  }
+
+  const details = asRecord(result.error.details);
+  const rawStatus = details?.status;
+  const status = typeof rawStatus === "number"
+    ? rawStatus
+    : Number.parseInt(asString(rawStatus), 10) || 0;
+  throw createHttpError(
+    status,
+    extractErrorMessage(details?.response, result.error.message),
+  );
+}
+
 async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const contractResult = await requestContractJson<T>("module-registry", path, init);
+  if (contractResult.handled) {
+    return contractResult.value;
+  }
+
   const token = await readShellAuthTokenWithRetry();
   const headers = new Headers(buildAuthHeaders(token));
   if (init.headers) {
@@ -8908,6 +9004,11 @@ async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): 
 }
 
 async function requestAuthGatewayJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const contractResult = await requestContractJson<T>("auth-gateway", path, init);
+  if (contractResult.handled) {
+    return contractResult.value;
+  }
+
   const token = await readShellAuthTokenWithRetry();
   const headers = new Headers(buildAuthHeaders(token));
   if (init.headers) {
@@ -13554,11 +13655,6 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
       throw new Error("manifest_url or manifest_file is required.");
     }
 
-    const authToken = await readShellAuthTokenWithRetry();
-    if (!authToken) {
-      throw new Error("Sign in required to publish modules.");
-    }
-    const headers = buildAuthHeaders(authToken);
     let response: unknown;
     const requestId = idempotencyKey.trim() || createIdempotencyKey("publish");
 
@@ -13579,21 +13675,13 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
       if (bundleFile) payload.append("bundle_file", bundleFile);
       if (manifestFile) payload.append("manifest_file", manifestFile);
 
-      const multipartHeaders = new Headers(headers);
+      const multipartHeaders = new Headers({ accept: "application/json" });
       multipartHeaders.set("x-idempotency-key", requestId);
-      const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
+      response = await requestMfeRegistryJson<unknown>("/v1/modules/publish", {
         method: "POST",
-        credentials: "omit",
         headers: multipartHeaders,
         body: payload,
       });
-
-      const rawText = await responsePayload.text();
-      const parsed = rawText.trim() ? JSON.parse(rawText) : {};
-      if (!responsePayload.ok) {
-        throw new Error(extractErrorMessage(parsed, `Publish failed (${responsePayload.status}).`));
-      }
-      response = parsed;
     } else {
       const payloadBody = {
         module_key: moduleKey,
@@ -13610,24 +13698,15 @@ async function publishMfeFromForm(form: HTMLFormElement): Promise<void> {
         checksums,
       };
 
-      const responsePayload = await fetch(buildRegistryUrl("/v1/modules/publish"), {
+      response = await requestMfeRegistryJson<unknown>("/v1/modules/publish", {
         method: "POST",
-        credentials: "omit",
         headers: {
-          ...headers,
           "content-type": "application/json",
           accept: "application/json",
           "x-idempotency-key": requestId,
         },
         body: JSON.stringify(payloadBody),
       });
-
-      const rawText = await responsePayload.text();
-      const parsed = rawText.trim() ? JSON.parse(rawText) : {};
-      if (!responsePayload.ok) {
-        throw new Error(extractErrorMessage(parsed, `Publish failed (${responsePayload.status}).`));
-      }
-      response = parsed;
     }
 
     if (!response) {
@@ -13646,7 +13725,6 @@ async function promoteMfeVersion(
   moduleVersion: string,
   sourceChannel: PublishChannel,
   targetChannel: PublishChannel,
-  authToken?: string,
 ): Promise<void> {
   if (!moduleKey || !moduleVersion) {
     setToast("Missing promotion identifiers.", "error");
@@ -13654,36 +13732,24 @@ async function promoteMfeVersion(
   }
 
   try {
-    const resolvedAuthToken = authToken || (await readShellAuthTokenWithRetry());
-    if (!resolvedAuthToken) {
-      throw new Error("Sign in required to publish modules.");
-    }
-
-    const headers = new Headers(buildAuthHeaders(resolvedAuthToken));
+    const headers = new Headers();
     headers.set("content-type", "application/json");
     headers.set("accept", "application/json");
     headers.set("x-idempotency-key", createIdempotencyKey("promote"));
 
-    const responsePayload = await fetch(buildRegistryUrl("/v1/modules/promote"), {
-      method: "POST",
-      credentials: "omit",
-      headers,
-      body: JSON.stringify({
-        module_key: moduleKey,
-        module_version: moduleVersion,
-        source_channel: sourceChannel,
-        target_channel: targetChannel,
-      }),
-    });
-
-    const responseText = await responsePayload.text();
-    const response = parseJsonPayload(responseText);
-    if (response === null) {
-      throw new Error(`Request failed with non-JSON response (${responsePayload.status}).`);
-    }
-    if (!responsePayload.ok) {
-      throw new Error(extractErrorMessage(response, `Failed to promote module (${responsePayload.status}).`));
-    }
+    const response = await requestMfeRegistryJson<Record<string, unknown>>(
+      "/v1/modules/promote",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          module_key: moduleKey,
+          module_version: moduleVersion,
+          source_channel: sourceChannel,
+          target_channel: targetChannel,
+        }),
+      },
+    );
 
     setToast(`Promoted ${moduleKey}@${moduleVersion} (${sourceChannel} -> ${targetChannel}).`, "success");
     await loadMfeCatalog(true);
@@ -13787,13 +13853,11 @@ async function upsertAuthGatewayApp(payload: RegistryAuthGatewayAppUpsertPayload
     throw new Error("Auth gateway backend is not configured.");
   }
 
-  const headers = buildAuthHeaders(await readShellAuthTokenWithRetry());
   const response = await requestAuthGatewayJson<RegistryAuthGatewayAppUpsertResponse>(
     authGatewayConfig.upsertPath,
     {
       method: "POST",
       headers: {
-        ...headers,
         "content-type": "application/json",
         accept: "application/json",
       },
@@ -23301,6 +23365,7 @@ export function mountInternalOperationsMfe(
   }
   applyPreviewStyles();
   appRoot = host;
+  activeContractRuntime = contractRuntime;
   if (!appRoot.id) {
     appRoot.id = "app";
   }
@@ -23345,6 +23410,9 @@ export function mountInternalOperationsMfe(
         moduleKey: contractRuntime.module.moduleKey,
         instanceId: contractRuntime.module.instanceId,
       });
+      if (activeContractRuntime === contractRuntime) {
+        activeContractRuntime = undefined;
+      }
       if (mfeSearchDebounceHandle !== null) {
         window.clearTimeout(mfeSearchDebounceHandle);
         mfeSearchDebounceHandle = null;

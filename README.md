@@ -46,6 +46,8 @@ The bundle exposes both integration surfaces during the migration:
 
 The contract adapter passes the host-owned `ShellRuntimeV1` into the existing module runtime as `contractRuntime`, bridges module events to the contract event service, provides contract lifecycle and health methods, and does not place bearer tokens in the contract context. Existing shell mounting, Directus definitions, props, and globals remain available while individual features migrate to host services.
 
+The module-registry and auth-gateway JSON clients now prefer `runtime.services.http`. The shell resolves their named targets and attaches fresh credentials without exposing those credentials to the MFE. Compatibility falls back to the legacy request path only when the contract HTTP capability or named target is unavailable before a network request begins; service and authorization failures are returned directly and are never replayed through the fallback path.
+
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
 ```bash
@@ -66,7 +68,7 @@ Resolution order:
 Session lifecycle ownership:
 
 - Token refresh scheduling and session-expiry warning UI are owned by the shell runtime.
-- This MFE only consumes shell auth globals (for example `window.__SUNCOAST_AUTH__`) before making requests.
+- Module-registry and auth-gateway requests use the contract HTTP service when available. GraphQL, VM statistics, and token-exchange paths still consume the legacy shell auth globals during the next migration stages.
 - For template guidance on logout events and local auth-state cleanup, see `MFE_AUTH_INTEGRATION_REFERENCE.md`.
 
 Build metadata debug helper (devtools):
