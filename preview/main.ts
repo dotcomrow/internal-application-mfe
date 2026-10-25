@@ -8,6 +8,7 @@ import type {
   HttpRequest,
   JsonObject,
   JsonValue,
+  NotificationContext,
   ShellRuntimeV1,
 } from "@dotcomrow/shell-contract";
 
@@ -7584,6 +7585,8 @@ let contractRuntimeStatusGraphqlFallbackReported = false;
 let contractRuntimeStatusGraphqlActiveReported = false;
 let contractCloudBillingGraphqlFallbackReported = false;
 let contractCloudBillingGraphqlActiveReported = false;
+let contractNotificationsFallbackReported = false;
+let contractNotificationsActiveReported = false;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
 }
@@ -7622,6 +7625,8 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   contractRuntimeStatusGraphqlActiveReported = false;
   contractCloudBillingGraphqlFallbackReported = false;
   contractCloudBillingGraphqlActiveReported = false;
+  contractNotificationsFallbackReported = false;
+  contractNotificationsActiveReported = false;
 
   if (changed && previous) {
     vmStatsHasuraExchangeTokenCache = null;
@@ -7676,6 +7681,8 @@ function installContractAuthBridge(runtime: ShellRuntimeV1 | undefined): void {
   contractRuntimeStatusGraphqlActiveReported = false;
   contractCloudBillingGraphqlFallbackReported = false;
   contractCloudBillingGraphqlActiveReported = false;
+  contractNotificationsFallbackReported = false;
+  contractNotificationsActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 
   if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
@@ -7712,6 +7719,8 @@ function uninstallContractAuthBridge(): void {
   contractRuntimeStatusGraphqlActiveReported = false;
   contractCloudBillingGraphqlFallbackReported = false;
   contractCloudBillingGraphqlActiveReported = false;
+  contractNotificationsFallbackReported = false;
+  contractNotificationsActiveReported = false;
   vmStatsHasuraExchangeTokenCache = null;
 }
 
@@ -11081,6 +11090,103 @@ function readShellBrowserNotifications(): SuncoastBrowserNotifications | null {
   return shellGlobal.__SUNCOAST_BROWSER_NOTIFICATIONS__ ?? null;
 }
 
+type ContractNotificationAttempt =
+  | {
+      handled: true;
+      context: NotificationContext;
+      registrationError?: string;
+    }
+  | { handled: false };
+
+async function resolveContractNotificationContext(
+  app: PlatformApp,
+  operationType: PlatformOperationType,
+): Promise<ContractNotificationAttempt> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "notifications")) {
+    if (runtime && !contractNotificationsFallbackReported) {
+      contractNotificationsFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_notifications_fallback", {
+        service: "notifications",
+        migrationFallback: true,
+        reason: "capability_unavailable",
+      });
+    }
+    return { handled: false };
+  }
+
+  const result = await runtime.services.notifications.ensureRegistered({
+    appId: app.id,
+    tags: ["internal-operations", `operation:${operationType}`],
+  });
+  if (result.ok) {
+    if (!contractNotificationsActiveReported) {
+      contractNotificationsActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_notifications_active", {
+        service: "notifications",
+        serviceWorkerOwner: "shell",
+        subscriptionOwner: "shell",
+      });
+    }
+    return { handled: true, context: result.value };
+  }
+
+  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
+    if (!contractNotificationsFallbackReported) {
+      contractNotificationsFallbackReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_notifications_fallback", {
+        service: "notifications",
+        migrationFallback: true,
+        errorCode: result.error.code,
+      });
+    }
+    return { handled: false };
+  }
+
+  runtime.services.telemetry.error(result.error, {
+    service: "notifications",
+    operationType,
+  });
+  return {
+    handled: true,
+    context: {
+      available: false,
+      permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+      reason: `contract_${result.error.code.toLowerCase()}`,
+    },
+    registrationError: result.error.message,
+  };
+}
+
+function createPlatformBrowserNotificationContextFromContract(
+  contractContext: NotificationContext,
+  app: PlatformApp,
+  operationType: PlatformOperationType,
+  registrationError?: string,
+): PlatformBrowserNotificationContext {
+  const base = createPlatformBrowserNotificationContextBase(app, operationType);
+  const permission = normalizePlatformNotificationPermission(
+    contractContext.permission,
+    base.browser_push.permission,
+  );
+  const available = contractContext.available === true;
+  return finalizePlatformBrowserNotificationContext({
+    ...base,
+    browser_push: {
+      ...base.browser_push,
+      supported: permission !== "unsupported",
+      available,
+      reason: contractContext.reason || (available ? "browser_push_registered" : `permission_${permission}`),
+      permission,
+      service_worker_ready: available,
+      browser_installation_id: contractContext.installationId || base.browser_push.browser_installation_id,
+      subscription_id: contractContext.subscriptionId || null,
+      registration_status: available ? "registered" : registrationError ? "failed" : "not_attempted",
+      registration_error: registrationError || null,
+    },
+  });
+}
+
 async function resolveShellPlatformBrowserNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
@@ -11283,6 +11389,16 @@ async function resolvePlatformBrowserNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
 ): Promise<PlatformBrowserNotificationContext> {
+  const contractAttempt = await resolveContractNotificationContext(app, operationType);
+  if (contractAttempt.handled) {
+    return createPlatformBrowserNotificationContextFromContract(
+      contractAttempt.context,
+      app,
+      operationType,
+      contractAttempt.registrationError,
+    );
+  }
+
   const shellContext = await resolveShellPlatformBrowserNotificationContext(app, operationType);
   if (shellContext) {
     return shellContext;

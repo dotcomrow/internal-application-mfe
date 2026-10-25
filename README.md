@@ -56,6 +56,8 @@ VM-statistics snapshot/system reads now prefer `runtime.services.http` through t
 
 Cloud-billing Hasura actions now use the same shell-owned `runtime.services.graphql` and `platform-graphql` target. Existing action discovery, normalized billing payloads, configuration, and local-development sample fallback remain unchanged. The direct credential/token-exchange path is retained only for a staged host that reports the contract capability or target as unavailable before sending a request.
 
+Browser notification registration now prefers `runtime.services.notifications`. The shell owns service-worker registration, push-subscription creation, backend persistence, and keep-alive; the MFE receives only the resulting notification context and never handles push endpoint or encryption-key material on the contract path. Permission prompting remains shell-owned and user-initiated. The existing shell-global and direct browser registration implementations remain available only when a staged host reports the notification contract capability as unavailable.
+
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
 ```bash

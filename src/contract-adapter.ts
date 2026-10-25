@@ -158,6 +158,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           const authCapability = runtime.capabilities.find((capability) => capability.name === "auth");
           const httpCapability = runtime.capabilities.find((capability) => capability.name === "http");
           const graphqlCapability = runtime.capabilities.find((capability) => capability.name === "graphql");
+          const notificationsCapability = runtime.capabilities.find((capability) => capability.name === "notifications");
           let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
           let authRoleCount = 0;
           let authPermissionCount = 0;
@@ -189,6 +190,11 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               vmStatisticsGraphqlSource: "runtime.services.graphql:platform-graphql",
               runtimeStatusGraphqlSource: "runtime.services.graphql:platform-graphql",
               cloudBillingGraphqlSource: "runtime.services.graphql:platform-graphql",
+              browserNotificationsSource: "runtime.services.notifications",
+              browserNotificationsAvailable: Boolean(
+                notificationsCapability && notificationsCapability.available !== false
+              ),
+              browserNotificationServiceWorkerOwner: "shell",
             },
           };
         },
