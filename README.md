@@ -58,6 +58,8 @@ Cloud-billing Hasura actions now use the same shell-owned `runtime.services.grap
 
 Browser notification registration now prefers `runtime.services.notifications`. The shell owns service-worker registration, push-subscription creation, backend persistence, and keep-alive; the MFE receives only the resulting notification context and never handles push endpoint or encryption-key material on the contract path. Permission prompting remains shell-owned and user-initiated. The existing shell-global and direct browser registration implementations remain available only when a staged host reports the notification contract capability as unavailable.
 
+Device, navigation, and connectivity integration now prefer `runtime.services.device`, `runtime.services.navigation`, and `runtime.services.network`. Shell device snapshots select the touch or desktop function navigation, the active function is deep-linkable through the `function` query parameter and follows browser back/forward navigation, and an offline status is rendered from the shell connectivity snapshot without treating connectivity hints as proof that a request will succeed. Existing runtime device globals, media queries, and browser connectivity events remain staged compatibility fallbacks when the corresponding contract capability is unavailable.
+
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
 ```bash

@@ -125,6 +125,15 @@ body {
   flex: 1 1 auto;
   min-width: 0;
 }
+.network-status-banner {
+  background: color-mix(in srgb, var(--app-warning) 14%, var(--app-surface));
+  border: 1px solid color-mix(in srgb, var(--app-warning) 48%, var(--app-border));
+  border-radius: 8px;
+  color: var(--app-text);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  padding: 0.65rem 0.75rem;
+}
 .app-topbar .function-nav--desktop {
   flex: 0 1 auto;
   min-width: 0;

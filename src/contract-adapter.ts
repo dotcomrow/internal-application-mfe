@@ -159,6 +159,9 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           const httpCapability = runtime.capabilities.find((capability) => capability.name === "http");
           const graphqlCapability = runtime.capabilities.find((capability) => capability.name === "graphql");
           const notificationsCapability = runtime.capabilities.find((capability) => capability.name === "notifications");
+          const deviceCapability = runtime.capabilities.find((capability) => capability.name === "device");
+          const navigationCapability = runtime.capabilities.find((capability) => capability.name === "navigation");
+          const networkCapability = runtime.capabilities.find((capability) => capability.name === "network");
           let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
           let authRoleCount = 0;
           let authPermissionCount = 0;
@@ -195,6 +198,12 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
                 notificationsCapability && notificationsCapability.available !== false
               ),
               browserNotificationServiceWorkerOwner: "shell",
+              deviceSource: "runtime.services.device",
+              deviceAvailable: Boolean(deviceCapability && deviceCapability.available !== false),
+              navigationSource: "runtime.services.navigation",
+              navigationAvailable: Boolean(navigationCapability && navigationCapability.available !== false),
+              networkSource: "runtime.services.network",
+              networkAvailable: Boolean(networkCapability && networkCapability.available !== false),
             },
           };
         },

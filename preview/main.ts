@@ -4,10 +4,13 @@
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
 import type {
   AuthSnapshot,
+  DeviceSnapshot,
   HttpBody,
   HttpRequest,
   JsonObject,
   JsonValue,
+  NavigationTarget,
+  NetworkSnapshot,
   NotificationContext,
   ShellRuntimeV1,
 } from "@dotcomrow/shell-contract";
@@ -7788,6 +7791,8 @@ function getCspStyleNonce(): string | null {
 }
 
 const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
+const CONTRACT_NAVIGATION_VIEW_QUERY = "function";
+const INTERNAL_APP_TITLE = "Suncoast Management App";
 const USER_PREFERENCES_OPEN_EVENTS = [
   "suncoast:user-preferences:open",
   "internal-application-mfe:preferences:open",
@@ -7799,6 +7804,18 @@ let runtimeProfileListener: (() => void) | null = null;
 let runtimeProfileListenerCount = 0;
 let userPreferencesOpenListener: (() => void) | null = null;
 let userPreferencesOpenListenerCount = 0;
+let activeContractDeviceSnapshot: DeviceSnapshot | null = null;
+let activeContractNetworkSnapshot: NetworkSnapshot | null = null;
+let activeContractDeviceUnsubscribe: (() => void) | null = null;
+let activeContractNetworkUnsubscribe: (() => void) | null = null;
+let activeContractNavigationUnsubscribe: (() => void) | null = null;
+let legacyNetworkUnsubscribe: (() => void) | null = null;
+let contractDeviceActiveReported = false;
+let contractDeviceFallbackReported = false;
+let contractNetworkActiveReported = false;
+let contractNetworkFallbackReported = false;
+let contractNavigationActiveReported = false;
+let contractNavigationFallbackReported = false;
 
 type SuncoastShellAuth = {
   isLoggedIn?: boolean;
@@ -8059,11 +8076,23 @@ function readShellAuthTokenWithRetry(maxAttempts = 18, delayMs = 175): Promise<s
   });
 }
 
+function navigationModeFromDeviceSnapshot(snapshot: DeviceSnapshot): FunctionNavigationMode {
+  if (snapshot.formFactor === "phone" || snapshot.formFactor === "tablet" || snapshot.pointer === "coarse") {
+    return "touch";
+  }
+  return "desktop";
+}
+
 function readShellNavigationMode(): FunctionNavigationMode {
   if (typeof window === "undefined") {
     return "touch";
   }
   if (cachedShellNavigationMode) {
+    return cachedShellNavigationMode;
+  }
+
+  if (activeContractDeviceSnapshot) {
+    cachedShellNavigationMode = navigationModeFromDeviceSnapshot(activeContractDeviceSnapshot);
     return cachedShellNavigationMode;
   }
 
@@ -8144,6 +8173,250 @@ function getFunctionNavigationMode(): FunctionNavigationMode {
 function handleRuntimeDeviceProfileEvent(): void {
   cachedShellNavigationMode = null;
   render();
+}
+
+function viewTitle(view: ViewId): string {
+  const label = NAV_ITEMS.find((item) => item.id === view)?.label ?? (view === "preferences" ? "Preferences" : "Overview");
+  return `${label} | ${INTERNAL_APP_TITLE}`;
+}
+
+function navigationViewFromTarget(target: NavigationTarget): ViewId | null {
+  const value = target.query?.[CONTRACT_NAVIGATION_VIEW_QUERY];
+  const candidate = Array.isArray(value) ? value[value.length - 1] : value;
+  return isView(candidate) ? candidate : null;
+}
+
+function reportContractCapabilityFallback(
+  runtime: ShellRuntimeV1,
+  capability: "device" | "navigation" | "network",
+  reason: string,
+): void {
+  if (capability === "device") {
+    if (contractDeviceFallbackReported) return;
+    contractDeviceFallbackReported = true;
+  } else if (capability === "navigation") {
+    if (contractNavigationFallbackReported) return;
+    contractNavigationFallbackReported = true;
+  } else {
+    if (contractNetworkFallbackReported) return;
+    contractNetworkFallbackReported = true;
+  }
+  runtime.services.telemetry.event(`mfe.internal.operations.contract_${capability}_fallback`, {
+    capability,
+    migrationFallback: true,
+    reason,
+  });
+}
+
+function installLegacyDeviceProfileListener(): void {
+  if (typeof window === "undefined" || runtimeProfileListener) return;
+  runtimeProfileListener = handleRuntimeDeviceProfileEvent;
+  window.addEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
+  runtimeProfileListenerCount = 1;
+}
+
+function uninstallLegacyDeviceProfileListener(): void {
+  if (!runtimeProfileListener || typeof window === "undefined") return;
+  window.removeEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
+  runtimeProfileListener = null;
+  runtimeProfileListenerCount = 0;
+}
+
+function installLegacyNetworkListener(): void {
+  if (typeof window === "undefined" || legacyNetworkUnsubscribe) return;
+  const update = () => {
+    activeContractNetworkSnapshot = {
+      online: typeof navigator.onLine === "boolean" ? navigator.onLine : true,
+      changedAt: new Date().toISOString(),
+    };
+    render();
+  };
+  update();
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  legacyNetworkUnsubscribe = () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
+function applyContractNavigationTarget(target: NavigationTarget): void {
+  const view = navigationViewFromTarget(target);
+  if (!view) return;
+  activeContractRuntime?.services.navigation.setTitle(viewTitle(view));
+  if (view !== state.activeView) setView(view, { syncNavigation: false });
+}
+
+function installContractExperienceBridge(runtime: ShellRuntimeV1 | undefined): void {
+  uninstallContractExperienceBridge();
+  if (!runtime) {
+    installLegacyDeviceProfileListener();
+    installLegacyNetworkListener();
+    return;
+  }
+
+  if (contractCapabilityAvailable(runtime, "device")) {
+    try {
+      activeContractDeviceSnapshot = runtime.services.device.getSnapshot();
+      cachedShellNavigationMode = null;
+      activeContractDeviceUnsubscribe = runtime.services.device.subscribe((snapshot) => {
+        if (activeContractRuntime !== runtime) return;
+        activeContractDeviceSnapshot = snapshot;
+        cachedShellNavigationMode = null;
+        render();
+      });
+      if (!contractDeviceActiveReported) {
+        contractDeviceActiveReported = true;
+        runtime.services.telemetry.event("mfe.internal.operations.contract_device_active", {
+          formFactor: activeContractDeviceSnapshot.formFactor,
+          pointer: activeContractDeviceSnapshot.pointer,
+        });
+      }
+    } catch (error) {
+      runtime.services.telemetry.error(error, { capability: "device" });
+      reportContractCapabilityFallback(runtime, "device", "initialization_failed");
+      installLegacyDeviceProfileListener();
+    }
+  } else {
+    reportContractCapabilityFallback(runtime, "device", "capability_unavailable");
+    installLegacyDeviceProfileListener();
+  }
+
+  if (contractCapabilityAvailable(runtime, "network")) {
+    try {
+      activeContractNetworkSnapshot = runtime.services.network.getSnapshot();
+      activeContractNetworkUnsubscribe = runtime.services.network.subscribe((snapshot) => {
+        if (activeContractRuntime !== runtime) return;
+        const previous = activeContractNetworkSnapshot;
+        activeContractNetworkSnapshot = snapshot;
+        if (
+          !previous
+          || previous.online !== snapshot.online
+          || previous.effectiveType !== snapshot.effectiveType
+          || previous.saveData !== snapshot.saveData
+        ) {
+          runtime.services.telemetry.event("mfe.internal.operations.contract_network_changed", {
+            online: snapshot.online,
+            effectiveType: snapshot.effectiveType ?? "unknown",
+            saveData: snapshot.saveData ?? false,
+          });
+          render();
+        }
+      });
+      if (!contractNetworkActiveReported) {
+        contractNetworkActiveReported = true;
+        runtime.services.telemetry.event("mfe.internal.operations.contract_network_active", {
+          online: activeContractNetworkSnapshot.online,
+          effectiveType: activeContractNetworkSnapshot.effectiveType ?? "unknown",
+          saveData: activeContractNetworkSnapshot.saveData ?? false,
+        });
+      }
+    } catch (error) {
+      runtime.services.telemetry.error(error, { capability: "network" });
+      reportContractCapabilityFallback(runtime, "network", "initialization_failed");
+      installLegacyNetworkListener();
+    }
+  } else {
+    reportContractCapabilityFallback(runtime, "network", "capability_unavailable");
+    installLegacyNetworkListener();
+  }
+
+  if (contractCapabilityAvailable(runtime, "navigation")) {
+    try {
+      const target = runtime.services.navigation.current();
+      applyContractNavigationTarget(target);
+      runtime.services.navigation.setTitle(viewTitle(state.activeView));
+      activeContractNavigationUnsubscribe = runtime.services.navigation.subscribe((nextTarget) => {
+        if (activeContractRuntime === runtime) applyContractNavigationTarget(nextTarget);
+      });
+      if (!navigationViewFromTarget(target)) {
+        void runtime.services.navigation.navigate({
+          ...target,
+          query: {
+            ...(target.query ?? {}),
+            [CONTRACT_NAVIGATION_VIEW_QUERY]: state.activeView,
+          },
+        }, { replace: true }).then((result) => {
+          if (!result.ok) {
+            runtime.services.telemetry.error(result.error, {
+              capability: "navigation",
+              action: "initialize",
+              view: state.activeView,
+            });
+          }
+        });
+      }
+      if (!contractNavigationActiveReported) {
+        contractNavigationActiveReported = true;
+        runtime.services.telemetry.event("mfe.internal.operations.contract_navigation_active", {
+          route: target.route,
+          view: state.activeView,
+          queryKey: CONTRACT_NAVIGATION_VIEW_QUERY,
+        });
+      }
+    } catch (error) {
+      runtime.services.telemetry.error(error, { capability: "navigation" });
+      reportContractCapabilityFallback(runtime, "navigation", "initialization_failed");
+    }
+  } else {
+    reportContractCapabilityFallback(runtime, "navigation", "capability_unavailable");
+  }
+}
+
+function uninstallContractExperienceBridge(): void {
+  activeContractDeviceUnsubscribe?.();
+  activeContractNetworkUnsubscribe?.();
+  activeContractNavigationUnsubscribe?.();
+  legacyNetworkUnsubscribe?.();
+  activeContractDeviceUnsubscribe = null;
+  activeContractNetworkUnsubscribe = null;
+  activeContractNavigationUnsubscribe = null;
+  legacyNetworkUnsubscribe = null;
+  activeContractDeviceSnapshot = null;
+  activeContractNetworkSnapshot = null;
+  cachedShellNavigationMode = null;
+  contractDeviceActiveReported = false;
+  contractDeviceFallbackReported = false;
+  contractNetworkActiveReported = false;
+  contractNetworkFallbackReported = false;
+  contractNavigationActiveReported = false;
+  contractNavigationFallbackReported = false;
+  uninstallLegacyDeviceProfileListener();
+}
+
+function syncContractNavigation(view: ViewId): void {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "navigation")) {
+    if (runtime) reportContractCapabilityFallback(runtime, "navigation", "capability_unavailable");
+    return;
+  }
+
+  try {
+    runtime.services.navigation.setTitle(viewTitle(view));
+    const current = runtime.services.navigation.current();
+    if (navigationViewFromTarget(current) === view) return;
+    void runtime.services.navigation.navigate({
+      ...current,
+      query: {
+        ...(current.query ?? {}),
+        [CONTRACT_NAVIGATION_VIEW_QUERY]: view,
+      },
+    }).then((result) => {
+      if (!result.ok) {
+        runtime.services.telemetry.error(result.error, {
+          capability: "navigation",
+          action: "navigate",
+          view,
+        });
+      }
+    });
+  } catch (error) {
+    runtime.services.telemetry.error(error, {
+      capability: "navigation",
+      action: "navigate",
+      view,
+    });
+  }
 }
 
 function handleUserPreferencesOpenEvent(): void {
@@ -8940,9 +9213,12 @@ function setToast(message: string, tone: "info" | "error" | "success" = "info"):
   }, TOAST_DISPLAY_DURATION_MS);
 }
 
-function setView(view: ViewId): void {
+function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void {
   if (state.activeView === view) {
     maybeLoadDataForActiveView(view);
+    if (options.syncNavigation !== false) {
+      syncContractNavigation(view);
+    }
     return;
   }
 
@@ -8954,6 +9230,9 @@ function setView(view: ViewId): void {
   saveState();
   render();
   maybeLoadDataForActiveView(view);
+  if (options.syncNavigation !== false) {
+    syncContractNavigation(view);
+  }
 }
 
 function maybeLoadDataForActiveView(view: ViewId): void {
@@ -22946,6 +23225,18 @@ function createContent(): HTMLElement {
   }
 }
 
+function createNetworkStatusBanner(): HTMLElement | null {
+  if (activeContractNetworkSnapshot?.online !== false) {
+    return null;
+  }
+  return createElement("div", (banner) => {
+    banner.className = "network-status-banner";
+    banner.setAttribute("role", "status");
+    banner.setAttribute("aria-live", "polite");
+    banner.textContent = "Offline. Existing information may remain visible, but live data and administrative actions require a connection.";
+  });
+}
+
 function createPublishToProdDialog(): HTMLElement | null {
   if (!publishToProdDialog) {
     return null;
@@ -23808,7 +24099,8 @@ function render(): void {
     contentContainer.className = "page-content";
   });
   content.className = "page-content";
-  content.replaceChildren(createContent());
+  const networkStatusBanner = createNetworkStatusBanner();
+  content.replaceChildren(...(networkStatusBanner ? [networkStatusBanner, createContent()] : [createContent()]));
 
   const topbar = createElement("div", (topbarNode) => {
     topbarNode.className = "app-topbar";
@@ -23938,13 +24230,6 @@ export function mountInternalOperationsMfe(
     contractVersion: contractRuntime.contract.version,
   });
 
-  if (typeof window !== "undefined" && !runtimeProfileListener) {
-    runtimeProfileListener = handleRuntimeDeviceProfileEvent;
-    window.addEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
-    runtimeProfileListenerCount = 1;
-  } else if (typeof window !== "undefined" && runtimeProfileListener && runtimeProfileListenerCount > 0) {
-    runtimeProfileListenerCount += 1;
-  }
   installUserPreferencesOpenListener();
 
   setModuleRegistryConfigFromProps(rawProps);
@@ -23953,6 +24238,7 @@ export function mountInternalOperationsMfe(
   setRuntimeStatusConfigFromProps(rawProps);
   setCloudBillingConfigFromProps(rawProps);
   setPlatformManagementConfigFromProps(rawProps);
+  installContractExperienceBridge(contractRuntime);
   render();
   maybeLoadDataForActiveView(state.activeView);
   return {
@@ -23962,6 +24248,7 @@ export function mountInternalOperationsMfe(
         instanceId: contractRuntime.module.instanceId,
       });
       if (activeContractRuntime === contractRuntime) {
+        uninstallContractExperienceBridge();
         uninstallContractAuthBridge();
         activeContractRuntime = undefined;
       }
@@ -23993,13 +24280,6 @@ export function mountInternalOperationsMfe(
       persistPlatformManagementConfig();
       persistUserPreferences();
       uninstallUserPreferencesOpenListener();
-      if (runtimeProfileListener && typeof window !== "undefined") {
-        runtimeProfileListenerCount = Math.max(0, runtimeProfileListenerCount - 1);
-        if (runtimeProfileListenerCount === 0) {
-          window.removeEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
-          runtimeProfileListener = null;
-        }
-      }
     },
   };
 }
