@@ -35,9 +35,6 @@
         "gravitee_vm_stats_api_getservicelogs",
         "gravitee_vm_stats_api_healthz"
       ],
-      "tokenExchangeAppSlug": "",
-      "tokenExchangeRequestedAudience": "",
-      "tokenExchangeRequestedScope": "",
       "requestTimeoutMs": 120000,
       "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
       "useGraphql": true
@@ -78,10 +75,6 @@
       "productionHostnamePattern": "{app}.{domain}",
       "previewHostnamePattern": "{app}-preview.{domain}",
       "requestTimeoutMs": 120000,
-      "notificationVapidPublicKey": "",
-      "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
-      "notificationServiceWorkerPath": "",
-      "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
       "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
       "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
       "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
@@ -218,11 +211,6 @@
               "gravitee_vm_stats_api_getservicelogs",
               "gravitee_vm_stats_api_healthz"
             ],
-            "tokenExchangeUrl": "",
-            "tokenExchangePath": "/v1/auth/token-exchange",
-            "tokenExchangeAppSlug": "",
-            "tokenExchangeRequestedAudience": "",
-            "tokenExchangeRequestedScope": "",
             "requestTimeoutMs": 120000,
             "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
             "useGraphql": true
@@ -244,7 +232,7 @@
               "type": "string",
               "title": "Snapshot Path",
               "default": "/stats/snapshot",
-              "description": "Path used for REST snapshot fallback."
+              "description": "Path used for snapshot queries through the shell HTTP contract."
             },
             "actionPath": {
               "type": "string",
@@ -275,33 +263,6 @@
               "items": {
                 "type": "string"
               }
-            },
-            "tokenExchangeUrl": {
-              "type": "string",
-              "title": "Token Exchange URL",
-              "description": "Absolute token-exchange URL for VM Stats auth. If empty, this is built from the auth gateway base and tokenExchangePath."
-            },
-            "tokenExchangePath": {
-              "type": "string",
-              "title": "Token Exchange Path",
-              "default": "/v1/auth/token-exchange",
-              "description": "Path used when tokenExchangeUrl is not provided."
-            },
-            "tokenExchangeAppSlug": {
-              "type": "string",
-              "title": "Token Exchange App Slug",
-              "description": "Optional auth-gateway app slug passed to the token-exchange endpoint. Leave empty to use the shell auth app slug."
-            },
-            "tokenExchangeRequestedAudience": {
-              "type": "string",
-              "title": "Token Exchange Requested Audience",
-              "description": "Optional audience to request on the token-exchange call. Leave blank to let auth-gateway resolve it by app slug when request_hasura_claims is true.",
-              "default": ""
-            },
-            "tokenExchangeRequestedScope": {
-              "type": "string",
-              "title": "Token Exchange Requested Scope",
-              "description": "Optional scope to request on the token-exchange call."
             },
             "requestTimeoutMs": {
               "type": "integer",
@@ -502,10 +463,6 @@
             "productionHostnamePattern": "{app}.{domain}",
             "previewHostnamePattern": "{app}-preview.{domain}",
             "requestTimeoutMs": 45000,
-            "notificationVapidPublicKey": "",
-            "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
-            "notificationServiceWorkerPath": "",
-            "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
             "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
             "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
             "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
@@ -565,26 +522,6 @@
               "maximum": 120000,
               "default": 45000
             },
-            "notificationVapidPublicKey": {
-              "type": "string",
-              "title": "Browser Push VAPID Public Key",
-              "default": ""
-            },
-            "notificationVapidPublicKeyActionName": {
-              "type": "string",
-              "title": "Browser Push Public Key Action",
-              "default": "gravitee_platform_notification_api_getbrowserpushpublickey"
-            },
-            "notificationServiceWorkerPath": {
-              "type": "string",
-              "title": "Browser Push Service Worker Path",
-              "default": ""
-            },
-            "notificationBrowserSubscriptionActionName": {
-              "type": "string",
-              "title": "Browser Push Subscription Action",
-              "default": "gravitee_platform_notification_api_upsertbrowsersubscription"
-            },
             "notificationBrowserSubscriptionSearchActionName": {
               "type": "string",
               "title": "Browser Push Subscription Search Action",
@@ -610,7 +547,10 @@
               "title": "Notification Fallback Channels",
               "items": {
                 "type": "string",
-                "enum": ["email", "sms"]
+                "enum": [
+                  "email",
+                  "sms"
+                ]
               },
               "default": []
             }

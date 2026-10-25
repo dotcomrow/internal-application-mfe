@@ -30,7 +30,7 @@
       "reason": "Authenticates internal administrators and authorizes protected platform operations.",
       "configuration": {
         "exposesTokens": false,
-        "legacyGlobalFallback": true
+        "identityOwner": "shell"
       }
     },
     {
@@ -45,7 +45,7 @@
           "platform-deploy",
           "platform-notifications"
         ],
-        "legacyDirectFetchFallback": true
+        "credentialOwner": "shell"
       }
     },
     {
@@ -57,8 +57,7 @@
           "platform-graphql"
         ],
         "credentialOwner": "shell",
-        "platformGraphqlHasuraExchange": true,
-        "legacyDirectFetchFallback": true
+        "platformGraphqlHasuraExchange": true
       }
     },
     {
@@ -71,12 +70,12 @@
           "view-state"
         ],
         "sensitivity": "private",
-        "legacyLocalStorageFallback": true
+        "storageOwner": "shell"
       }
     },
     {
       "name": "cache",
-      "level": "optional",
+      "level": "required",
       "reason": "Invalidates shell-owned administrative cache boundaries when the authenticated session changes; authenticated operational data remains network-only.",
       "configuration": {
         "classifications": [
@@ -88,27 +87,27 @@
     },
     {
       "name": "device",
-      "level": "optional",
+      "level": "required",
       "reason": "Adapts navigation and layout for touch, phone, tablet, and desktop displays."
     },
     {
       "name": "events",
-      "level": "optional",
+      "level": "required",
       "reason": "Publishes versioned lifecycle and interaction events to the host."
     },
     {
       "name": "navigation",
-      "level": "optional",
+      "level": "required",
       "reason": "Coordinates titles, back behavior, preferences routes, and dirty-state update blocking."
     },
     {
       "name": "network",
-      "level": "optional",
+      "level": "required",
       "reason": "Renders deliberate degraded states as connectivity changes."
     },
     {
       "name": "sync",
-      "level": "optional",
+      "level": "required",
       "reason": "Declares that administrative mutations are foreground-only and are never queued for automatic replay.",
       "configuration": {
         "automaticReplay": false,
@@ -118,7 +117,7 @@
     },
     {
       "name": "notifications",
-      "level": "optional",
+      "level": "required",
       "reason": "Registers browser push and manages notification device preferences through the shell-owned service worker.",
       "configuration": {
         "serviceWorkerOwner": "shell"
@@ -126,12 +125,12 @@
     },
     {
       "name": "telemetry",
-      "level": "optional",
+      "level": "required",
       "reason": "Records redacted module lifecycle and operation diagnostics."
     },
     {
       "name": "updates",
-      "level": "optional",
+      "level": "required",
       "reason": "Defers shell activation while administrative work is dirty or in progress."
     }
   ],
@@ -174,9 +173,8 @@
   },
   "metadata": {
     "bundleGlobal": "InternalOperationsMfeBundle",
-    "legacyDefinition": "module.definition.json",
-    "migrationMode": "dual-stack",
-    "legacyGlobalsRequired": true,
+    "propsDefinition": "module.definition.json",
+    "migrationMode": "contract-only",
     "preferredIntegration": "contractModuleDefinition"
   }
 }

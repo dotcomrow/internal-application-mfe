@@ -620,11 +620,6 @@ interface VmStatsServiceConfig {
   requestTimeoutMs: number;
   sections: string;
   useGraphql: boolean;
-  tokenExchangeUrl: string;
-  tokenExchangePath: string;
-  tokenExchangeAppSlug: string;
-  tokenExchangeRequestedAudience: string;
-  tokenExchangeRequestedScope: string;
 }
 
 interface RuntimeStatusServiceConfig {
@@ -732,10 +727,6 @@ interface PlatformManagementConfig {
   productionHostnamePattern: string;
   previewHostnamePattern: string;
   requestTimeoutMs: number;
-  notificationVapidPublicKey: string;
-  notificationVapidPublicKeyActionName: string;
-  notificationServiceWorkerPath: string;
-  notificationBrowserSubscriptionActionName: string;
   notificationBrowserSubscriptionSearchActionName: string;
   notificationBrowserSubscriptionBrowseActionName: string;
   notificationBrowserSubscriptionStatsActionName: string;
@@ -1098,9 +1089,7 @@ const RUNTIME_STATUS_CONFIG_STATE_KEY = "internal-application-mfe-runtime-status
 const CLOUD_BILLING_CONFIG_STATE_KEY = "internal-application-mfe-cloud-billing-config-v1";
 const PLATFORM_MANAGEMENT_CONFIG_STATE_KEY = "internal-application-mfe-platform-management-config-v1";
 const USER_PREFERENCES_STATE_KEY = "internal-application-mfe-user-preferences-v1";
-const PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY = "internal-application-mfe-browser-notification-installation-id-v1";
-const PLATFORM_BROWSER_NOTIFICATION_SUBSCRIPTION_ID_KEY = "internal-application-mfe-browser-notification-subscription-id-v1";
-const CONTRACT_STORAGE_KEY_BY_LEGACY_KEY = new Map<string, string>([
+const CONTRACT_STORAGE_KEY_BY_STATE_KEY = new Map<string, string>([
   [STORAGE_KEY, "view-state/application"],
   [MFE_REGISTRY_STATE_KEY, "view-state/module-registry"],
   [AUTH_GATEWAY_STATE_KEY, "view-state/auth-gateway"],
@@ -1178,11 +1167,6 @@ const VM_STATS_LOGS_SECTION = "logs";
 const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
 const SYSTEM_STATUS_SUMMARY_REFRESH_MS = 30_000;
 const SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR = ".system-status__hardware-dialog-body";
-const VM_STATS_TOKEN_EXCHANGE_PATH = "/v1/auth/token-exchange";
-const VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG = "";
-const VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE = "";
-const VM_STATS_TOKEN_EXCHANGE_LEGACY_AUDIENCE_ALIAS = "graphql-api";
-const PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER = "https://auth.suncoast.systems/realms/internal";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
 const PLATFORM_APP_LIST_LIMIT = 500;
 const PLATFORM_OPERATION_LIST_LIMIT = 80;
@@ -1236,12 +1220,10 @@ const PLATFORM_DEPLOY_ACTIONS = {
   saveSecrets: "gravitee_platform_deploy_api_saveplatformdeploysecrets",
 } as const;
 const PLATFORM_NOTIFICATION_ACTIONS = {
-  upsertBrowserSubscription: "gravitee_platform_notification_api_upsertbrowsersubscription",
   searchBrowserSubscriptions: "gravitee_platform_notification_api_searchbrowsersubscriptions",
   browseBrowserSubscriptions: "gravitee_platform_notification_api_browsebrowsersubscriptions",
   getBrowserSubscriptionStats: "gravitee_platform_notification_api_getbrowsersubscriptionstats",
   setPreferredBrowserSubscription: "gravitee_platform_notification_api_setpreferredbrowsersubscription",
-  getBrowserPushPublicKey: "gravitee_platform_notification_api_getbrowserpushpublickey",
   queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
 const PLATFORM_NOTIFICATION_BROWSER_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
@@ -1297,12 +1279,6 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   },
   updatedAt: "",
 };
-type VmStatsTokenExchangeConfig = {
-  exchangeUrl: string;
-  appSlug: string;
-  requestedAudience: string;
-  requestedScope: string;
-};
 const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   baseUrl: DEFAULT_VM_STATS_BASE_URL,
   systemsPath: DEFAULT_VM_STATS_SYSTEMS_PATH,
@@ -1314,11 +1290,6 @@ const DEFAULT_VM_STATS_CONFIG: VmStatsServiceConfig = {
   requestTimeoutMs: DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS,
   sections: DEFAULT_VM_STATS_QUERY_SECTIONS,
   useGraphql: true,
-  tokenExchangeUrl: "",
-  tokenExchangePath: VM_STATS_TOKEN_EXCHANGE_PATH,
-  tokenExchangeAppSlug: "",
-  tokenExchangeRequestedAudience: VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE,
-  tokenExchangeRequestedScope: "",
 };
 
 const DEFAULT_RUNTIME_STATUS_CONFIG: RuntimeStatusServiceConfig = {
@@ -1350,10 +1321,6 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   productionHostnamePattern: DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN,
   previewHostnamePattern: DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN,
   requestTimeoutMs: 120_000,
-  notificationVapidPublicKey: "",
-  notificationVapidPublicKeyActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserPushPublicKey,
-  notificationServiceWorkerPath: "",
-  notificationBrowserSubscriptionActionName: PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription,
   notificationBrowserSubscriptionSearchActionName: PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
   notificationBrowserSubscriptionBrowseActionName: PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
   notificationBrowserSubscriptionStatsActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserSubscriptionStats,
@@ -1368,14 +1335,6 @@ let runtimeStatusActionDiscoveryAttemptMs = 0;
 let vmStatsActionDiscoveryAttemptMs = 0;
 let cloudBillingActionDiscoveryAttemptMs = 0;
 let vmStatsGraphqlActionUnavailable = false;
-let vmStatsHasuraExchangeTokenCache: {
-  sourceToken: string;
-  exchangedToken: string;
-  appSlug: string;
-  exchangeUrl: string;
-  requestedAudience: string;
-  requestedScope: string;
-} | null = null;
 
 const ORACLE_CLOUD_DIRECTUS_VM: VmSystemProfile = {
   id: "oracle-db",
@@ -1723,27 +1682,6 @@ function firstNonEmptyValue(values: unknown[]): string {
   return "";
 }
 
-function normalizeAuthTokenValue(value: unknown): string {
-  const normalized = asString(value).trim();
-  if (normalized.toLowerCase().startsWith("bearer ")) {
-    return normalized.slice("bearer ".length).trim();
-  }
-  return normalized;
-}
-
-function readAuthTokenFromRecord(value: unknown): string {
-  const record = asRecord(value);
-  if (!record) {
-    return "";
-  }
-  return firstNonEmptyValue([
-    normalizeAuthTokenValue(record.accessToken),
-    normalizeAuthTokenValue(record.token),
-    normalizeAuthTokenValue(record.authToken),
-    normalizeAuthTokenValue(record.access_token),
-  ]);
-}
-
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
@@ -1918,47 +1856,6 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     hasuraActionName: asString(parsed.hasuraActionName, asString(parsed.hasura_action_name)),
     hasuraActionCandidates: hasOnlyLegacyCandidates ? undefined : parsed.hasuraActionCandidates,
     requestTimeoutMs: parsed.requestTimeoutMs ?? parsed.request_timeout_ms,
-    tokenExchangeUrl: firstNonEmptyValue([
-      asString(parsed.tokenExchangeUrl),
-      asString(parsed.tokenExchange_url),
-      asString(parsed.exchangeUrl),
-      asString(parsed.exchange_url),
-      asString(parsed.token_exchange_url),
-      asString(parsed.gatewayTokenExchangeUrl),
-    ]),
-    tokenExchangePath: firstNonEmptyValue([
-      asString(parsed.tokenExchangePath),
-      asString(parsed.token_exchange_path),
-      asString(parsed.gatewayTokenExchangePath),
-      asString(parsed.gatewayExchangePath),
-      asString(parsed.gateway_exchange_path),
-      asString(parsed.exchangePath),
-      asString(parsed.token_exchange_path),
-    ]),
-    tokenExchangeAppSlug: firstNonEmptyValue([
-      asString(parsed.tokenExchangeAppSlug),
-      asString(parsed.token_exchange_app_slug),
-      asString(parsed.exchangeAppSlug),
-      asString(parsed.exchange_app_slug),
-      asString(parsed.appSlug),
-      asString(parsed.app_slug),
-    ]),
-    tokenExchangeRequestedAudience: firstNonEmptyValue([
-      asString(parsed.tokenExchangeRequestedAudience),
-      asString(parsed.token_exchange_requested_audience),
-      asString(parsed.exchangeRequestedAudience),
-      asString(parsed.exchange_requested_audience),
-      asString(parsed.requestedAudience),
-      asString(parsed.requested_audience),
-    ]),
-    tokenExchangeRequestedScope: firstNonEmptyValue([
-      asString(parsed.tokenExchangeRequestedScope),
-      asString(parsed.token_exchange_requested_scope),
-      asString(parsed.exchangeRequestedScope),
-      asString(parsed.exchange_requested_scope),
-      asString(parsed.requestedScope),
-      asString(parsed.requested_scope),
-    ]),
     sections: asString(parsed.sections, defaults.sections),
     useGraphql: parsed.useGraphql ?? parsed.use_graphql,
   };
@@ -1987,17 +1884,6 @@ function parseVmStatsConfigFromSource(source: unknown, defaults: VmStatsServiceC
     requestTimeoutMs: Math.max(
       DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS,
       asPositiveIntegerValue(normalizedSource.requestTimeoutMs, defaults.requestTimeoutMs),
-    ),
-    tokenExchangeUrl: asString(normalizedSource.tokenExchangeUrl, defaults.tokenExchangeUrl),
-    tokenExchangePath: asString(normalizedSource.tokenExchangePath, defaults.tokenExchangePath),
-    tokenExchangeAppSlug: asString(normalizedSource.tokenExchangeAppSlug, defaults.tokenExchangeAppSlug),
-    tokenExchangeRequestedAudience: asString(
-      normalizedSource.tokenExchangeRequestedAudience,
-      defaults.tokenExchangeRequestedAudience,
-    ),
-    tokenExchangeRequestedScope: asString(
-      normalizedSource.tokenExchangeRequestedScope,
-      defaults.tokenExchangeRequestedScope,
     ),
     sections: normalizeVmStatsSections(normalizedSource.sections, defaults.sections),
     useGraphql: (() => {
@@ -2285,28 +2171,6 @@ function parsePlatformManagementConfigFromSource(
     requestTimeoutMs: Math.max(
       1_000,
       Math.min(120_000, asPositiveIntegerValue(parsed.requestTimeoutMs ?? parsed.request_timeout_ms, defaults.requestTimeoutMs)),
-    ),
-    notificationVapidPublicKey: asString(
-      parsed.notificationVapidPublicKey,
-      asString(parsed.notification_vapid_public_key, defaults.notificationVapidPublicKey),
-    ),
-    notificationVapidPublicKeyActionName: normalizeGraphQLActionName(
-      asString(
-        parsed.notificationVapidPublicKeyActionName,
-        asString(parsed.notification_vapid_public_key_action_name, defaults.notificationVapidPublicKeyActionName),
-      ),
-      defaults.notificationVapidPublicKeyActionName,
-    ),
-    notificationServiceWorkerPath: asString(
-      parsed.notificationServiceWorkerPath,
-      asString(parsed.notification_service_worker_path, defaults.notificationServiceWorkerPath),
-    ),
-    notificationBrowserSubscriptionActionName: normalizeGraphQLActionName(
-      asString(
-        parsed.notificationBrowserSubscriptionActionName,
-        asString(parsed.notification_browser_subscription_action_name, defaults.notificationBrowserSubscriptionActionName),
-      ),
-      defaults.notificationBrowserSubscriptionActionName,
     ),
     notificationBrowserSubscriptionSearchActionName: normalizeGraphQLActionName(
       asString(
@@ -2737,44 +2601,27 @@ function parseAuthGatewayManagerState(raw: string | null): AuthGatewayBackendCon
 }
 
 function readStorageState(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  void key;
+  return null;
 }
 
 function writeStorageState(key: string, value: string): void {
-  legacyStorageMutationGeneration += 1;
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // localStorage is optional at runtime.
-  }
+  contractStorageMutationGeneration += 1;
   scheduleContractStorageWrite(key, value);
 }
 
 function readStorage(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 function writeStorage(value: string): void {
-  legacyStorageMutationGeneration += 1;
-  try {
-    localStorage.setItem(STORAGE_KEY, value);
-  } catch {
-    // localStorage is optional at runtime.
-  }
+  contractStorageMutationGeneration += 1;
   scheduleContractStorageWrite(STORAGE_KEY, value);
 }
 
-function scheduleContractStorageWrite(legacyKey: string, value: string): void {
+function scheduleContractStorageWrite(stateKey: string, value: string): void {
   const runtime = activeContractRuntime;
-  const contractKey = CONTRACT_STORAGE_KEY_BY_LEGACY_KEY.get(legacyKey);
+  const contractKey = CONTRACT_STORAGE_KEY_BY_STATE_KEY.get(stateKey);
   if (
     !runtime
     || !contractKey
@@ -2806,43 +2653,43 @@ function scheduleContractStorageWrite(legacyKey: string, value: string): void {
   });
 }
 
-function applyContractStoredValue(legacyKey: string, value: string): void {
-  if (legacyKey === STORAGE_KEY) {
+function applyContractStoredValue(stateKey: string, value: string): void {
+  if (stateKey === STORAGE_KEY) {
     const parsed = parseStatePayload(value);
     if (parsed) Object.assign(state, normalizeState(parsed));
     return;
   }
-  if (legacyKey === MFE_REGISTRY_STATE_KEY) {
+  if (stateKey === MFE_REGISTRY_STATE_KEY) {
     const parsed = parseMfeManagerState(value);
     if (parsed) mfeRegistryConfig = parsed;
     return;
   }
-  if (legacyKey === AUTH_GATEWAY_STATE_KEY) {
+  if (stateKey === AUTH_GATEWAY_STATE_KEY) {
     const parsed = parseAuthGatewayManagerState(value);
     if (parsed) authGatewayConfig = parsed;
     return;
   }
-  if (legacyKey === VM_STATS_CONFIG_STATE_KEY) {
+  if (stateKey === VM_STATS_CONFIG_STATE_KEY) {
     const parsed = parseVmStatsManagerState(value);
     if (parsed) vmStatsConfig = parsed;
     return;
   }
-  if (legacyKey === RUNTIME_STATUS_CONFIG_STATE_KEY) {
+  if (stateKey === RUNTIME_STATUS_CONFIG_STATE_KEY) {
     const parsed = parseRuntimeStatusManagerState(value);
     if (parsed) runtimeStatusConfig = parsed;
     return;
   }
-  if (legacyKey === CLOUD_BILLING_CONFIG_STATE_KEY) {
+  if (stateKey === CLOUD_BILLING_CONFIG_STATE_KEY) {
     const parsed = parseCloudBillingManagerState(value);
     if (parsed) cloudBillingConfig = parsed;
     return;
   }
-  if (legacyKey === PLATFORM_MANAGEMENT_CONFIG_STATE_KEY) {
+  if (stateKey === PLATFORM_MANAGEMENT_CONFIG_STATE_KEY) {
     const parsed = parsePlatformManagementManagerState(value);
     if (parsed) platformManagementConfig = parsed;
     return;
   }
-  if (legacyKey === USER_PREFERENCES_STATE_KEY) {
+  if (stateKey === USER_PREFERENCES_STATE_KEY) {
     const parsed = parseUserPreferencesState(value);
     if (parsed) userPreferences = parsed;
   }
@@ -2865,21 +2712,11 @@ async function hydrateContractStorage(
 ): Promise<void> {
   const sequence = ++contractStorageHydrationSequence;
   contractStorageHydrated = false;
-  const mutationGeneration = legacyStorageMutationGeneration;
+  const mutationGeneration = contractStorageMutationGeneration;
+  requireContractCapability(runtime, "storage");
 
-  if (!contractCapabilityAvailable(runtime, "storage")) {
-    if (!contractStorageFallbackReported) {
-      contractStorageFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_storage_fallback", {
-        migrationFallback: true,
-        reason: "capability_unavailable",
-      });
-    }
-    return;
-  }
-
-  const entries = [...CONTRACT_STORAGE_KEY_BY_LEGACY_KEY.entries()];
-  const reads = await Promise.all(entries.map(async ([legacyKey, contractKey]) => {
+  const entries = [...CONTRACT_STORAGE_KEY_BY_STATE_KEY.entries()];
+  const reads = await Promise.all(entries.map(async ([stateKey, contractKey]) => {
     try {
       const result = await runtime.services.storage.get<string>(contractKey);
       if (!result.ok) {
@@ -2888,13 +2725,12 @@ async function hydrateContractStorage(
           action: "get",
           key: contractKey,
         });
-        return { legacyKey, found: false, failed: true, value: "" };
+        throw new Error(`Shell storage contract failed for '${contractKey}': ${result.error.message}`);
       }
       const storedValue = result.value?.value;
       return {
-        legacyKey,
+        stateKey,
         found: storedValue !== undefined && storedValue !== null,
-        failed: false,
         value: typeof storedValue === "string" ? storedValue : JSON.stringify(storedValue ?? ""),
       };
     } catch (error) {
@@ -2903,20 +2739,17 @@ async function hydrateContractStorage(
         action: "get",
         key: contractKey,
       });
-      return { legacyKey, found: false, failed: true, value: "" };
+      throw error;
     }
   }));
 
   if (sequence !== contractStorageHydrationSequence || activeContractRuntime !== runtime) return;
-  const localStateChangedDuringRead = mutationGeneration !== legacyStorageMutationGeneration;
+  const localStateChangedDuringRead = mutationGeneration !== contractStorageMutationGeneration;
   let restoredRecords = 0;
-  let failedRecords = 0;
   if (!localStateChangedDuringRead) {
     for (const record of reads) {
-      if (record.failed) {
-        failedRecords += 1;
-      } else if (record.found) {
-        applyContractStoredValue(record.legacyKey, record.value);
+      if (record.found) {
+        applyContractStoredValue(record.stateKey, record.value);
         restoredRecords += 1;
       }
     }
@@ -2939,9 +2772,9 @@ async function hydrateContractStorage(
     contractStorageActiveReported = true;
     runtime.services.telemetry.event("mfe.internal.operations.contract_storage_active", {
       restoredRecords,
-      migratedRecords: entries.length - restoredRecords - failedRecords,
+      initializedRecords: entries.length - restoredRecords,
       preservedLocalMutation: localStateChangedDuringRead,
-      legacyDualWrite: true,
+      storageMode: "contract-only",
     });
   }
   render();
@@ -2950,16 +2783,8 @@ async function hydrateContractStorage(
 
 async function invalidateContractAdministrativeCaches(reason: string): Promise<void> {
   const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "cache")) {
-    if (runtime && !contractCacheFallbackReported) {
-      contractCacheFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_cache_fallback", {
-        migrationFallback: true,
-        reason: "capability_unavailable",
-      });
-    }
-    return;
-  }
+  if (!runtime) return;
+  requireContractCapability(runtime, "cache");
 
   const results = await Promise.all(
     CONTRACT_ADMIN_CACHE_NAMESPACES.map((namespace) => runtime.services.cache.invalidate(namespace)),
@@ -3531,609 +3356,18 @@ function resolveVmStatsSnapshotPath(): string {
 }
 
 function resolveVmStatsGraphQLEndpoint(): string {
-  const runtimeGraphqlEndpoint = readShellGraphqlEndpoint();
   const configuredGraphqlEndpoint = vmStatsConfig.graphqlEndpoint;
   return normalizeGraphQLEndpoint(
-    runtimeGraphqlEndpoint || configuredGraphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
+    configuredGraphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
   );
-}
-
-function readShellGraphqlAuthToken(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-  const runtimeGraphql = asRecord(shellRuntime?.graphql);
-  return normalizeAuthTokenValue(runtimeGraphql?.authToken);
-}
-
-function parseJwtPayload(token: string): Record<string, unknown> {
-  const trimmed = token.trim();
-  if (!trimmed) {
-    return {};
-  }
-  const parts = trimmed.split(".");
-  if (parts.length < 2) {
-    return {};
-  }
-  const payloadPart = parts[1]?.trim();
-  if (!payloadPart) {
-    return {};
-  }
-  const normalizedPayloadPart = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
-  const paddedPayloadPart = `${normalizedPayloadPart}${"=".repeat((4 - normalizedPayloadPart.length % 4) % 4)}`;
-  try {
-    const decoded = atob(paddedPayloadPart);
-    const parsed = JSON.parse(decoded) as unknown;
-    return asRecord(parsed) ?? {};
-  } catch {
-    return {};
-  }
-}
-
-function normalizeTokenExchangePath(value: string): string {
-  const normalized = value.trim();
-  if (!normalized) {
-    return VM_STATS_TOKEN_EXCHANGE_PATH;
-  }
-  if (normalized.endsWith("/token")) {
-    return normalized;
-  }
-  if (normalized.endsWith("/exchange")) {
-    return `${normalized.slice(0, -"/exchange".length)}/token-exchange`;
-  }
-  if (normalized.endsWith("/token-exchange")) {
-    return normalized;
-  }
-  return normalized;
-}
-
-function tokenContainsHasuraClaims(token: string): boolean {
-  const payload = parseJwtPayload(token);
-  const claimsNamespace = payload["https://hasura.io/jwt/claims"];
-  if (claimsNamespace && typeof claimsNamespace === "object" && !Array.isArray(claimsNamespace)) {
-    return true;
-  }
-  if (typeof claimsNamespace === "string" && claimsNamespace.trim()) {
-    const parsed = parseJsonPayload(claimsNamespace);
-    const nested = asRecord(parsed);
-    if (nested && Object.keys(nested).length > 0) {
-      return true;
-    }
-  }
-
-  const nestedParent = asRecord(payload["https://hasura"]);
-  const nestedClaims = asRecord(nestedParent?.["io/jwt/claims"]);
-  if (nestedClaims && Object.keys(nestedClaims).length > 0) {
-    return true;
-  }
-
-  for (const key of Object.keys(payload)) {
-    if (key.startsWith("https://hasura.io/jwt/claims.")) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function normalizeJwtIssuerFromToken(token: string): string {
-  const payload = parseJwtPayload(token);
-  return asString(payload.iss).trim().replace(/\/+$/g, "");
-}
-
-function tokenIssuedBy(token: string, issuer: string): boolean {
-  const normalizedIssuer = issuer.trim().replace(/\/+$/g, "");
-  return Boolean(normalizedIssuer) && normalizeJwtIssuerFromToken(token) === normalizedIssuer;
-}
-
-function tokenContainsPlatformManagementHasuraClaims(token: string): boolean {
-  return tokenContainsHasuraClaims(token) && tokenIssuedBy(token, PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER);
-}
-
-function normalizeVmStatsTokenExchangeAppSlug(): string {
-  const shellGlobal = typeof window !== "undefined"
-    ? asRecord((window as { __SUNCOAST_RUNTIME__?: Record<string, unknown> }).__SUNCOAST_RUNTIME__)
-    : null;
-  const shellAuth = typeof window !== "undefined"
-    ? asRecord((window as { __SUNCOAST_AUTH__?: Record<string, unknown> }).__SUNCOAST_AUTH__)
-    : null;
-  const root = typeof document !== "undefined" ? document.getElementById("cms-root") : null;
-  const authConfig = asRecord(shellAuth?.config);
-  const gatewayAppSlug = asString(authConfig?.gatewayAppSlug);
-  const configAppSlug = firstNonEmptyValue([
-    asString(vmStatsConfig.tokenExchangeAppSlug),
-    asString(authConfig?.tokenExchangeAppSlug),
-    asString(authConfig?.tokenExchange_app_slug),
-    asString(authConfig?.appSlug),
-    asString(authConfig?.app_slug),
-  ]);
-  const candidateKeys = [
-    shellGlobal?.moduleKey,
-    shellGlobal?.module_key,
-    shellGlobal?.appSlug,
-    shellGlobal?.app_slug,
-    shellGlobal?.mfeAppSlug,
-    shellGlobal?.mfe_app_slug,
-    root?.dataset?.appSlug,
-    root?.dataset?.app_slug,
-    root?.dataset?.authAppSlug,
-    root?.dataset?.auth_app_slug,
-    root?.dataset?.authGatewayAppSlug,
-    root?.dataset?.auth_gateway_app_slug,
-    root?.dataset?.moduleKey,
-    root?.dataset?.module_key,
-    root?.dataset?.moduleSlug,
-    root?.dataset?.module_slug,
-    shellGlobal?.appSlug ?? shellGlobal?.app_slug,
-    root?.dataset?.cmsModuleKey,
-    root?.dataset?.moduleName,
-    root?.dataset?.module_name,
-    shellAuth?.app_slug,
-    shellAuth?.appSlug,
-    authConfig?.app_slug,
-    authConfig?.appSlug,
-    authConfig?.gatewayAppSlug,
-    gatewayAppSlug,
-    configAppSlug,
-  ];
-
-  for (const candidate of candidateKeys) {
-    const normalized = asString(candidate).trim();
-    if (normalized) {
-      return normalized;
-    }
-  }
-
-  return VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
-}
-
-function normalizeVmStatsRequestedAudience(value: unknown): string {
-  const requestedAudience = asString(value).trim();
-  if (requestedAudience === VM_STATS_TOKEN_EXCHANGE_LEGACY_AUDIENCE_ALIAS) {
-    return "";
-  }
-  return requestedAudience;
-}
-
-function readVmStatsTokenExchangeConfig(): VmStatsTokenExchangeConfig {
-  if (typeof window === "undefined") {
-    return {
-      exchangeUrl: "",
-      appSlug: "",
-      requestedAudience: VM_STATS_TOKEN_EXCHANGE_DEFAULT_AUDIENCE,
-      requestedScope: "",
-    };
-  }
-
-  const shellGlobal = asRecord((window as { __SUNCOAST_RUNTIME__?: Record<string, unknown> }).__SUNCOAST_RUNTIME__);
-  const shellAuth = asRecord((window as { __SUNCOAST_AUTH__?: Record<string, unknown> }).__SUNCOAST_AUTH__);
-  const authConfig = asRecord(shellAuth?.config);
-  const root = document.getElementById("cms-root");
-  const vmStatsRecord = asRecord(vmStatsConfig);
-  const explicitExchangeUrl = firstNonEmptyValue([
-    asString(vmStatsConfig.tokenExchangeUrl),
-    asString(vmStatsRecord?.exchangeUrl),
-    asString(vmStatsRecord?.exchange_url),
-    asString(authConfig?.tokenExchangeUrl),
-    asString(authConfig?.token_exchange_url),
-    asString(authConfig?.exchangeUrl),
-    asString(authConfig?.exchange_url),
-    asString(authConfig?.gatewayTokenExchangeUrl),
-    asString(authConfig?.gatewayTokenExchange_url),
-    asString(authConfig?.gatewayExchangeUrl),
-    asString(authConfig?.gateway_exchange_url),
-    asString(root?.dataset?.authGatewayExchangeUrl),
-    asString(root?.dataset?.authTokenExchangeUrl),
-  ]);
-  const configuredGatewayUrl = firstNonEmptyValue([
-    asString(authConfig?.gatewayUrl),
-    asString(authConfig?.gateway_url),
-    asString(authConfig?.baseUrl),
-    asString(authConfig?.base_url),
-    asString(authConfig?.gatewayBaseUrl),
-    asString(authConfig?.gateway_base_url),
-    asString(authConfig?.authGatewayUrl),
-    asString(authConfig?.auth_gateway_url),
-    asString(readShellAuthGatewayBaseUrl()),
-    root?.dataset?.authGatewayUrl,
-    root?.dataset?.authGatewayBaseUrl,
-    root?.dataset?.authUrl,
-  ]);
-  const configuredExchangePath = normalizeTokenExchangePath(
-    firstNonEmptyValue([
-      asString(vmStatsConfig.tokenExchangePath),
-      asString(authConfig?.gatewayTokenExchangePath),
-      asString(authConfig?.gatewayExchangePath),
-      asString(authConfig?.gateway_exchange_path),
-      asString(root?.dataset?.authGatewayExchangePath),
-      asString(authConfig?.exchangePath),
-      asString(authConfig?.tokenExchangePath),
-      asString(authConfig?.token_exchange_path),
-      VM_STATS_TOKEN_EXCHANGE_PATH,
-    ]),
-  );
-  const configuredAppSlug = firstNonEmptyValue([
-    asString(vmStatsConfig.tokenExchangeAppSlug),
-    asString(authConfig?.tokenExchangeAppSlug),
-    asString(authConfig?.token_exchange_app_slug),
-    asString(authConfig?.exchangeAppSlug),
-    asString(authConfig?.exchange_app_slug),
-    asString(authConfig?.appSlug),
-    asString(authConfig?.app_slug),
-    asString(authConfig?.gatewayAppSlug),
-    asString(authConfig?.gateway_app_slug),
-    asString(authConfig?.auth_app_slug),
-    asString(authConfig?.authAppSlug),
-    asString(shellGlobal?.appSlug),
-    asString(shellGlobal?.app_slug),
-    asString(shellGlobal?.mfe_app_slug),
-    asString(root?.dataset?.app_slug),
-    asString(root?.dataset?.auth_app_slug),
-    asString(root?.dataset?.authGatewayAppSlug),
-    asString(root?.dataset?.auth_gateway_app_slug),
-    normalizeVmStatsTokenExchangeAppSlug(),
-  ]);
-  const configuredRequestedAudience = firstNonEmptyValue([
-    asString(vmStatsConfig.tokenExchangeRequestedAudience),
-    asString(vmStatsRecord?.tokenExchangeRequestedAudience),
-    asString(vmStatsRecord?.token_exchange_requested_audience),
-    asString(authConfig?.tokenExchangeRequestedAudience),
-    asString(authConfig?.token_exchange_requested_audience),
-    asString(authConfig?.requestedAudience),
-    asString(authConfig?.requested_audience),
-    asString(root?.dataset?.tokenExchangeRequestedAudience),
-    asString(root?.dataset?.token_exchange_requested_audience),
-    asString(root?.dataset?.requestedAudience),
-    asString(root?.dataset?.requested_audience),
-  ]);
-  const configuredRequestedScope = firstNonEmptyValue([
-    asString(vmStatsConfig.tokenExchangeRequestedScope),
-    asString(vmStatsRecord?.tokenExchangeRequestedScope),
-    asString(vmStatsRecord?.token_exchange_requested_scope),
-    asString(authConfig?.tokenExchangeRequestedScope),
-    asString(authConfig?.token_exchange_requested_scope),
-    asString(authConfig?.requestedScope),
-    asString(authConfig?.requested_scope),
-    asString(root?.dataset?.tokenExchangeRequestedScope),
-    asString(root?.dataset?.token_exchange_requested_scope),
-    asString(root?.dataset?.requestedScope),
-    asString(root?.dataset?.requested_scope),
-  ]);
-
-  let exchangeUrl = "";
-  if (explicitExchangeUrl) {
-    try {
-      exchangeUrl = new URL(explicitExchangeUrl, window.location.origin).toString();
-    } catch {
-      exchangeUrl = "";
-    }
-  }
-  if (!exchangeUrl && configuredGatewayUrl) {
-    try {
-      const baseUrl = configuredGatewayUrl.startsWith("/")
-        ? `${window.location.origin}${configuredGatewayUrl}`
-        : configuredGatewayUrl;
-      exchangeUrl = new URL(configuredExchangePath, baseUrl).toString();
-    } catch {
-      exchangeUrl = "";
-    }
-  }
-
-  if (!exchangeUrl) {
-    const baseUrl = readShellAuthGatewayBaseUrl();
-    if (baseUrl) {
-      try {
-        exchangeUrl = new URL(VM_STATS_TOKEN_EXCHANGE_PATH, baseUrl).toString();
-      } catch {
-        exchangeUrl = "";
-      }
-    }
-  }
-
-  return {
-    exchangeUrl,
-    appSlug: configuredAppSlug,
-    requestedAudience: normalizeVmStatsRequestedAudience(configuredRequestedAudience),
-    requestedScope: configuredRequestedScope,
-  };
-}
-
-async function requestVmStatsHasuraToken(
-  sourceToken: string,
-  tokenExchangeConfig: VmStatsTokenExchangeConfig,
-): Promise<string> {
-  if (!sourceToken) {
-    return "";
-  }
-
-  if (!tokenExchangeConfig.exchangeUrl) {
-    return "";
-  }
-
-  const appSlug = asString(tokenExchangeConfig.appSlug, VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG);
-  if (!appSlug) {
-    return "";
-  }
-
-  const requestBody: Record<string, unknown> = {
-    app_slug: appSlug,
-    subject_token: sourceToken,
-    request_hasura_claims: true,
-  };
-  if (tokenExchangeConfig.requestedAudience) {
-    requestBody.requested_audience = tokenExchangeConfig.requestedAudience;
-  }
-  if (tokenExchangeConfig.requestedScope) {
-    requestBody.requested_scope = tokenExchangeConfig.requestedScope;
-  }
-
-  const response = await fetch(tokenExchangeConfig.exchangeUrl, {
-    method: "POST",
-    credentials: "omit",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      authorization: `Bearer ${sourceToken}`,
-    },
-    body: JSON.stringify(requestBody),
-  });
-
-  const text = await response.text();
-  const parsed = parseJsonPayload(text);
-  if (!response.ok || parsed === null) {
-    return "";
-  }
-
-  const next = asRecord(parsed) || {};
-  const exchangedToken = asString((next as { access_token?: unknown }).access_token)
-    || asString((next as { token?: unknown }).token)
-    || asString((next as { id_token?: unknown }).id_token);
-  if (!exchangedToken || !tokenContainsHasuraClaims(exchangedToken)) {
-    return "";
-  }
-
-  vmStatsHasuraExchangeTokenCache = {
-    sourceToken,
-    appSlug,
-    exchangeUrl: tokenExchangeConfig.exchangeUrl,
-    requestedAudience: tokenExchangeConfig.requestedAudience,
-    requestedScope: tokenExchangeConfig.requestedScope,
-    exchangedToken,
-  };
-  return exchangedToken;
-}
-
-async function resolveVmStatsSourceAuthToken(): Promise<string> {
-  return await readShellAuthTokenWithRetry();
-}
-
-async function resolveVmStatsHasuraAuthToken(): Promise<string> {
-  const shellToken = await readShellAuthTokenWithRetry();
-  const graphqlToken = readShellGraphqlAuthToken();
-  const sourceToken = shellToken || graphqlToken;
-  if (!sourceToken) {
-    return "";
-  }
-
-  const tokenExchangeConfig = readVmStatsTokenExchangeConfig();
-  const requestedAppSlug = tokenExchangeConfig.appSlug || VM_STATS_TOKEN_EXCHANGE_DEFAULT_APP_SLUG;
-  const requestedAudience = tokenExchangeConfig.requestedAudience || "";
-  const requestedScope = tokenExchangeConfig.requestedScope || "";
-
-  if (
-    vmStatsHasuraExchangeTokenCache &&
-    vmStatsHasuraExchangeTokenCache.sourceToken === sourceToken &&
-    vmStatsHasuraExchangeTokenCache.appSlug === requestedAppSlug &&
-    vmStatsHasuraExchangeTokenCache.exchangeUrl === tokenExchangeConfig.exchangeUrl &&
-    vmStatsHasuraExchangeTokenCache.requestedAudience === requestedAudience &&
-    vmStatsHasuraExchangeTokenCache.requestedScope === requestedScope &&
-    tokenContainsHasuraClaims(vmStatsHasuraExchangeTokenCache.exchangedToken)
-  ) {
-    return vmStatsHasuraExchangeTokenCache.exchangedToken;
-  }
-
-  if (tokenExchangeConfig.exchangeUrl) {
-    const exchangedToken = await requestVmStatsHasuraToken(sourceToken, tokenExchangeConfig);
-    if (exchangedToken) {
-      return exchangedToken;
-    }
-  }
-
-  if (tokenContainsHasuraClaims(graphqlToken)) {
-    return graphqlToken;
-  }
-
-  if (tokenContainsHasuraClaims(shellToken)) {
-    return shellToken;
-  }
-
-  return "";
-}
-
-async function resolveVmStatsAuthToken(useHasuraClaims = false): Promise<string> {
-  return useHasuraClaims
-    ? resolveVmStatsHasuraAuthToken()
-    : resolveVmStatsSourceAuthToken();
-}
-
-async function resolvePlatformGraphqlAuthToken(): Promise<string> {
-  const shellToken = await readShellAuthTokenWithRetry();
-  const graphqlToken = readShellGraphqlAuthToken();
-
-  if (tokenContainsPlatformManagementHasuraClaims(graphqlToken)) {
-    return graphqlToken;
-  }
-  if (tokenContainsPlatformManagementHasuraClaims(shellToken)) {
-    return shellToken;
-  }
-
-  const tokenExchangeConfig = readVmStatsTokenExchangeConfig();
-  const sourceTokens = [shellToken, graphqlToken].filter(
-    (token, index, tokens) => token && tokens.indexOf(token) === index,
-  );
-  for (const sourceToken of sourceTokens) {
-    const exchangedToken = await requestVmStatsHasuraToken(sourceToken, tokenExchangeConfig);
-    if (tokenContainsPlatformManagementHasuraClaims(exchangedToken)) {
-      return exchangedToken;
-    }
-  }
-
-  const hasWrongRealmHasuraToken = sourceTokens.some((token) => tokenContainsHasuraClaims(token));
-  if (hasWrongRealmHasuraToken) {
-    const tokenIssuer = sourceTokens
-      .map((token) => normalizeJwtIssuerFromToken(token))
-      .find(Boolean) || "unknown";
-    throw new Error(
-      `Platform management requires an internal-realm GraphQL token from ${PLATFORM_MANAGEMENT_REQUIRED_TOKEN_ISSUER}; current token issuer is ${tokenIssuer}. Sign out and back in through the internal app login.`,
-    );
-  }
-
-  return sourceTokens[0] || "";
 }
 
 async function buildVmStatsHeaders(useHasuraClaims = false): Promise<Headers> {
-  const headers = new Headers({
+  void useHasuraClaims;
+  return new Headers({
     accept: "application/json",
     "content-type": "application/json",
   });
-  if (
-    useHasuraClaims
-    && activeContractRuntime
-    && contractCapabilityAvailable(activeContractRuntime, "graphql")
-  ) {
-    return headers;
-  }
-  const token = await resolveVmStatsAuthToken(useHasuraClaims);
-  if (token) {
-    headers.set("authorization", `Bearer ${token}`);
-  }
-  return headers;
-}
-
-function combineVmStatsHeaders(existing: Headers | Record<string, string>): void {
-  const headers = new Headers(existing);
-  headers.set("accept", "application/json");
-  headers.set("content-type", "application/json");
-  const token = readShellAuthToken();
-  if (token && !headers.has("authorization")) {
-    headers.set("authorization", `Bearer ${token}`);
-  }
-}
-
-type VmStatsRequestResult = {
-  ok: boolean;
-  status: number;
-  payload: unknown;
-  errorMessage: string;
-};
-
-function isGraviteeUpstreamAuthFailure(payload: unknown): boolean {
-  const response = asRecord(payload);
-  if (!response) {
-    return false;
-  }
-
-  for (const rawError of asArray(response.errors)) {
-    const errorRecord = asRecord(rawError);
-    if (!errorRecord) {
-      continue;
-    }
-
-    const message = asString(errorRecord.message).toLowerCase();
-    if (message.includes("upstream http 401") || message.includes("request is terminated")) {
-      return true;
-    }
-
-    const extensions = asRecord(errorRecord.extensions);
-    if (!extensions) {
-      continue;
-    }
-    if (asString(extensions.code) !== "upstream_http_error") {
-      continue;
-    }
-
-    const upstream = asRecord(extensions.upstream);
-    if (!upstream) {
-      continue;
-    }
-
-    const status = upstream.status;
-    const httpStatusCode = upstream.http_status_code;
-    if (status === 401 || asString(status) === "401" || asString(httpStatusCode) === "401") {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-async function executeVmStatsRequest<T>(url: string, init: RequestInit, token: string, timeoutMs: number): Promise<VmStatsRequestResult> {
-  const headers = new Headers({
-    accept: "application/json",
-    "content-type": "application/json",
-  });
-  if (token) {
-    headers.set("authorization", `Bearer ${token}`);
-  }
-  if (init.headers) {
-    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
-  }
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => {
-    controller.abort();
-  }, timeoutMs);
-
-  try {
-    const response = await fetch(url, {
-      ...init,
-      credentials: "omit",
-      headers,
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    const payload = parseJsonPayload(text);
-    if (payload === null) {
-      return {
-        ok: false,
-        status: response.status,
-        payload: null,
-        errorMessage: `Request returned a non-JSON response (${response.status}).`,
-      };
-    }
-    if (!response.ok) {
-      const message = extractErrorMessage(payload, `Request failed (${response.status}).`);
-      return {
-        ok: false,
-        status: response.status,
-        payload,
-        errorMessage: message,
-      };
-    }
-    return {
-      ok: true,
-      status: response.status,
-      payload,
-      errorMessage: "",
-    };
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      return {
-        ok: false,
-        status: 408,
-        payload: null,
-        errorMessage: `VM stats request timed out after ${timeoutMs}ms.`,
-      };
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 type VmContractGraphqlTransport = "vm_stats" | "runtime_status";
@@ -4162,11 +3396,12 @@ async function requestContractVmGraphql<T>(
   transport: VmContractGraphqlTransport,
   init: RequestInit,
   timeoutMs: number,
-): Promise<ContractHttpAttempt<T>> {
-  const runtime = activeContractRuntime;
+): Promise<T> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "graphql");
   const graphqlRequest = parseContractGraphqlRequest(init);
-  if (!runtime || !graphqlRequest || !contractCapabilityAvailable(runtime, "graphql")) {
-    return { handled: false };
+  if (!graphqlRequest) {
+    throw new Error(`The ${transport} request is missing a GraphQL document.`);
   }
 
   const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
@@ -4193,27 +3428,7 @@ async function requestContractVmGraphql<T>(
         credentialOwner: "shell",
       });
     }
-    return { handled: true, value: result.value as unknown as T };
-  }
-
-  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
-    if (transport === "vm_stats" && !contractVmStatsGraphqlFallbackReported) {
-      contractVmStatsGraphqlFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_vm_stats_graphql_fallback", {
-        target: "platform-graphql",
-        migrationFallback: true,
-        errorCode: result.error.code,
-      });
-    }
-    if (transport === "runtime_status" && !contractRuntimeStatusGraphqlFallbackReported) {
-      contractRuntimeStatusGraphqlFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_runtime_status_graphql_fallback", {
-        target: "platform-graphql",
-        migrationFallback: true,
-        errorCode: result.error.code,
-      });
-    }
-    return { handled: false };
+    return result.value as unknown as T;
   }
 
   const details = asRecord(result.error.details);
@@ -4244,15 +3459,18 @@ async function requestContractVmStatsHttp<T>(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<ContractHttpAttempt<T>> {
-  const runtime = activeContractRuntime;
+): Promise<T> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "http");
   const path = resolveVmStatsContractPath(url);
-  if (!runtime || !path || !contractCapabilityAvailable(runtime, "http")) {
-    return { handled: false };
+  if (!path) {
+    throw new Error("The VM-statistics request does not resolve to the shell's vm-statistics target.");
   }
   const method = normalizeContractHttpMethod(init.method);
   const body = normalizeContractHttpBody(init.body);
-  if (!method || body === null) return { handled: false };
+  if (!method || body === null) {
+    throw new Error(`The shell HTTP contract cannot represent the ${init.method || "GET"} VM-statistics request.`);
+  }
   const headers = Object.fromEntries(new Headers(init.headers).entries());
   delete headers.authorization;
 
@@ -4274,18 +3492,7 @@ async function requestContractVmStatsHttp<T>(
         credentialOwner: "shell",
       });
     }
-    return { handled: true, value: result.value.data };
-  }
-  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
-    if (!contractVmStatsHttpFallbackReported) {
-      contractVmStatsHttpFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_vm_stats_http_fallback", {
-        target: "vm-statistics",
-        migrationFallback: true,
-        errorCode: result.error.code,
-      });
-    }
-    return { handled: false };
+    return result.value.data;
   }
   const details = asRecord(result.error.details);
   const rawStatus = details?.status;
@@ -4297,70 +3504,16 @@ async function requestContractVmStatsHttp<T>(
 
 async function requestVmStatsJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const timeoutMs = Math.max(DEFAULT_VM_STATS_REQUEST_TIMEOUT_MS, vmStatsConfig.requestTimeoutMs);
-  const contractGraphql = await requestContractVmGraphql<T>("vm_stats", init, timeoutMs);
-  if (contractGraphql.handled) return contractGraphql.value;
-  if (!parseContractGraphqlRequest(init)) {
-    const contractHttp = await requestContractVmStatsHttp<T>(url, init, timeoutMs);
-    if (contractHttp.handled) return contractHttp.value;
+  if (parseContractGraphqlRequest(init)) {
+    return requestContractVmGraphql<T>("vm_stats", init, timeoutMs);
   }
-  const sourceToken = await resolveVmStatsSourceAuthToken();
-  const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
-  if (sourceAttempt.ok) {
-    return sourceAttempt.payload as T;
-  }
-
-  const canRetryWithGatewayExchange = Boolean(
-    sourceToken &&
-      sourceAttempt.status === 401 &&
-      isGraviteeUpstreamAuthFailure(sourceAttempt.payload),
-  );
-  if (!canRetryWithGatewayExchange) {
-    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
-  }
-
-  const exchangedToken = await requestVmStatsHasuraToken(sourceToken, readVmStatsTokenExchangeConfig());
-  if (!exchangedToken || exchangedToken === sourceToken) {
-    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
-  }
-
-  const exchangedAttempt = await executeVmStatsRequest<T>(url, init, exchangedToken, timeoutMs);
-  if (exchangedAttempt.ok) {
-    return exchangedAttempt.payload as T;
-  }
-
-  throw createHttpError(exchangedAttempt.status, exchangedAttempt.errorMessage);
+  return requestContractVmStatsHttp<T>(url, init, timeoutMs);
 }
 
 async function requestRuntimeStatusJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  void url;
   const timeoutMs = runtimeStatusConfig.requestTimeoutMs;
-  const contractGraphql = await requestContractVmGraphql<T>("runtime_status", init, timeoutMs);
-  if (contractGraphql.handled) return contractGraphql.value;
-  const sourceToken = await resolveVmStatsSourceAuthToken();
-  const sourceAttempt = await executeVmStatsRequest<T>(url, init, sourceToken, timeoutMs);
-  if (sourceAttempt.ok) {
-    return sourceAttempt.payload as T;
-  }
-
-  const canRetryWithGatewayExchange = Boolean(
-    sourceToken &&
-      sourceAttempt.status === 401 &&
-      isGraviteeUpstreamAuthFailure(sourceAttempt.payload),
-  );
-  if (!canRetryWithGatewayExchange) {
-    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
-  }
-
-  const exchangedToken = await requestVmStatsHasuraToken(sourceToken, readVmStatsTokenExchangeConfig());
-  if (!exchangedToken || exchangedToken === sourceToken) {
-    throw createHttpError(sourceAttempt.status, sourceAttempt.errorMessage);
-  }
-
-  const exchangedAttempt = await executeVmStatsRequest<T>(url, init, exchangedToken, timeoutMs);
-  if (exchangedAttempt.ok) {
-    return exchangedAttempt.payload as T;
-  }
-
-  throw createHttpError(exchangedAttempt.status, exchangedAttempt.errorMessage);
+  return requestContractVmGraphql<T>("runtime_status", init, timeoutMs);
 }
 
 function isVmStatsActionMissingFieldError(message: string, attemptedField?: string): boolean {
@@ -7766,11 +6919,6 @@ function getConfiguredAuthGatewayBaseUrl(): string {
     return configured;
   }
 
-  const shellBaseUrl = readShellAuthGatewayBaseUrl();
-  if (shellBaseUrl) {
-    return shellBaseUrl;
-  }
-
   if (DEFAULT_AUTH_GATEWAY_BASE_URL) {
     return DEFAULT_AUTH_GATEWAY_BASE_URL;
   }
@@ -7781,7 +6929,6 @@ function getConfiguredAuthGatewayBaseUrl(): string {
 function isAuthGatewayConfigured(): boolean {
   return Boolean(
     sanitizeConfiguredBaseUrl(authGatewayConfig.baseUrl) ||
-      readShellAuthGatewayBaseUrl() ||
       DEFAULT_AUTH_GATEWAY_BASE_URL,
   );
 }
@@ -7803,18 +6950,11 @@ let appRoot = document.getElementById("app") as HTMLElement | null;
 let activeContractRuntime: ShellRuntimeV1 | undefined;
 let activeContractAuthSnapshot: AuthSnapshot | null = null;
 let activeContractAuthUnsubscribe: (() => void) | null = null;
-let contractAuthFallbackReported = false;
-let contractPlatformGraphqlFallbackReported = false;
 let contractPlatformGraphqlActiveReported = false;
-let contractVmStatsGraphqlFallbackReported = false;
 let contractVmStatsGraphqlActiveReported = false;
-let contractVmStatsHttpFallbackReported = false;
 let contractVmStatsHttpActiveReported = false;
-let contractRuntimeStatusGraphqlFallbackReported = false;
 let contractRuntimeStatusGraphqlActiveReported = false;
-let contractCloudBillingGraphqlFallbackReported = false;
 let contractCloudBillingGraphqlActiveReported = false;
-let contractNotificationsFallbackReported = false;
 let contractNotificationsActiveReported = false;
 if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
   throw new Error("Unable to initialize app root");
@@ -7823,6 +6963,41 @@ if (appRoot !== null && !(appRoot instanceof HTMLElement)) {
 function contractCapabilityAvailable(runtime: ShellRuntimeV1, name: string): boolean {
   const capability = runtime.capabilities.find((entry) => entry.name === name);
   return Boolean(capability && capability.available !== false);
+}
+
+const REQUIRED_CONTRACT_CAPABILITIES = [
+  "auth",
+  "http",
+  "graphql",
+  "storage",
+  "cache",
+  "device",
+  "events",
+  "navigation",
+  "network",
+  "sync",
+  "notifications",
+  "telemetry",
+  "updates",
+] as const;
+
+function requireContractRuntime(): ShellRuntimeV1 {
+  if (!activeContractRuntime) {
+    throw new Error("The internal operations MFE requires a shell contract runtime.");
+  }
+  return activeContractRuntime;
+}
+
+function requireContractCapability(runtime: ShellRuntimeV1, name: string): void {
+  if (!contractCapabilityAvailable(runtime, name)) {
+    throw new Error(`The internal operations MFE requires the '${name}' shell capability.`);
+  }
+}
+
+function assertRequiredContractCapabilities(runtime: ShellRuntimeV1): void {
+  for (const capability of REQUIRED_CONTRACT_CAPABILITIES) {
+    requireContractCapability(runtime, capability);
+  }
 }
 
 function authSnapshotKey(snapshot: AuthSnapshot | null): string {
@@ -7843,22 +7018,14 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   const previous = activeContractAuthSnapshot;
   const changed = authSnapshotKey(previous) !== authSnapshotKey(snapshot);
   activeContractAuthSnapshot = snapshot;
-  contractAuthFallbackReported = false;
-  contractPlatformGraphqlFallbackReported = false;
   contractPlatformGraphqlActiveReported = false;
-  contractVmStatsGraphqlFallbackReported = false;
   contractVmStatsGraphqlActiveReported = false;
-  contractVmStatsHttpFallbackReported = false;
   contractVmStatsHttpActiveReported = false;
-  contractRuntimeStatusGraphqlFallbackReported = false;
   contractRuntimeStatusGraphqlActiveReported = false;
-  contractCloudBillingGraphqlFallbackReported = false;
   contractCloudBillingGraphqlActiveReported = false;
-  contractNotificationsFallbackReported = false;
   contractNotificationsActiveReported = false;
 
   if (changed && previous) {
-    vmStatsHasuraExchangeTokenCache = null;
     void invalidateContractAdministrativeCaches("auth_snapshot_changed");
     if (activeContractRuntime) {
       void hydrateContractStorage(activeContractRuntime, activeMountRawProps);
@@ -7876,130 +7043,54 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   }
 }
 
-function readContractAuthSnapshot(): AuthSnapshot | null {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
-    return null;
-  }
+function readContractAuthSnapshot(): AuthSnapshot {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "auth");
   if (activeContractAuthSnapshot) {
     return activeContractAuthSnapshot;
   }
-  try {
-    const snapshot = runtime.services.auth.getSnapshot();
-    setContractAuthSnapshot(snapshot, "initial");
-    return snapshot;
-  } catch {
-    if (!contractAuthFallbackReported) {
-      contractAuthFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_auth_fallback", {
-        reason: "get_snapshot_failed",
-      });
-    }
-    return null;
-  }
+  const snapshot = runtime.services.auth.getSnapshot();
+  setContractAuthSnapshot(snapshot, "initial");
+  return snapshot;
 }
 
-function installContractAuthBridge(runtime: ShellRuntimeV1 | undefined): void {
+function installContractAuthBridge(runtime: ShellRuntimeV1): void {
   activeContractAuthUnsubscribe?.();
   activeContractAuthUnsubscribe = null;
   activeContractAuthSnapshot = null;
-  contractAuthFallbackReported = false;
-  contractPlatformGraphqlFallbackReported = false;
   contractPlatformGraphqlActiveReported = false;
-  contractVmStatsGraphqlFallbackReported = false;
   contractVmStatsGraphqlActiveReported = false;
-  contractVmStatsHttpFallbackReported = false;
   contractVmStatsHttpActiveReported = false;
-  contractRuntimeStatusGraphqlFallbackReported = false;
   contractRuntimeStatusGraphqlActiveReported = false;
-  contractCloudBillingGraphqlFallbackReported = false;
   contractCloudBillingGraphqlActiveReported = false;
-  contractNotificationsFallbackReported = false;
   contractNotificationsActiveReported = false;
-  vmStatsHasuraExchangeTokenCache = null;
 
-  if (!runtime || !contractCapabilityAvailable(runtime, "auth")) {
-    return;
-  }
-
+  requireContractCapability(runtime, "auth");
   readContractAuthSnapshot();
-  try {
-    activeContractAuthUnsubscribe = runtime.services.auth.subscribe((snapshot) => {
-      if (activeContractRuntime === runtime) {
-        setContractAuthSnapshot(snapshot, "subscription");
-      }
-    });
-  } catch {
-    contractAuthFallbackReported = true;
-    runtime.services.telemetry.event("mfe.internal.operations.contract_auth_fallback", {
-      reason: "subscribe_failed",
-    });
-  }
+  activeContractAuthUnsubscribe = runtime.services.auth.subscribe((snapshot) => {
+    if (activeContractRuntime === runtime) {
+      setContractAuthSnapshot(snapshot, "subscription");
+    }
+  });
 }
 
 function uninstallContractAuthBridge(): void {
   activeContractAuthUnsubscribe?.();
   activeContractAuthUnsubscribe = null;
   activeContractAuthSnapshot = null;
-  contractAuthFallbackReported = false;
-  contractPlatformGraphqlFallbackReported = false;
   contractPlatformGraphqlActiveReported = false;
-  contractVmStatsGraphqlFallbackReported = false;
   contractVmStatsGraphqlActiveReported = false;
-  contractVmStatsHttpFallbackReported = false;
   contractVmStatsHttpActiveReported = false;
-  contractRuntimeStatusGraphqlFallbackReported = false;
   contractRuntimeStatusGraphqlActiveReported = false;
-  contractCloudBillingGraphqlFallbackReported = false;
   contractCloudBillingGraphqlActiveReported = false;
-  contractNotificationsFallbackReported = false;
   contractNotificationsActiveReported = false;
-  vmStatsHasuraExchangeTokenCache = null;
 }
 
 const PREVIEW_STYLE_TAG_ID = "internal-operations-mfe-styles";
 const TOUCH_NAV_PORTAL_ID = "internal-operations-touch-nav";
-const SHELL_AUTH_TOKEN_STORAGE_KEYS: string[] = [
-  "suncoast.auth.access_token",
-  "suncoast.auth.token",
-  "suncoast.auth.bearer_token",
-  "access_token",
-  "token",
-  "auth_token",
-];
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-function safeCallString(value: unknown, receiver: unknown): string {
-  if (typeof value !== "function") {
-    return "";
-  }
-  try {
-    const next = value.call(receiver);
-    return typeof next === "string" ? next.trim() : "";
-  } catch {
-    return "";
-  }
-}
-
-function readTokenFromStorage(store: Storage | null | undefined): string {
-  if (!store) {
-    return "";
-  }
-
-  for (const key of SHELL_AUTH_TOKEN_STORAGE_KEYS) {
-    try {
-      const value = normalizeAuthTokenValue(store.getItem(key));
-      if (value) {
-        return value;
-      }
-    } catch {
-      // Storage read is optional in this runtime.
-    }
-  }
-  return "";
 }
 
 function getCspStyleNonce(): string | null {
@@ -8020,7 +7111,6 @@ function getCspStyleNonce(): string | null {
   return null;
 }
 
-const RUNTIME_DEVICE_PROFILE_EVENT = "suncoast-runtime-device-profile";
 const CONTRACT_NAVIGATION_VIEW_QUERY = "function";
 const INTERNAL_APP_TITLE = "Suncoast Management App";
 const USER_PREFERENCES_OPEN_EVENTS = [
@@ -8030,8 +7120,6 @@ const USER_PREFERENCES_OPEN_EVENTS = [
 type FunctionNavigationMode = "touch" | "desktop";
 
 let cachedShellNavigationMode: FunctionNavigationMode | null = null;
-let runtimeProfileListener: (() => void) | null = null;
-let runtimeProfileListenerCount = 0;
 let userPreferencesOpenListener: (() => void) | null = null;
 let userPreferencesOpenListenerCount = 0;
 let activeContractDeviceSnapshot: DeviceSnapshot | null = null;
@@ -8039,287 +7127,21 @@ let activeContractNetworkSnapshot: NetworkSnapshot | null = null;
 let activeContractDeviceUnsubscribe: (() => void) | null = null;
 let activeContractNetworkUnsubscribe: (() => void) | null = null;
 let activeContractNavigationUnsubscribe: (() => void) | null = null;
-let legacyNetworkUnsubscribe: (() => void) | null = null;
 let contractDeviceActiveReported = false;
-let contractDeviceFallbackReported = false;
 let contractNetworkActiveReported = false;
-let contractNetworkFallbackReported = false;
 let contractNavigationActiveReported = false;
-let contractNavigationFallbackReported = false;
 let activeContractUpdateSnapshot: UpdateSnapshot | null = null;
 let activeContractUpdateUnsubscribe: (() => void) | null = null;
 let contractUpdateApplying = false;
 let contractUpdateActiveReported = false;
-let contractUpdateFallbackReported = false;
 let contractStorageHydrated = false;
 let contractStorageHydrationSequence = 0;
-let legacyStorageMutationGeneration = 0;
+let contractStorageMutationGeneration = 0;
 let contractStorageActiveReported = false;
-let contractStorageFallbackReported = false;
 let contractCacheActiveReported = false;
-let contractCacheFallbackReported = false;
 let contractSyncPolicyReported = false;
 let activeMountRawProps: MfeManagerProps | Record<string, unknown> | null | undefined;
 const contractStorageWriteChains = new Map<string, Promise<void>>();
-
-type SuncoastShellAuth = {
-  isLoggedIn?: boolean;
-  accessToken?: string;
-  getAccessToken?: () => string;
-  getIdToken?: () => string;
-  getRefreshToken?: () => string;
-  setTokens?: (tokens: { access_token: string }) => unknown;
-  config?: Record<string, unknown>;
-  getState?: () => unknown;
-};
-
-type SuncoastShellRuntime = {
-  getFunctionNavigationMode?: () => unknown;
-  functionProfile?: {
-    navigationMode?: unknown;
-  };
-  functionNavigationProfile?: {
-    navigationMode?: unknown;
-  };
-  navigationMode?: unknown;
-  getDeviceProfile?: () => unknown;
-  getDisplayProfile?: () => unknown;
-  deviceProfile?: unknown;
-  displayProfile?: unknown;
-  authApi?: {
-    accessToken?: string;
-    getAccessToken?: () => string;
-    getIdToken?: () => string;
-    getRefreshToken?: () => string;
-    baseUrl?: string;
-    apiUrl?: string;
-    base_url?: string;
-    getBaseUrl?: () => string;
-  };
-  graphql?: {
-    httpUrl?: string;
-    wsUrl?: string;
-    authToken?: string;
-  };
-  auth?: {
-    accessToken?: string;
-    isAuthenticated?: boolean;
-    isLoggedIn?: boolean;
-    idToken?: string;
-    refreshToken?: string;
-  };
-};
-
-type SuncoastBrowserNotifications = {
-  getState?: () => unknown;
-  getContext?: (input?: {
-    threadId?: string;
-    fallbackChannels?: PlatformNotificationFallbackChannel[];
-  }) => unknown;
-  ensureRegistered?: () => Promise<unknown>;
-  requestPermissionAndRegister?: () => Promise<unknown>;
-  subscribe?: (listener: (state: unknown) => void) => () => void;
-};
-
-function safeCallValue(value: unknown, receiver: unknown): unknown {
-  if (typeof value !== "function") {
-    return undefined;
-  }
-  try {
-    return value.call(receiver);
-  } catch {
-    return undefined;
-  }
-}
-
-function readShellAuthToken(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_AUTH__?: SuncoastShellAuth;
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
-  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-  const runtimeAuth = asRecord(shellRuntime?.auth);
-  const runtimeAuthApi = asRecord(shellRuntime?.authApi);
-  const runtimeGraphql = asRecord(shellRuntime?.graphql);
-  const authConfig = asRecord(shellAuth?.config);
-  const runtimeAuthConfig = asRecord(runtimeAuth?.config);
-  const runtimeAuthApiConfig = asRecord(runtimeAuthApi?.config);
-
-  if (shellAuth) {
-    const dynamicToken = normalizeAuthTokenValue(safeCallString(shellAuth.getAccessToken, shellAuth));
-    if (dynamicToken) {
-      return dynamicToken;
-    }
-    const authStateToken = readAuthTokenFromRecord(safeCallValue(shellAuth.getState, shellAuth));
-    if (authStateToken) {
-      return authStateToken;
-    }
-    const authConfigStateToken = readAuthTokenFromRecord(asRecord(authConfig?.state));
-    if (authConfigStateToken) {
-      return authConfigStateToken;
-    }
-    const authConfigToken = readAuthTokenFromRecord(authConfig);
-    if (authConfigToken) {
-      return authConfigToken;
-    }
-    const staticToken = normalizeAuthTokenValue(shellAuth.accessToken);
-    if (staticToken) {
-      return staticToken;
-    }
-  }
-
-  if (runtimeAuthApi) {
-    const apiDynamicToken = normalizeAuthTokenValue(safeCallString(runtimeAuthApi.getAccessToken, runtimeAuthApi));
-    if (apiDynamicToken) {
-      return apiDynamicToken;
-    }
-    const apiStaticToken = normalizeAuthTokenValue(runtimeAuthApi.accessToken);
-    if (apiStaticToken) {
-      return apiStaticToken;
-    }
-  }
-
-  const runtimeAccessToken = normalizeAuthTokenValue(runtimeAuth?.accessToken);
-  if (runtimeAccessToken) {
-    return runtimeAccessToken;
-  }
-
-  const runtimeGraphqlToken = normalizeAuthTokenValue(runtimeGraphql?.authToken);
-  if (runtimeGraphqlToken) {
-    return runtimeGraphqlToken;
-  }
-
-  const authConfigFallbackToken = firstNonEmptyValue([
-    normalizeAuthTokenValue(runtimeAuthConfig?.accessToken),
-    normalizeAuthTokenValue(runtimeAuthApiConfig?.accessToken),
-    normalizeAuthTokenValue(runtimeAuthConfig?.token),
-    normalizeAuthTokenValue(runtimeAuthApiConfig?.token),
-    readAuthTokenFromRecord(authConfig),
-    readAuthTokenFromRecord(runtimeAuthConfig),
-    readAuthTokenFromRecord(runtimeAuthApiConfig),
-  ]);
-  if (authConfigFallbackToken) {
-    return authConfigFallbackToken;
-  }
-
-  const sessionToken = readTokenFromStorage(window.sessionStorage);
-  if (sessionToken) {
-    return sessionToken;
-  }
-
-  const localToken = readTokenFromStorage(window.localStorage);
-  if (localToken) {
-    return localToken;
-  }
-
-  return "";
-}
-
-function readShellGraphqlEndpoint(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-  const runtimeGraphql = asRecord(shellRuntime?.graphql);
-  const shellGraphql = sanitizeConfiguredBaseUrl(asString(runtimeGraphql?.httpUrl));
-  if (shellGraphql) {
-    return shellGraphql;
-  }
-
-  const root = document.getElementById("cms-root");
-  const datasetGraphql = asString(root?.dataset?.graphqlHttpUrl);
-  return sanitizeConfiguredBaseUrl(datasetGraphql);
-}
-
-function readShellAuthGatewayBaseUrl(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_AUTH__?: SuncoastShellAuth;
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
-  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-  const runtimeAuthApi = asRecord(shellRuntime?.authApi);
-  const runtimeAuth = asRecord(shellRuntime?.auth);
-  const authConfig = asRecord(shellAuth?.config);
-  const runtimeAuthConfig = asRecord(runtimeAuth?.config);
-  const runtimeAuthApiConfig = asRecord(runtimeAuthApi?.config);
-  const root = document.getElementById("cms-root");
-
-  const shellAuthBaseUrl = sanitizeConfiguredBaseUrl(
-    firstNonEmptyValue([
-      asString(runtimeAuthApi?.baseUrl),
-      asString(runtimeAuthApi?.apiUrl),
-      asString(runtimeAuthApi?.base_url),
-      safeCallString(runtimeAuthApi?.getBaseUrl, runtimeAuthApi),
-      asString(runtimeAuth?.baseUrl),
-      asString(runtimeAuth?.apiUrl),
-      asString(runtimeAuth?.base_url),
-      safeCallString(runtimeAuth?.getBaseUrl, runtimeAuth),
-      asString(runtimeAuthConfig?.gatewayUrl),
-      asString(runtimeAuthConfig?.gateway_url),
-      asString(runtimeAuthConfig?.baseUrl),
-      asString(runtimeAuthConfig?.base_url),
-      asString(runtimeAuthConfig?.authGatewayUrl),
-      asString(runtimeAuthConfig?.auth_gateway_url),
-      asString(runtimeAuthApiConfig?.gatewayUrl),
-      asString(runtimeAuthApiConfig?.gateway_url),
-      asString(runtimeAuthApiConfig?.baseUrl),
-      asString(runtimeAuthApiConfig?.base_url),
-      asString(runtimeAuthApiConfig?.apiUrl),
-      asString(runtimeAuthApiConfig?.gatewayBaseUrl),
-      asString(runtimeAuthApiConfig?.gateway_base_url),
-      asString(authConfig?.gatewayUrl),
-      asString(authConfig?.gateway_url),
-      asString(authConfig?.baseUrl),
-      asString(authConfig?.base_url),
-      asString(authConfig?.authGatewayUrl),
-      asString(authConfig?.auth_gateway_url),
-      asString(shellRuntime?.baseUrl),
-      asString(shellRuntime?.apiUrl),
-      asString(shellRuntime?.base_url),
-      asString((shellAuth as { baseUrl?: unknown })?.baseUrl),
-      asString(authConfig?.baseUrl),
-      asString(authConfig?.base_url),
-      asString(root?.dataset?.authGatewayUrl),
-      asString(root?.dataset?.authGatewayBaseUrl),
-      asString(root?.dataset?.authUrl),
-      asString(root?.dataset?.authUrlBase),
-    ]),
-  );
-  if (shellAuthBaseUrl) {
-    return shellAuthBaseUrl;
-  }
-  return "";
-}
-
-function readShellAuthTokenWithRetry(maxAttempts = 18, delayMs = 175): Promise<string> {
-  return new Promise((resolve) => {
-    let attempts = 0;
-    const tick = () => {
-      const token = readShellAuthToken();
-      if (token || attempts >= maxAttempts) {
-        resolve(token);
-        return;
-      }
-      attempts += 1;
-      window.setTimeout(tick, delayMs);
-    };
-    tick();
-  });
-}
 
 function navigationModeFromDeviceSnapshot(snapshot: DeviceSnapshot): FunctionNavigationMode {
   if (snapshot.formFactor === "phone" || snapshot.formFactor === "tablet" || snapshot.pointer === "coarse") {
@@ -8329,95 +7151,19 @@ function navigationModeFromDeviceSnapshot(snapshot: DeviceSnapshot): FunctionNav
 }
 
 function readShellNavigationMode(): FunctionNavigationMode {
-  if (typeof window === "undefined") {
-    return "touch";
-  }
   if (cachedShellNavigationMode) {
     return cachedShellNavigationMode;
   }
-
-  if (activeContractDeviceSnapshot) {
-    cachedShellNavigationMode = navigationModeFromDeviceSnapshot(activeContractDeviceSnapshot);
-    return cachedShellNavigationMode;
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const runtime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-  const shellMethodMode = coerceFunctionNavigationMode(safeCallValue(runtime?.getFunctionNavigationMode, runtime));
-  if (shellMethodMode) {
-    cachedShellNavigationMode = shellMethodMode;
-    return shellMethodMode;
-  }
-
-  const shellProfile = asRecord(runtime?.functionProfile) || asRecord(runtime?.functionNavigationProfile);
-  const shellModeFromProfile = coerceFunctionNavigationMode(shellProfile?.navigationMode);
-  if (shellModeFromProfile) {
-    cachedShellNavigationMode = shellModeFromProfile;
-    return shellModeFromProfile;
-  }
-
-  const directRuntimeMode = coerceFunctionNavigationMode(runtime?.navigationMode);
-  if (directRuntimeMode) {
-    cachedShellNavigationMode = directRuntimeMode;
-    return directRuntimeMode;
-  }
-
-  const fallbackMode = getSimpleFallbackNavigationMode();
-  cachedShellNavigationMode = fallbackMode;
-  return fallbackMode;
-}
-
-function coerceFunctionNavigationMode(value: unknown): FunctionNavigationMode | null {
-  const normalized = asString(value).toLowerCase();
-  if (normalized === "desktop") {
-    return "desktop";
-  }
-  if (normalized === "touch") {
-    return "touch";
-  }
-  return null;
-}
-
-function getSimpleFallbackNavigationMode(): FunctionNavigationMode {
-  const hasFinePointer =
-    typeof window !== "undefined" &&
-    "matchMedia" in window &&
-    window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-  const hasCoarsePointer =
-    typeof window !== "undefined" &&
-    "matchMedia" in window &&
-    window.matchMedia("(pointer: coarse)").matches;
-  const hasHover =
-    typeof window !== "undefined" &&
-    "matchMedia" in window &&
-    window.matchMedia("(hover: hover)").matches;
-  const maxTouchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0;
-  const width = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0;
-  const isTouchDevice =
-    (typeof navigator !== "undefined" &&
-      ((navigator.maxTouchPoints || 0) > 0 ||
-        ("ontouchstart" in window && "onTouchStart" in window) ||
-        hasCoarsePointer)) ||
-    false;
-  const touchAvailable = isTouchDevice || maxTouchPoints > 0 || hasCoarsePointer;
-  const smallViewport = width > 0 && width <= 768;
-  const likelyTouchInterface = touchAvailable || smallViewport;
-  const likelyMouseInterface = !likelyTouchInterface && hasFinePointer && hasHover;
-  if (likelyMouseInterface && !likelyTouchInterface) {
-    return "desktop";
-  }
-  return likelyTouchInterface ? "touch" : "desktop";
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "device");
+  const snapshot = activeContractDeviceSnapshot ?? runtime.services.device.getSnapshot();
+  activeContractDeviceSnapshot = snapshot;
+  cachedShellNavigationMode = navigationModeFromDeviceSnapshot(snapshot);
+  return cachedShellNavigationMode;
 }
 
 function getFunctionNavigationMode(): FunctionNavigationMode {
   return readShellNavigationMode();
-}
-
-function handleRuntimeDeviceProfileEvent(): void {
-  cachedShellNavigationMode = null;
-  render();
 }
 
 function viewTitle(view: ViewId): string {
@@ -8431,60 +7177,6 @@ function navigationViewFromTarget(target: NavigationTarget): ViewId | null {
   return isView(candidate) ? candidate : null;
 }
 
-function reportContractCapabilityFallback(
-  runtime: ShellRuntimeV1,
-  capability: "device" | "navigation" | "network",
-  reason: string,
-): void {
-  if (capability === "device") {
-    if (contractDeviceFallbackReported) return;
-    contractDeviceFallbackReported = true;
-  } else if (capability === "navigation") {
-    if (contractNavigationFallbackReported) return;
-    contractNavigationFallbackReported = true;
-  } else {
-    if (contractNetworkFallbackReported) return;
-    contractNetworkFallbackReported = true;
-  }
-  runtime.services.telemetry.event(`mfe.internal.operations.contract_${capability}_fallback`, {
-    capability,
-    migrationFallback: true,
-    reason,
-  });
-}
-
-function installLegacyDeviceProfileListener(): void {
-  if (typeof window === "undefined" || runtimeProfileListener) return;
-  runtimeProfileListener = handleRuntimeDeviceProfileEvent;
-  window.addEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
-  runtimeProfileListenerCount = 1;
-}
-
-function uninstallLegacyDeviceProfileListener(): void {
-  if (!runtimeProfileListener || typeof window === "undefined") return;
-  window.removeEventListener(RUNTIME_DEVICE_PROFILE_EVENT, runtimeProfileListener);
-  runtimeProfileListener = null;
-  runtimeProfileListenerCount = 0;
-}
-
-function installLegacyNetworkListener(): void {
-  if (typeof window === "undefined" || legacyNetworkUnsubscribe) return;
-  const update = () => {
-    activeContractNetworkSnapshot = {
-      online: typeof navigator.onLine === "boolean" ? navigator.onLine : true,
-      changedAt: new Date().toISOString(),
-    };
-    render();
-  };
-  update();
-  window.addEventListener("online", update);
-  window.addEventListener("offline", update);
-  legacyNetworkUnsubscribe = () => {
-    window.removeEventListener("online", update);
-    window.removeEventListener("offline", update);
-  };
-}
-
 function applyContractNavigationTarget(target: NavigationTarget): void {
   const view = navigationViewFromTarget(target);
   if (!view) return;
@@ -8492,141 +7184,101 @@ function applyContractNavigationTarget(target: NavigationTarget): void {
   if (view !== state.activeView) setView(view, { syncNavigation: false });
 }
 
-function installContractExperienceBridge(runtime: ShellRuntimeV1 | undefined): void {
+function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   uninstallContractExperienceBridge();
-  if (!runtime) {
-    installLegacyDeviceProfileListener();
-    installLegacyNetworkListener();
-    return;
-  }
-
-  if (contractCapabilityAvailable(runtime, "device")) {
-    try {
-      activeContractDeviceSnapshot = runtime.services.device.getSnapshot();
-      cachedShellNavigationMode = null;
-      activeContractDeviceUnsubscribe = runtime.services.device.subscribe((snapshot) => {
-        if (activeContractRuntime !== runtime) return;
-        activeContractDeviceSnapshot = snapshot;
-        cachedShellNavigationMode = null;
-        render();
-      });
-      if (!contractDeviceActiveReported) {
-        contractDeviceActiveReported = true;
-        runtime.services.telemetry.event("mfe.internal.operations.contract_device_active", {
-          formFactor: activeContractDeviceSnapshot.formFactor,
-          pointer: activeContractDeviceSnapshot.pointer,
-        });
-      }
-    } catch (error) {
-      runtime.services.telemetry.error(error, { capability: "device" });
-      reportContractCapabilityFallback(runtime, "device", "initialization_failed");
-      installLegacyDeviceProfileListener();
-    }
-  } else {
-    reportContractCapabilityFallback(runtime, "device", "capability_unavailable");
-    installLegacyDeviceProfileListener();
-  }
-
-  if (contractCapabilityAvailable(runtime, "network")) {
-    try {
-      activeContractNetworkSnapshot = runtime.services.network.getSnapshot();
-      activeContractNetworkUnsubscribe = runtime.services.network.subscribe((snapshot) => {
-        if (activeContractRuntime !== runtime) return;
-        const previous = activeContractNetworkSnapshot;
-        activeContractNetworkSnapshot = snapshot;
-        if (
-          !previous
-          || previous.online !== snapshot.online
-          || previous.effectiveType !== snapshot.effectiveType
-          || previous.saveData !== snapshot.saveData
-        ) {
-          runtime.services.telemetry.event("mfe.internal.operations.contract_network_changed", {
-            online: snapshot.online,
-            effectiveType: snapshot.effectiveType ?? "unknown",
-            saveData: snapshot.saveData ?? false,
-          });
-          render();
-        }
-      });
-      if (!contractNetworkActiveReported) {
-        contractNetworkActiveReported = true;
-        runtime.services.telemetry.event("mfe.internal.operations.contract_network_active", {
-          online: activeContractNetworkSnapshot.online,
-          effectiveType: activeContractNetworkSnapshot.effectiveType ?? "unknown",
-          saveData: activeContractNetworkSnapshot.saveData ?? false,
-        });
-      }
-    } catch (error) {
-      runtime.services.telemetry.error(error, { capability: "network" });
-      reportContractCapabilityFallback(runtime, "network", "initialization_failed");
-      installLegacyNetworkListener();
-    }
-  } else {
-    reportContractCapabilityFallback(runtime, "network", "capability_unavailable");
-    installLegacyNetworkListener();
-  }
-
-  if (contractCapabilityAvailable(runtime, "navigation")) {
-    try {
-      const target = runtime.services.navigation.current();
-      applyContractNavigationTarget(target);
-      runtime.services.navigation.setTitle(viewTitle(state.activeView));
-      activeContractNavigationUnsubscribe = runtime.services.navigation.subscribe((nextTarget) => {
-        if (activeContractRuntime === runtime) applyContractNavigationTarget(nextTarget);
-      });
-      if (!navigationViewFromTarget(target)) {
-        void runtime.services.navigation.navigate({
-          ...target,
-          query: {
-            ...(target.query ?? {}),
-            [CONTRACT_NAVIGATION_VIEW_QUERY]: state.activeView,
-          },
-        }, { replace: true }).then((result) => {
-          if (!result.ok) {
-            runtime.services.telemetry.error(result.error, {
-              capability: "navigation",
-              action: "initialize",
-              view: state.activeView,
-            });
-          }
-        });
-      }
-      if (!contractNavigationActiveReported) {
-        contractNavigationActiveReported = true;
-        runtime.services.telemetry.event("mfe.internal.operations.contract_navigation_active", {
-          route: target.route,
-          view: state.activeView,
-          queryKey: CONTRACT_NAVIGATION_VIEW_QUERY,
-        });
-      }
-    } catch (error) {
-      runtime.services.telemetry.error(error, { capability: "navigation" });
-      reportContractCapabilityFallback(runtime, "navigation", "initialization_failed");
-    }
-  } else {
-    reportContractCapabilityFallback(runtime, "navigation", "capability_unavailable");
-  }
-
-  if (contractCapabilityAvailable(runtime, "cache")) {
-    if (!contractCacheActiveReported) {
-      contractCacheActiveReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_cache_policy_active", {
-        authenticatedData: "network-only",
-        invalidatesOnAuthChange: true,
-      });
-    }
-  } else if (!contractCacheFallbackReported) {
-    contractCacheFallbackReported = true;
-    runtime.services.telemetry.event("mfe.internal.operations.contract_cache_fallback", {
-      migrationFallback: true,
-      reason: "capability_unavailable",
+  requireContractCapability(runtime, "device");
+  activeContractDeviceSnapshot = runtime.services.device.getSnapshot();
+  cachedShellNavigationMode = null;
+  activeContractDeviceUnsubscribe = runtime.services.device.subscribe((snapshot) => {
+    if (activeContractRuntime !== runtime) return;
+    activeContractDeviceSnapshot = snapshot;
+    cachedShellNavigationMode = null;
+    render();
+  });
+  if (!contractDeviceActiveReported) {
+    contractDeviceActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_device_active", {
+      formFactor: activeContractDeviceSnapshot.formFactor,
+      pointer: activeContractDeviceSnapshot.pointer,
     });
   }
 
+  requireContractCapability(runtime, "network");
+  activeContractNetworkSnapshot = runtime.services.network.getSnapshot();
+  activeContractNetworkUnsubscribe = runtime.services.network.subscribe((snapshot) => {
+    if (activeContractRuntime !== runtime) return;
+    const previous = activeContractNetworkSnapshot;
+    activeContractNetworkSnapshot = snapshot;
+    if (
+      !previous
+      || previous.online !== snapshot.online
+      || previous.effectiveType !== snapshot.effectiveType
+      || previous.saveData !== snapshot.saveData
+    ) {
+      runtime.services.telemetry.event("mfe.internal.operations.contract_network_changed", {
+        online: snapshot.online,
+        effectiveType: snapshot.effectiveType ?? "unknown",
+        saveData: snapshot.saveData ?? false,
+      });
+      render();
+    }
+  });
+  if (!contractNetworkActiveReported) {
+    contractNetworkActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_network_active", {
+      online: activeContractNetworkSnapshot.online,
+      effectiveType: activeContractNetworkSnapshot.effectiveType ?? "unknown",
+      saveData: activeContractNetworkSnapshot.saveData ?? false,
+    });
+  }
+
+  requireContractCapability(runtime, "navigation");
+  const target = runtime.services.navigation.current();
+  applyContractNavigationTarget(target);
+  runtime.services.navigation.setTitle(viewTitle(state.activeView));
+  activeContractNavigationUnsubscribe = runtime.services.navigation.subscribe((nextTarget) => {
+    if (activeContractRuntime === runtime) applyContractNavigationTarget(nextTarget);
+  });
+  if (!navigationViewFromTarget(target)) {
+    void runtime.services.navigation.navigate({
+      ...target,
+      query: {
+        ...(target.query ?? {}),
+        [CONTRACT_NAVIGATION_VIEW_QUERY]: state.activeView,
+      },
+    }, { replace: true }).then((result) => {
+      if (!result.ok) {
+        runtime.services.telemetry.error(result.error, {
+          capability: "navigation",
+          action: "initialize",
+          view: state.activeView,
+        });
+      }
+    });
+  }
+  if (!contractNavigationActiveReported) {
+    contractNavigationActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_navigation_active", {
+      route: target.route,
+      view: state.activeView,
+      queryKey: CONTRACT_NAVIGATION_VIEW_QUERY,
+    });
+  }
+
+  requireContractCapability(runtime, "cache");
+  if (!contractCacheActiveReported) {
+    contractCacheActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_cache_policy_active", {
+      authenticatedData: "network-only",
+      invalidatesOnAuthChange: true,
+    });
+  }
+
+  requireContractCapability(runtime, "sync");
   if (!contractSyncPolicyReported) {
     contractSyncPolicyReported = true;
     runtime.services.telemetry.event("mfe.internal.operations.contract_sync_policy_active", {
-      capabilityAvailable: contractCapabilityAvailable(runtime, "sync"),
+      capabilityAvailable: true,
       automaticReplay: false,
       administrativeMutations: "foreground-only",
     });
@@ -8643,39 +7295,27 @@ function uninstallContractExperienceBridge(): void {
   activeContractNetworkUnsubscribe?.();
   activeContractNavigationUnsubscribe?.();
   activeContractUpdateUnsubscribe?.();
-  legacyNetworkUnsubscribe?.();
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
   activeContractNavigationUnsubscribe = null;
   activeContractUpdateUnsubscribe = null;
-  legacyNetworkUnsubscribe = null;
   activeContractDeviceSnapshot = null;
   activeContractNetworkSnapshot = null;
   activeContractUpdateSnapshot = null;
   cachedShellNavigationMode = null;
   contractDeviceActiveReported = false;
-  contractDeviceFallbackReported = false;
   contractNetworkActiveReported = false;
-  contractNetworkFallbackReported = false;
   contractNavigationActiveReported = false;
-  contractNavigationFallbackReported = false;
   contractUpdateApplying = false;
   contractUpdateActiveReported = false;
-  contractUpdateFallbackReported = false;
   contractStorageActiveReported = false;
-  contractStorageFallbackReported = false;
   contractCacheActiveReported = false;
-  contractCacheFallbackReported = false;
   contractSyncPolicyReported = false;
-  uninstallLegacyDeviceProfileListener();
 }
 
 function syncContractNavigation(view: ViewId): void {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "navigation")) {
-    if (runtime) reportContractCapabilityFallback(runtime, "navigation", "capability_unavailable");
-    return;
-  }
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "navigation");
 
   try {
     runtime.services.navigation.setTitle(viewTitle(view));
@@ -8725,41 +7365,20 @@ function syncContractDirtyState(): void {
 }
 
 function installContractUpdateBridge(runtime: ShellRuntimeV1): void {
-  if (!contractCapabilityAvailable(runtime, "updates")) {
-    if (!contractUpdateFallbackReported) {
-      contractUpdateFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_updates_fallback", {
-        migrationFallback: true,
-        reason: "capability_unavailable",
-      });
-    }
-    return;
-  }
-
-  try {
-    activeContractUpdateSnapshot = runtime.services.updates.getSnapshot();
-    activeContractUpdateUnsubscribe = runtime.services.updates.subscribe((snapshot) => {
-      if (activeContractRuntime !== runtime) return;
-      activeContractUpdateSnapshot = snapshot;
-      render();
+  requireContractCapability(runtime, "updates");
+  activeContractUpdateSnapshot = runtime.services.updates.getSnapshot();
+  activeContractUpdateUnsubscribe = runtime.services.updates.subscribe((snapshot) => {
+    if (activeContractRuntime !== runtime) return;
+    activeContractUpdateSnapshot = snapshot;
+    render();
+  });
+  if (!contractUpdateActiveReported) {
+    contractUpdateActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_updates_active", {
+      state: activeContractUpdateSnapshot.state,
+      currentVersion: activeContractUpdateSnapshot.currentVersion,
+      automaticActivation: false,
     });
-    if (!contractUpdateActiveReported) {
-      contractUpdateActiveReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_updates_active", {
-        state: activeContractUpdateSnapshot.state,
-        currentVersion: activeContractUpdateSnapshot.currentVersion,
-        automaticActivation: false,
-      });
-    }
-  } catch (error) {
-    runtime.services.telemetry.error(error, { capability: "updates", action: "initialize" });
-    if (!contractUpdateFallbackReported) {
-      contractUpdateFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_updates_fallback", {
-        migrationFallback: true,
-        reason: "initialization_failed",
-      });
-    }
   }
 }
 
@@ -8841,6 +7460,7 @@ function applyPreviewStyles(): void {
 }
 
 export type InternalOperationsAppHandle = {
+  ready: Promise<void>;
   unmount: () => void;
 };
 
@@ -8863,14 +7483,6 @@ type PlatformDeployProps = {
   preview_hostname_pattern?: string;
   requestTimeoutMs?: number;
   request_timeout_ms?: number;
-  notificationVapidPublicKey?: string;
-  notification_vapid_public_key?: string;
-  notificationVapidPublicKeyActionName?: string;
-  notification_vapid_public_key_action_name?: string;
-  notificationServiceWorkerPath?: string;
-  notification_service_worker_path?: string;
-  notificationBrowserSubscriptionActionName?: string;
-  notification_browser_subscription_action_name?: string;
   notificationBrowserSubscriptionSearchActionName?: string;
   notification_browser_subscription_search_action_name?: string;
   notificationBrowserSubscriptionBrowseActionName?: string;
@@ -8930,24 +7542,6 @@ type MfeManagerProps = {
     hasura_action_name?: string;
     hasuraActionCandidates?: string | string[];
     hasura_action_candidates?: string | string[];
-    tokenExchangeUrl?: string;
-    token_exchange_url?: string;
-    tokenExchangePath?: string;
-    token_exchange_path?: string;
-    tokenExchangeAppSlug?: string;
-    token_exchange_app_slug?: string;
-    tokenExchangeRequestedAudience?: string;
-    token_exchange_requested_audience?: string;
-    exchangeRequestedAudience?: string;
-    exchange_requested_audience?: string;
-    tokenExchangeRequestedScope?: string;
-    token_exchange_requested_scope?: string;
-    exchangeRequestedScope?: string;
-    exchange_requested_scope?: string;
-    exchangeUrl?: string;
-    exchange_url?: string;
-    appSlug?: string;
-    app_slug?: string;
     requestTimeoutMs?: number;
     request_timeout_ms?: number;
     sections?: string;
@@ -8967,24 +7561,6 @@ type MfeManagerProps = {
     hasura_action_name?: string;
     hasuraActionCandidates?: string | string[];
     hasura_action_candidates?: string | string[];
-    tokenExchangeUrl?: string;
-    token_exchange_url?: string;
-    tokenExchangePath?: string;
-    token_exchange_path?: string;
-    tokenExchangeAppSlug?: string;
-    token_exchange_app_slug?: string;
-    tokenExchangeRequestedAudience?: string;
-    token_exchange_requested_audience?: string;
-    exchangeRequestedAudience?: string;
-    exchange_requested_audience?: string;
-    tokenExchangeRequestedScope?: string;
-    token_exchange_requested_scope?: string;
-    exchangeRequestedScope?: string;
-    exchange_requested_scope?: string;
-    exchangeUrl?: string;
-    exchange_url?: string;
-    appSlug?: string;
-    app_slug?: string;
     requestTimeoutMs?: number;
     request_timeout_ms?: number;
     sections?: string;
@@ -9118,7 +7694,7 @@ function setAuthGatewayConfigFromProps(rawProps: unknown): void {
   } else {
     setAuthGatewayConfigValue(
       "baseUrl",
-      readShellAuthGatewayBaseUrl() || DEFAULT_AUTH_GATEWAY_BASE_URL,
+      DEFAULT_AUTH_GATEWAY_BASE_URL,
     );
   }
 
@@ -9152,11 +7728,6 @@ function persistVmStatsConfig(): void {
       hasuraActionName: vmStatsConfig.hasuraActionName,
       hasuraActionCandidates: vmStatsConfig.hasuraActionCandidates,
       requestTimeoutMs: vmStatsConfig.requestTimeoutMs,
-      tokenExchangeUrl: vmStatsConfig.tokenExchangeUrl,
-      tokenExchangePath: vmStatsConfig.tokenExchangePath,
-      tokenExchangeAppSlug: vmStatsConfig.tokenExchangeAppSlug,
-      tokenExchangeRequestedAudience: vmStatsConfig.tokenExchangeRequestedAudience,
-      tokenExchangeRequestedScope: vmStatsConfig.tokenExchangeRequestedScope,
       sections: vmStatsConfig.sections,
       useGraphql: vmStatsConfig.useGraphql,
     }),
@@ -9205,10 +7776,6 @@ function persistPlatformManagementConfig(): void {
       productionHostnamePattern: platformManagementConfig.productionHostnamePattern,
       previewHostnamePattern: platformManagementConfig.previewHostnamePattern,
       requestTimeoutMs: platformManagementConfig.requestTimeoutMs,
-      notificationVapidPublicKey: platformManagementConfig.notificationVapidPublicKey,
-      notificationVapidPublicKeyActionName: platformManagementConfig.notificationVapidPublicKeyActionName,
-      notificationServiceWorkerPath: platformManagementConfig.notificationServiceWorkerPath,
-      notificationBrowserSubscriptionActionName: platformManagementConfig.notificationBrowserSubscriptionActionName,
       notificationBrowserSubscriptionSearchActionName: platformManagementConfig.notificationBrowserSubscriptionSearchActionName,
       notificationBrowserSubscriptionBrowseActionName: platformManagementConfig.notificationBrowserSubscriptionBrowseActionName,
       notificationBrowserSubscriptionStatsActionName: platformManagementConfig.notificationBrowserSubscriptionStatsActionName,
@@ -9345,41 +7912,6 @@ function setVmStatsConfigFromProps(rawProps: unknown): void {
     hasuraActionCandidates:
       vmStats.hasuraActionCandidates ?? vmStats.hasura_action_candidates,
     requestTimeoutMs: vmStats.requestTimeoutMs ?? vmStats.request_timeout_ms,
-    tokenExchangeUrl: firstNonEmptyValue([
-      asString(vmStats.tokenExchangeUrl, asString(vmStats.token_exchange_url)),
-      asString(vmStats.exchangeUrl, asString(vmStats.exchange_url)),
-      asString(vmStats.gatewayTokenExchangeUrl),
-      asString(vmStats.gateway_exchange_url),
-    ]),
-    tokenExchangePath: firstNonEmptyValue([
-      asString(vmStats.tokenExchangePath, asString(vmStats.token_exchange_path)),
-      asString(vmStats.gatewayTokenExchangePath),
-      asString(vmStats.gatewayExchangePath),
-      asString(vmStats.exchangePath),
-      asString(vmStats.token_exchange_path),
-    ]),
-    tokenExchangeAppSlug: firstNonEmptyValue([
-      asString(vmStats.tokenExchangeAppSlug, asString(vmStats.token_exchange_app_slug)),
-      asString(vmStats.exchangeAppSlug),
-      asString(vmStats.exchange_app_slug),
-      asString(vmStats.appSlug),
-      asString(vmStats.app_slug),
-      asString(vmStats.gatewayAppSlug),
-    ]),
-    tokenExchangeRequestedAudience: firstNonEmptyValue([
-      asString(vmStats.tokenExchangeRequestedAudience, asString(vmStats.token_exchange_requested_audience)),
-      asString(vmStats.exchangeRequestedAudience),
-      asString(vmStats.exchange_requested_audience),
-      asString(vmStats.requestedAudience),
-      asString(vmStats.requested_audience),
-    ]),
-    tokenExchangeRequestedScope: firstNonEmptyValue([
-      asString(vmStats.tokenExchangeRequestedScope, asString(vmStats.token_exchange_requested_scope)),
-      asString(vmStats.exchangeRequestedScope),
-      asString(vmStats.exchange_requested_scope),
-      asString(vmStats.requestedScope),
-      asString(vmStats.requested_scope),
-    ]),
     sections: asString(vmStats.sections, ""),
     useGraphql: vmStats.useGraphql ?? vmStats.use_graphql,
   };
@@ -9778,13 +8310,6 @@ function persistRegistryFilters(): void {
   persistMfeRegistryConfig();
 }
 
-function buildRegistryUrl(path: string, params?: URLSearchParams): string {
-  const base = getConfiguredRegistryBaseUrl();
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const query = params ? `?${params.toString()}` : "";
-  return new URL(normalizedPath + query, base).toString();
-}
-
 function appendQueryToPath(path: string, params: URLSearchParams | undefined): string {
   if (!params || [...params.keys()].length === 0) {
     return path;
@@ -9804,23 +8329,6 @@ function resolveAuthGatewayTemplate(pathTemplate: string, values: Record<string,
     next = next.split(`{${name}}`).join(encodeURIComponent(value));
   }
   return next;
-}
-
-function buildAuthGatewayUrl(path: string, params?: URLSearchParams): string {
-  const base = getConfiguredAuthGatewayBaseUrl();
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  return new URL(appendQueryToPath(normalizedPath, params), base).toString();
-}
-
-function buildAuthHeaders(token?: string): HeadersInit {
-  const headers: Record<string, string> = { accept: "application/json" };
-  const authToken = typeof token === "string" ? token : readShellAuthToken();
-  if (token) {
-    headers.authorization = `Bearer ${token}`;
-  } else if (authToken) {
-    headers.authorization = `Bearer ${authToken}`;
-  }
-  return headers;
 }
 
 function extractErrorMessage(payload: unknown, fallback: string): string {
@@ -9854,16 +8362,6 @@ function parseJsonPayload(text: string): unknown | null {
     return null;
   }
 }
-
-type ContractHttpAttempt<T> =
-  | { handled: true; value: T }
-  | { handled: false };
-
-const CONTRACT_TRANSPORT_FALLBACK_CODES = new Set([
-  "CAPABILITY_UNAVAILABLE",
-  "INCOMPATIBLE_CONTRACT",
-  "NOT_FOUND",
-]);
 
 function normalizeContractHttpMethod(method: string | undefined): HttpRequest["method"] | null {
   const normalized = (method || "GET").trim().toUpperCase();
@@ -9900,17 +8398,14 @@ async function requestContractJson<T>(
   target: string,
   path: string,
   init: RequestInit,
-): Promise<ContractHttpAttempt<T>> {
-  const runtime = activeContractRuntime;
-  const httpCapability = runtime?.capabilities.find((capability) => capability.name === "http");
-  if (!runtime || httpCapability?.available === false) {
-    return { handled: false };
-  }
+): Promise<T> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "http");
 
   const method = normalizeContractHttpMethod(init.method);
   const body = normalizeContractHttpBody(init.body);
   if (!method || body === null) {
-    return { handled: false };
+    throw new Error(`The shell HTTP contract cannot represent the ${init.method || "GET"} request body.`);
   }
 
   const headers = Object.fromEntries(new Headers(init.headers).entries());
@@ -9926,15 +8421,7 @@ async function requestContractJson<T>(
     cacheMode: init.cache === "no-store" ? "bypass" : "default",
   });
   if (result.ok) {
-    return { handled: true, value: result.value.data };
-  }
-  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
-    runtime.services.telemetry.event("mfe.internal.operations.contract_http_fallback", {
-      target,
-      migrationFallback: true,
-      errorCode: result.error.code,
-    });
-    return { handled: false };
+    return result.value.data;
   }
 
   const details = asRecord(result.error.details);
@@ -9949,66 +8436,11 @@ async function requestContractJson<T>(
 }
 
 async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const contractResult = await requestContractJson<T>("module-registry", path, init);
-  if (contractResult.handled) {
-    return contractResult.value;
-  }
-
-  const token = await readShellAuthTokenWithRetry();
-  const headers = new Headers(buildAuthHeaders(token));
-  if (init.headers) {
-    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
-  }
-  const response = await fetch(buildRegistryUrl(path), {
-    ...init,
-    credentials: "omit",
-    headers,
-  });
-
-  const text = await response.text();
-  const payload = parseJsonPayload(text);
-  if (payload === null) {
-    throw createHttpError(response.status, `Request failed with non-JSON response (${response.status}).`);
-  }
-  if (!response.ok) {
-    throw createHttpError(response.status, extractErrorMessage(payload, `Request failed (${response.status}).`));
-  }
-  return payload as T;
+  return requestContractJson<T>("module-registry", path, init);
 }
 
 async function requestAuthGatewayJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const contractResult = await requestContractJson<T>("auth-gateway", path, init);
-  if (contractResult.handled) {
-    return contractResult.value;
-  }
-
-  const token = await readShellAuthTokenWithRetry();
-  const headers = new Headers(buildAuthHeaders(token));
-  if (init.headers) {
-    new Headers(init.headers as HeadersInit).forEach((value, key) => headers.set(key, value));
-  }
-  const response = await fetch(buildAuthGatewayUrl(path), {
-    ...init,
-    credentials: "omit",
-    headers,
-  });
-
-  const text = await response.text();
-  const payload = parseJsonPayload(text);
-  if (payload === null) {
-    throw createHttpError(response.status, `Request failed with non-JSON response (${response.status}).`);
-  }
-  if (!response.ok) {
-    throw createHttpError(response.status, extractErrorMessage(payload, `Request failed (${response.status}).`));
-  }
-  return payload as T;
-}
-
-function resolveCloudBillingGraphQLEndpoint(): string {
-  const runtimeGraphqlEndpoint = readShellGraphqlEndpoint();
-  return normalizeGraphQLEndpoint(
-    runtimeGraphqlEndpoint || cloudBillingConfig.graphqlEndpoint || SHELL_GRAPHQL_ENDPOINT_FALLBACK,
-  );
+  return requestContractJson<T>("auth-gateway", path, init);
 }
 
 function getCloudBillingActionNameCandidates(): string[] {
@@ -10056,79 +8488,31 @@ async function requestCloudBillingGraphql<TData>(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<GraphQLEnvelope<TData>> {
-  const runtime = activeContractRuntime;
-  if (runtime && contractCapabilityAvailable(runtime, "graphql")) {
-    const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
-      target: "platform-graphql",
-      document: query,
-      variables: variables as JsonObject,
-      timeoutMs: cloudBillingConfig.requestTimeoutMs,
-      cacheMode: "bypass",
-    });
-    if (result.ok) {
-      if (!contractCloudBillingGraphqlActiveReported) {
-        contractCloudBillingGraphqlActiveReported = true;
-        runtime.services.telemetry.event("mfe.internal.operations.contract_cloud_billing_graphql_active", {
-          target: "platform-graphql",
-          credentialOwner: "shell",
-        });
-      }
-      return result.value as unknown as GraphQLEnvelope<TData>;
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "graphql");
+  const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
+    target: "platform-graphql",
+    document: query,
+    variables: variables as JsonObject,
+    timeoutMs: cloudBillingConfig.requestTimeoutMs,
+    cacheMode: "bypass",
+  });
+  if (result.ok) {
+    if (!contractCloudBillingGraphqlActiveReported) {
+      contractCloudBillingGraphqlActiveReported = true;
+      runtime.services.telemetry.event("mfe.internal.operations.contract_cloud_billing_graphql_active", {
+        target: "platform-graphql",
+        credentialOwner: "shell",
+      });
     }
-    if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
-      if (!contractCloudBillingGraphqlFallbackReported) {
-        contractCloudBillingGraphqlFallbackReported = true;
-        runtime.services.telemetry.event("mfe.internal.operations.contract_cloud_billing_graphql_fallback", {
-          target: "platform-graphql",
-          migrationFallback: true,
-          errorCode: result.error.code,
-        });
-      }
-    } else {
-      const details = asRecord(result.error.details);
-      const rawStatus = details?.status;
-      const status = typeof rawStatus === "number"
-        ? rawStatus
-        : Number.parseInt(asString(rawStatus), 10) || 0;
-      throw createHttpError(status, extractErrorMessage(details?.response, result.error.message));
-    }
+    return result.value as unknown as GraphQLEnvelope<TData>;
   }
-
-  const token = await resolvePlatformGraphqlAuthToken();
-  const headers = new Headers(buildAuthHeaders(token));
-  headers.set("content-type", "application/json");
-  headers.set("accept", "application/json");
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => {
-    controller.abort();
-  }, cloudBillingConfig.requestTimeoutMs);
-
-  try {
-    const response = await fetch(resolveCloudBillingGraphQLEndpoint(), {
-      method: "POST",
-      credentials: "omit",
-      headers,
-      body: JSON.stringify({ query, variables }),
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    const payload = parseJsonPayload(text);
-    if (payload === null) {
-      throw createHttpError(response.status, `Hasura GraphQL returned a non-JSON response (${response.status}).`);
-    }
-    if (!response.ok) {
-      throw createHttpError(response.status, extractErrorMessage(payload, `Hasura GraphQL failed (${response.status}).`));
-    }
-    return payload as GraphQLEnvelope<TData>;
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw createHttpError(408, `Hasura GraphQL timed out after ${cloudBillingConfig.requestTimeoutMs}ms.`);
-    }
-    throw error;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  const details = asRecord(result.error.details);
+  const rawStatus = details?.status;
+  const status = typeof rawStatus === "number"
+    ? rawStatus
+    : Number.parseInt(asString(rawStatus), 10) || 0;
+  throw createHttpError(status, extractErrorMessage(details?.response, result.error.message));
 }
 
 async function discoverCloudBillingActionName(): Promise<string | null> {
@@ -10375,22 +8759,12 @@ const PLATFORM_NOTIFICATION_TEMPLATE_DIRECTUS_FIELDS = [
   "date_updated",
 ].join(",");
 
-function resolvePlatformGraphQLEndpoint(): string {
-  return normalizeGraphQLEndpoint(platformManagementConfig.graphqlEndpoint || DEFAULT_PLATFORM_GRAPHQL_ENDPOINT);
-}
-
-type ContractPlatformGraphqlAttempt<TData> =
-  | { handled: true; envelope: GraphQLEnvelope<TData> }
-  | { handled: false };
-
 async function requestContractPlatformGraphql<TData>(
   query: string,
   variables: Record<string, unknown>,
-): Promise<ContractPlatformGraphqlAttempt<TData>> {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "graphql")) {
-    return { handled: false };
-  }
+): Promise<GraphQLEnvelope<TData>> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "graphql");
 
   const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
     target: "platform-graphql",
@@ -10407,22 +8781,7 @@ async function requestContractPlatformGraphql<TData>(
         credentialOwner: "shell",
       });
     }
-    return {
-      handled: true,
-      envelope: result.value as unknown as GraphQLEnvelope<TData>,
-    };
-  }
-
-  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
-    if (!contractPlatformGraphqlFallbackReported) {
-      contractPlatformGraphqlFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_graphql_fallback", {
-        target: "platform-graphql",
-        migrationFallback: true,
-        errorCode: result.error.code,
-      });
-    }
-    return { handled: false };
+    return result.value as unknown as GraphQLEnvelope<TData>;
   }
 
   const details = asRecord(result.error.details);
@@ -10453,47 +8812,8 @@ async function requestPlatformGraphql<TData>(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<TData> {
-  const contractAttempt = await requestContractPlatformGraphql<TData>(query, variables);
-  if (contractAttempt.handled) {
-    return unwrapPlatformGraphqlData(contractAttempt.envelope);
-  }
-
-  const token = await resolvePlatformGraphqlAuthToken();
-  const headers = new Headers(buildAuthHeaders(token));
-  headers.set("content-type", "application/json");
-  headers.set("accept", "application/json");
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => {
-    controller.abort();
-  }, platformManagementConfig.requestTimeoutMs);
-
-  try {
-    const response = await fetch(resolvePlatformGraphQLEndpoint(), {
-      method: "POST",
-      credentials: "omit",
-      headers,
-      body: JSON.stringify({ query, variables }),
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    const payload = parseJsonPayload(text);
-    if (payload === null) {
-      throw createHttpError(response.status, `Hasura GraphQL returned a non-JSON response (${response.status}).`);
-    }
-    if (!response.ok) {
-      throw createHttpError(response.status, extractErrorMessage(payload, `Hasura GraphQL failed (${response.status}).`));
-    }
-
-    return unwrapPlatformGraphqlData(payload as GraphQLEnvelope<TData>);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw createHttpError(408, `Hasura GraphQL timed out after ${platformManagementConfig.requestTimeoutMs}ms.`);
-    }
-    throw error;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  const envelope = await requestContractPlatformGraphql<TData>(query, variables);
+  return unwrapPlatformGraphqlData(envelope);
 }
 
 function isPlatformManagementReadAction(actionName: string): boolean {
@@ -11517,59 +9837,6 @@ function getPlatformNotificationFallbackChannels(): PlatformNotificationFallback
   return [...resolveNotificationPreferences().fallback_channels];
 }
 
-let platformNotificationVapidPublicKeyPromise: Promise<string> | null = null;
-
-async function getPlatformNotificationVapidPublicKey(): Promise<string> {
-  const configured = getSelectedPlatformSettingsValue([
-    ["notifications", "vapidPublicKey"],
-    ["notifications", "vapid_public_key"],
-    ["notifications", "browserPushVapidPublicKey"],
-    ["notifications", "browser_push_vapid_public_key"],
-  ], platformManagementConfig.notificationVapidPublicKey).trim();
-  if (configured) {
-    return configured;
-  }
-
-  if (!platformNotificationVapidPublicKeyPromise) {
-    platformNotificationVapidPublicKeyPromise = requestPlatformAction<unknown>(
-      platformManagementConfig.notificationVapidPublicKeyActionName,
-      { body: {} },
-    )
-      .then((response) => {
-        const envelope = asRecord(response) ?? {};
-        const body = asRecord(envelope.body) ?? envelope;
-        return asString(
-          body.public_key,
-          asString(body.publicKey, asString(body.vapid_public_key, asString(body.vapidPublicKey))),
-        );
-      })
-      .catch((error) => {
-        console.warn("Unable to load browser push VAPID public key.", error);
-        return "";
-      });
-  }
-  return platformNotificationVapidPublicKeyPromise;
-}
-
-function getPlatformNotificationServiceWorkerPath(): string {
-  return getSelectedPlatformSettingsValue([
-    ["notifications", "serviceWorkerPath"],
-    ["notifications", "service_worker_path"],
-    ["notifications", "browserPushServiceWorkerPath"],
-    ["notifications", "browser_push_service_worker_path"],
-  ], platformManagementConfig.notificationServiceWorkerPath).trim();
-}
-
-function getOrCreatePlatformBrowserNotificationInstallationId(): string {
-  const existing = asString(readStorageState(PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY));
-  if (existing) {
-    return existing;
-  }
-  const next = createUuid();
-  writeStorageState(PLATFORM_BROWSER_NOTIFICATION_INSTALLATION_ID_KEY, next);
-  return next;
-}
-
 function getStringFromRecords(records: Array<Record<string, unknown> | null | undefined>, keys: string[]): string {
   for (const record of records) {
     if (!record) {
@@ -11585,67 +9852,17 @@ function getStringFromRecords(records: Array<Record<string, unknown> | null | un
   return "";
 }
 
-function readHasuraClaimsFromTokenPayload(payload: Record<string, unknown>): Record<string, unknown> | null {
-  const directClaims = payload["https://hasura.io/jwt/claims"];
-  if (typeof directClaims === "string") {
-    return asRecord(parseJsonPayload(directClaims));
-  }
-  const directRecord = asRecord(directClaims);
-  if (directRecord) {
-    return directRecord;
-  }
-  const nestedParent = asRecord(payload["https://hasura"]);
-  return asRecord(nestedParent?.["io/jwt/claims"]);
-}
-
 function readPlatformUserIdentityRecords(): Array<Record<string, unknown> | null | undefined> {
-  if (typeof window === "undefined") {
-    return [];
-  }
-
   const contractSnapshot = readContractAuthSnapshot();
-  if (contractSnapshot && contractSnapshot.status !== "unknown") {
-    return [
-      {
-        sub: contractSnapshot.subject,
-        session_id: contractSnapshot.sessionId,
-        auth_status: contractSnapshot.status,
-        roles: contractSnapshot.roles,
-        permissions: contractSnapshot.permissions,
-      },
-      asRecord(contractSnapshot.profile),
-    ];
-  }
-
-  const shellGlobal = window as {
-    __SUNCOAST_AUTH__?: SuncoastShellAuth;
-    __SUNCOAST_RUNTIME__?: SuncoastShellRuntime;
-  };
-  const tokenPayload = parseJwtPayload(readShellAuthToken());
-  const shellAuth = asRecord(shellGlobal.__SUNCOAST_AUTH__);
-  const shellRuntime = asRecord(shellGlobal.__SUNCOAST_RUNTIME__);
-  const runtimeAuth = asRecord(shellRuntime?.auth);
-  const runtimeAuthApi = asRecord(shellRuntime?.authApi);
-  const shellAuthConfig = asRecord(shellAuth?.config);
-  const authState = asRecord(safeCallValue(shellAuth?.getState, shellAuth));
-  const hasuraClaims = readHasuraClaimsFromTokenPayload(tokenPayload);
   return [
-    hasuraClaims,
-    tokenPayload,
-    authState,
-    asRecord(authState?.user),
-    asRecord(authState?.profile),
-    asRecord(shellAuth?.user),
-    asRecord(shellAuth?.profile),
-    shellAuthConfig,
-    asRecord(shellAuthConfig?.user),
-    asRecord(shellAuthConfig?.profile),
-    runtimeAuth,
-    asRecord(runtimeAuth?.user),
-    asRecord(runtimeAuth?.profile),
-    runtimeAuthApi,
-    asRecord(runtimeAuthApi?.user),
-    asRecord(runtimeAuthApi?.profile),
+    {
+      sub: contractSnapshot.subject,
+      session_id: contractSnapshot.sessionId,
+      auth_status: contractSnapshot.status,
+      roles: contractSnapshot.roles,
+      permissions: contractSnapshot.permissions,
+    },
+    asRecord(contractSnapshot.profile),
   ];
 }
 
@@ -11689,7 +9906,7 @@ function createPlatformBrowserNotificationContextBase(
       push_manager_supported: typeof window !== "undefined" && "PushManager" in window,
       notification_supported: typeof window !== "undefined" && "Notification" in window,
       service_worker_ready: false,
-      browser_installation_id: getOrCreatePlatformBrowserNotificationInstallationId(),
+      browser_installation_id: "",
       subscription_id: null,
       registration_status: "not_attempted",
       registration_error: null,
@@ -11727,40 +9944,12 @@ function normalizePlatformNotificationFallbackChannels(
   return deduped.length > 0 ? deduped : fallback;
 }
 
-function readShellBrowserNotifications(): SuncoastBrowserNotifications | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  const shellGlobal = window as {
-    __SUNCOAST_BROWSER_NOTIFICATIONS__?: SuncoastBrowserNotifications;
-  };
-  return shellGlobal.__SUNCOAST_BROWSER_NOTIFICATIONS__ ?? null;
-}
-
-type ContractNotificationAttempt =
-  | {
-      handled: true;
-      context: NotificationContext;
-      registrationError?: string;
-    }
-  | { handled: false };
-
 async function resolveContractNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
-): Promise<ContractNotificationAttempt> {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "notifications")) {
-    if (runtime && !contractNotificationsFallbackReported) {
-      contractNotificationsFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_notifications_fallback", {
-        service: "notifications",
-        migrationFallback: true,
-        reason: "capability_unavailable",
-      });
-    }
-    return { handled: false };
-  }
+): Promise<NotificationContext> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "notifications");
 
   const result = await runtime.services.notifications.ensureRegistered({
     appId: app.id,
@@ -11775,34 +9964,14 @@ async function resolveContractNotificationContext(
         subscriptionOwner: "shell",
       });
     }
-    return { handled: true, context: result.value };
-  }
-
-  if (CONTRACT_TRANSPORT_FALLBACK_CODES.has(result.error.code)) {
-    if (!contractNotificationsFallbackReported) {
-      contractNotificationsFallbackReported = true;
-      runtime.services.telemetry.event("mfe.internal.operations.contract_notifications_fallback", {
-        service: "notifications",
-        migrationFallback: true,
-        errorCode: result.error.code,
-      });
-    }
-    return { handled: false };
+    return result.value;
   }
 
   runtime.services.telemetry.error(result.error, {
     service: "notifications",
     operationType,
   });
-  return {
-    handled: true,
-    context: {
-      available: false,
-      permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
-      reason: `contract_${result.error.code.toLowerCase()}`,
-    },
-    registrationError: result.error.message,
-  };
+  throw new Error(`Shell notifications contract failed: ${result.error.message}`);
 }
 
 function createPlatformBrowserNotificationContextFromContract(
@@ -11834,67 +10003,6 @@ function createPlatformBrowserNotificationContextFromContract(
   });
 }
 
-async function resolveShellPlatformBrowserNotificationContext(
-  app: PlatformApp,
-  operationType: PlatformOperationType,
-): Promise<PlatformBrowserNotificationContext | null> {
-  const shellNotifications = readShellBrowserNotifications();
-  if (!shellNotifications?.getContext) {
-    return null;
-  }
-
-  const base = createPlatformBrowserNotificationContextBase(app, operationType);
-  try {
-    await shellNotifications.ensureRegistered?.();
-  } catch (error) {
-    console.warn("Unable to refresh shell browser notification registration.", error);
-  }
-
-  const rawContext = shellNotifications.getContext({
-    threadId: base.thread_id,
-    fallbackChannels: base.fallback_channels,
-  });
-  const contextRecord = asRecord(rawContext);
-  const userRecord = asRecord(contextRecord?.user);
-  const browserPushRecord = asRecord(contextRecord?.browser_push);
-  const browserInstallationId = asString(browserPushRecord?.browser_installation_id, base.browser_push.browser_installation_id);
-  if (!contextRecord || !browserPushRecord || !browserInstallationId) {
-    return null;
-  }
-
-  const fallbackChannels = normalizePlatformNotificationFallbackChannels(contextRecord.fallback_channels, base.fallback_channels);
-  return finalizePlatformBrowserNotificationContext({
-    ...base,
-    context_id: asString(contextRecord.context_id, base.context_id),
-    thread_id: asString(contextRecord.thread_id, base.thread_id),
-    requested_at: asString(contextRecord.requested_at, base.requested_at),
-    fallback_channels: fallbackChannels,
-    notification_preferences: base.notification_preferences,
-    user: {
-      user_id: asString(userRecord?.user_id, base.user.user_id),
-      email: asString(userRecord?.email, base.user.email),
-      phone: asString(userRecord?.phone, base.user.phone),
-      display_name: asString(userRecord?.display_name, base.user.display_name),
-    },
-    browser_push: {
-      ...base.browser_push,
-      supported: asBooleanValue(browserPushRecord.supported) ?? base.browser_push.supported,
-      available: asBooleanValue(browserPushRecord.available) ?? base.browser_push.available,
-      reason: asString(browserPushRecord.reason, base.browser_push.reason),
-      permission: normalizePlatformNotificationPermission(browserPushRecord.permission, base.browser_push.permission),
-      secure_context: asBooleanValue(browserPushRecord.secure_context) ?? base.browser_push.secure_context,
-      service_worker_supported: asBooleanValue(browserPushRecord.service_worker_supported) ?? base.browser_push.service_worker_supported,
-      push_manager_supported: asBooleanValue(browserPushRecord.push_manager_supported) ?? base.browser_push.push_manager_supported,
-      notification_supported: asBooleanValue(browserPushRecord.notification_supported) ?? base.browser_push.notification_supported,
-      service_worker_ready: asBooleanValue(browserPushRecord.service_worker_ready) ?? base.browser_push.service_worker_ready,
-      browser_installation_id: browserInstallationId,
-      subscription_id: asString(browserPushRecord.subscription_id) || null,
-      registration_status: normalizePlatformBrowserRegistrationStatus(browserPushRecord.registration_status, base.browser_push.registration_status),
-      registration_error: asString(browserPushRecord.registration_error) || null,
-    },
-  });
-}
-
 function finalizePlatformBrowserNotificationContext(
   context: PlatformBrowserNotificationContext,
 ): PlatformBrowserNotificationContext {
@@ -11917,195 +10025,12 @@ function finalizePlatformBrowserNotificationContext(
   return context;
 }
 
-function base64UrlToArrayBuffer(value: string): ArrayBuffer {
-  const padded = `${value}${"=".repeat((4 - value.length % 4) % 4)}`;
-  const normalized = padded.replace(/-/g, "+").replace(/_/g, "/");
-  const raw = window.atob(normalized);
-  const buffer = new ArrayBuffer(raw.length);
-  const output = new Uint8Array(buffer);
-  for (let index = 0; index < raw.length; index += 1) {
-    output[index] = raw.charCodeAt(index);
-  }
-  return buffer;
-}
-
-async function sha256Base64Url(value: string): Promise<string> {
-  if (!window.crypto?.subtle) {
-    return createUuid();
-  }
-  const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  const bytes = Array.from(new Uint8Array(digest));
-  const binary = bytes.map((byte) => String.fromCharCode(byte)).join("");
-  return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-async function waitForPlatformServiceWorkerReady(): Promise<ServiceWorkerRegistration | null> {
-  if (!("serviceWorker" in navigator)) {
-    return null;
-  }
-  const configuredPath = getPlatformNotificationServiceWorkerPath();
-  if (configuredPath) {
-    try {
-      return await navigator.serviceWorker.register(configuredPath);
-    } catch (error) {
-      console.warn("Unable to register configured notification service worker.", error);
-    }
-  }
-  try {
-    return await Promise.race<ServiceWorkerRegistration | null>([
-      navigator.serviceWorker.ready,
-      new Promise((resolve) => window.setTimeout(() => resolve(null), 1500)),
-    ]);
-  } catch {
-    return null;
-  }
-}
-
-async function upsertPlatformBrowserPushSubscription(
-  context: PlatformBrowserNotificationContext,
-  app: PlatformApp,
-  operationType: PlatformOperationType,
-  subscription: PushSubscription,
-): Promise<void> {
-  const scope = getPlatformNotificationAppScope(app);
-  if (!scope?.organizationId) {
-    throw new Error("Selected app is missing app id or organization context.");
-  }
-  const subscriptionJson = subscription.toJSON() as {
-    endpoint?: string;
-    expirationTime?: number | null;
-    keys?: Record<string, string>;
-  };
-  const endpoint = subscriptionJson.endpoint || subscription.endpoint;
-  if (!endpoint) {
-    throw new Error("Browser push subscription did not include an endpoint.");
-  }
-  const keys = subscriptionJson.keys ?? {};
-  if (!keys.p256dh || !keys.auth) {
-    throw new Error("Browser push subscription did not include encryption keys.");
-  }
-  const subscriptionId = await sha256Base64Url(endpoint);
-  const actionName = platformManagementConfig.notificationBrowserSubscriptionActionName ||
-    PLATFORM_NOTIFICATION_ACTIONS.upsertBrowserSubscription;
-  const response = await requestPlatformAction<unknown>(actionName, {
-    body: {
-      source: "internal-application-mfe",
-      browser_installation_id: context.browser_push.browser_installation_id,
-      user_id: context.user.user_id || undefined,
-      user_email: context.user.email || undefined,
-      user_phone: context.user.phone || undefined,
-      organization_id: scope.organizationId,
-      app_id: scope.appId,
-      permission: context.browser_push.permission,
-      supported: context.browser_push.supported,
-      fallback_channels: context.fallback_channels,
-      notification_preferences: context.notification_preferences,
-      capabilities: {
-        source: "internal-application-mfe",
-        operation_type: operationType,
-        notification_context_id: context.context_id,
-        notification_thread_id: context.thread_id,
-        browser_installation_id: context.browser_push.browser_installation_id,
-        user_agent: window.navigator.userAgent,
-        secure_context: context.browser_push.secure_context,
-        service_worker_supported: context.browser_push.service_worker_supported,
-        push_manager_supported: context.browser_push.push_manager_supported,
-        notification_supported: context.browser_push.notification_supported,
-      },
-      subscription: {
-        endpoint,
-        expirationTime: subscriptionJson.expirationTime ?? null,
-        keys: {
-          p256dh: keys.p256dh,
-          auth: keys.auth,
-        },
-      },
-    },
-  });
-  const responseEnvelope = asRecord(response) ?? {};
-  const responseRecord = asRecord(responseEnvelope.body) ?? responseEnvelope;
-  const storedSubscriptionId = asString(responseRecord.browser_subscription_id, subscriptionId);
-  writeStorageState(PLATFORM_BROWSER_NOTIFICATION_SUBSCRIPTION_ID_KEY, storedSubscriptionId);
-  context.browser_push.subscription_id = storedSubscriptionId;
-  context.browser_push.registration_status = "registered";
-  context.browser_push.available = true;
-  context.browser_push.reason = "browser_push_registered";
-}
-
 async function resolvePlatformBrowserNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
 ): Promise<PlatformBrowserNotificationContext> {
-  const contractAttempt = await resolveContractNotificationContext(app, operationType);
-  if (contractAttempt.handled) {
-    return createPlatformBrowserNotificationContextFromContract(
-      contractAttempt.context,
-      app,
-      operationType,
-      contractAttempt.registrationError,
-    );
-  }
-
-  const shellContext = await resolveShellPlatformBrowserNotificationContext(app, operationType);
-  if (shellContext) {
-    return shellContext;
-  }
-
-  const context = createPlatformBrowserNotificationContextBase(app, operationType);
-
-  if (!context.browser_push.secure_context) {
-    context.browser_push.reason = "insecure_context";
-    return finalizePlatformBrowserNotificationContext(context);
-  }
-  if (!context.browser_push.notification_supported) {
-    context.browser_push.reason = "notification_api_unsupported";
-    return finalizePlatformBrowserNotificationContext(context);
-  }
-  if (!context.browser_push.service_worker_supported) {
-    context.browser_push.reason = "service_worker_unsupported";
-    return finalizePlatformBrowserNotificationContext(context);
-  }
-  if (!context.browser_push.push_manager_supported) {
-    context.browser_push.reason = "push_manager_unsupported";
-    return finalizePlatformBrowserNotificationContext(context);
-  }
-
-  context.browser_push.supported = true;
-  context.browser_push.permission = Notification.permission;
-  if (context.browser_push.permission !== "granted") {
-    context.browser_push.reason = `permission_${context.browser_push.permission}`;
-    return finalizePlatformBrowserNotificationContext(context);
-  }
-
-  const registration = await waitForPlatformServiceWorkerReady();
-  if (!registration) {
-    context.browser_push.reason = "service_worker_not_ready";
-    return finalizePlatformBrowserNotificationContext(context);
-  }
-  context.browser_push.service_worker_ready = true;
-
-  try {
-    let subscription = await registration.pushManager.getSubscription();
-    if (!subscription) {
-      const publicKey = await getPlatformNotificationVapidPublicKey();
-      if (!publicKey) {
-        context.browser_push.reason = "vapid_public_key_not_configured";
-        return finalizePlatformBrowserNotificationContext(context);
-      }
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: base64UrlToArrayBuffer(publicKey),
-      });
-    }
-    await upsertPlatformBrowserPushSubscription(context, app, operationType, subscription);
-  } catch (error) {
-    context.browser_push.available = false;
-    context.browser_push.reason = "subscription_registration_failed";
-    context.browser_push.registration_status = "failed";
-    context.browser_push.registration_error = error instanceof Error ? error.message : "Unable to register browser push subscription.";
-  }
-
-  return finalizePlatformBrowserNotificationContext(context);
+  const contractContext = await resolveContractNotificationContext(app, operationType);
+  return createPlatformBrowserNotificationContextFromContract(contractContext, app, operationType);
 }
 
 function getPlatformNotificationFormValue(form: HTMLFormElement | null | undefined, name: string): string {
@@ -24600,12 +22525,13 @@ function render(): void {
 
 export function mountInternalOperationsMfe(
   host: HTMLElement,
-  rawProps?: MfeManagerProps | Record<string, unknown> | null,
-  contractRuntime?: ShellRuntimeV1,
+  rawProps: MfeManagerProps | Record<string, unknown> | null | undefined,
+  contractRuntime: ShellRuntimeV1,
 ): InternalOperationsAppHandle {
   if (!(host instanceof HTMLElement)) {
     throw new Error("Invalid mount host");
   }
+  assertRequiredContractCapabilities(contractRuntime);
   applyPreviewStyles();
   appRoot = host;
   activeContractRuntime = contractRuntime;
@@ -24626,7 +22552,7 @@ export function mountInternalOperationsMfe(
   appRoot.style.padding = "0";
   installInteractionScrollCapture();
 
-  contractRuntime?.services.telemetry.event("mfe.internal.operations.mounted", {
+  contractRuntime.services.telemetry.event("mfe.internal.operations.mounted", {
     moduleKey: contractRuntime.module.moduleKey,
     instanceId: contractRuntime.module.instanceId,
     contractVersion: contractRuntime.contract.version,
@@ -24642,13 +22568,11 @@ export function mountInternalOperationsMfe(
   setPlatformManagementConfigFromProps(rawProps);
   installContractExperienceBridge(contractRuntime);
   render();
-  maybeLoadDataForActiveView(state.activeView);
-  if (contractRuntime) {
-    void hydrateContractStorage(contractRuntime, rawProps);
-  }
+  const ready = hydrateContractStorage(contractRuntime, rawProps);
   return {
+    ready,
     unmount() {
-      contractRuntime?.services.telemetry.event("mfe.internal.operations.unmounted", {
+      contractRuntime.services.telemetry.event("mfe.internal.operations.unmounted", {
         moduleKey: contractRuntime.module.moduleKey,
         instanceId: contractRuntime.module.instanceId,
       });

@@ -2,14 +2,21 @@ import { readFile } from "node:fs/promises";
 import { assertValidModuleManifest } from "@dotcomrow/shell-contract";
 
 const contractManifest = JSON.parse(await readFile("module.contract.json", "utf8"));
-const legacyDefinition = JSON.parse(await readFile("module.definition.json", "utf8"));
+const propsDefinition = JSON.parse(await readFile("module.definition.json", "utf8"));
 const moduleSeed = JSON.parse(await readFile("directus/cms-module.seed.json", "utf8"));
+const entrySource = await readFile("src/index.ts", "utf8");
+const runtimeSource = [
+  entrySource,
+  await readFile("src/contract-adapter.ts", "utf8"),
+  await readFile("src/operations-module.ts", "utf8"),
+  await readFile("preview/main.ts", "utf8"),
+].join("\n");
 
 assertValidModuleManifest(contractManifest);
 
-if (contractManifest.identity.moduleKey !== legacyDefinition.module_key) {
+if (contractManifest.identity.moduleKey !== propsDefinition.module_key) {
   throw new Error(
-    `Contract module key ${contractManifest.identity.moduleKey} does not match legacy module key ${legacyDefinition.module_key}.`,
+    `Contract module key ${contractManifest.identity.moduleKey} does not match props definition module key ${propsDefinition.module_key}.`,
   );
 }
 
@@ -31,12 +38,67 @@ if (contractManifest.io.propsSchema.uri !== "./module.definition.json#/io/props_
   throw new Error("Contract props schema must reference the compatibility definition's props schema.");
 }
 
+if (contractManifest.metadata?.migrationMode !== "contract-only") {
+  throw new Error("Contract manifest metadata.migrationMode must be contract-only.");
+}
+
+const serializedManifest = JSON.stringify(contractManifest);
+for (const forbiddenKey of [
+  "legacyGlobalFallback",
+  "legacyDirectFetchFallback",
+  "legacyLocalStorageFallback",
+  "legacyGlobalsRequired",
+  "legacyDefinition",
+]) {
+  if (serializedManifest.includes(`\"${forbiddenKey}\"`)) {
+    throw new Error(`Contract-only manifest must not contain ${forbiddenKey}.`);
+  }
+}
+
+if (entrySource.includes("SuncoastMfeRegistry") || entrySource.includes("__SUNCOAST_MFE_BUILD_INFO__")) {
+  throw new Error("Contract-only entrypoint must not register legacy shell globals.");
+}
+
+for (const forbiddenMarker of [
+  "__SUNCOAST_AUTH__",
+  "__SUNCOAST_RUNTIME__",
+  "__SUNCOAST_BROWSER_NOTIFICATIONS__",
+  "localStorage",
+  "sessionStorage",
+  "serviceWorker.register",
+  "pushManager.subscribe",
+  "migrationFallback",
+  "tokenExchange",
+]) {
+  if (runtimeSource.includes(forbiddenMarker)) {
+    throw new Error(`Contract-only runtime source contains forbidden marker: ${forbiddenMarker}`);
+  }
+}
+
+if (/\bfetch\s*\(/.test(runtimeSource)) {
+  throw new Error("Contract-only runtime source must not issue direct fetch requests.");
+}
+
 const requiredCapabilities = new Set(
   contractManifest.capabilities
     .filter((capability) => capability.level === "required")
     .map((capability) => capability.name),
 );
-for (const capability of ["auth", "http", "graphql", "storage"]) {
+for (const capability of [
+  "auth",
+  "http",
+  "graphql",
+  "storage",
+  "cache",
+  "device",
+  "events",
+  "navigation",
+  "network",
+  "sync",
+  "notifications",
+  "telemetry",
+  "updates",
+]) {
   if (!requiredCapabilities.has(capability)) {
     throw new Error(`Contract manifest must require the ${capability} capability.`);
   }

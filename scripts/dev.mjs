@@ -22,17 +22,9 @@ const moduleContext = await context({
   outfile: "dev-dist/mfe-internal-operations.js",
 });
 
-const previewContext = await context({
-  ...shared,
-  entryPoints: ["preview/main.ts"],
-  format: "iife",
-  globalName: "ExampleMfePreview",
-  outfile: "dev-dist/preview/main.js",
-});
+await moduleContext.watch();
 
-await Promise.all([moduleContext.watch(), previewContext.watch()]);
-
-const serveResult = await previewContext.serve({
+const serveResult = await moduleContext.serve({
   servedir: ".",
   host: "0.0.0.0",
   port,
@@ -44,7 +36,7 @@ console.log(`  URL: http://localhost:${serveResult.port}/preview/`);
 console.log("");
 
 const shutdown = async () => {
-  await Promise.all([moduleContext.dispose(), previewContext.dispose()]);
+  await moduleContext.dispose();
   process.exit(0);
 };
 

@@ -20,32 +20,6 @@ type ChatProps = {
     hideWhenUnauthorized: boolean;
   };
   async: MfeOperationsAsyncConfig;
-  graphql: {
-    httpUrl: string;
-    wsUrl: string;
-    authToken: string;
-    tokenExchange: {
-      enabled: boolean;
-      requestedAudience: string;
-      requestedAudiences: string[];
-      requestedScope: string;
-      requestHasuraClaims: boolean;
-      tokenUrl: string;
-      clientId: string;
-      exchangeUrl: string;
-      appSlug: string;
-    };
-    submitMutation: string;
-    submitVariables: Record<string, unknown>;
-    submitRequestIdPath: string;
-    streamSubscription: string;
-    streamVariables: Record<string, unknown>;
-    streamTextPath: string;
-    streamDonePath: string;
-    streamErrorPath: string;
-    streamChunkMode: "append" | "replace";
-    conversationId: string;
-  };
 };
 
 const defaultAsyncConfig: MfeOperationsAsyncConfig = {
@@ -132,20 +106,6 @@ function asInteger(value: unknown, fallback: number, min = Number.MIN_SAFE_INTEG
     }
   }
   return fallback;
-}
-
-function asStringArray(value: unknown): string[] {
-  const output: string[] = [];
-  if (!Array.isArray(value)) {
-    return output;
-  }
-  for (const entry of value) {
-    const next = asString(entry, "").trim();
-    if (next) {
-      output.push(next);
-    }
-  }
-  return output;
 }
 
 function firstRecord(value: ModuleRecord | null, keys: string[]): ModuleRecord | null {
@@ -342,32 +302,6 @@ export function resolveChatProps(rawProps: unknown, inheritedAsync?: MfeOperatio
       hideWhenUnauthorized: false,
     },
     async: normalizedAsync,
-    graphql: {
-      httpUrl: "",
-      wsUrl: "",
-      authToken: "",
-      tokenExchange: {
-        enabled: false,
-        requestedAudience: "",
-        requestedAudiences: asStringArray(asRecord(rawProps)?.graphqlRequestedAudiences),
-        requestedScope: "",
-        requestHasuraClaims: false,
-        tokenUrl: "",
-        clientId: "",
-        exchangeUrl: "",
-        appSlug: "",
-      },
-      submitMutation: "",
-      submitVariables: {},
-      submitRequestIdPath: "",
-      streamSubscription: "",
-      streamVariables: {},
-      streamTextPath: "",
-      streamDonePath: "",
-      streamErrorPath: "",
-      streamChunkMode: "append",
-      conversationId: "",
-    },
   };
 }
 
@@ -403,15 +337,16 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
         }
       }
     },
-    mount(input) {
+    async mount(input) {
       mountRoot = input.element ?? mountRoot;
       if (!mountRoot) {
         return;
       }
       unmountInternal();
       mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
+      await mounted.ready;
     },
-    update(input) {
+    async update(input) {
       if (input?.props) {
         const nextProps = asRecord(input.props);
         if (nextProps) {
@@ -423,6 +358,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
       }
       unmountInternal();
       mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
+      await mounted.ready;
     },
     unmount() {
       unmountInternal();
@@ -433,11 +369,12 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
     suspend() {
       unmountInternal();
     },
-    resume() {
+    async resume() {
       if (!mountRoot) {
         return;
       }
       mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
+      await mounted.ready;
     },
     async handleCommand() {
       return { ok: false, error: "Commands are not supported in this module runtime." };

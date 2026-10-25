@@ -3,7 +3,7 @@
 Internal application micro-frontend package that:
 
 - implements `@dotcomrow/shell-contract` v1 (`module.contract.json`)
-- retains the current `CmsModuleDefinition` adapter and `module.definition.json` for compatibility
+- requires the shell contract runtime and fails closed when a required capability is unavailable
 - builds to a single browser JS file (`dist/mfe-internal-operations.js`)
 - provides Directus seed data for `cms_modules`
 - demonstrates GraphQL async communication:
@@ -36,33 +36,24 @@ Build output:
 
 ## Shell Contract Integration
 
-The bundle exposes both integration surfaces during the migration:
+The published bundle is contract-only. Its supported public integration surface is:
 
-- Preferred contract-v1 export: `contractModuleDefinition`
-- Contract-v1 factory: `createContractModuleDefinition()`
-- Contract-v1 manifest: `contractModuleManifest`
-- Existing compatibility export: `createCmsModuleDefinition()`
-- Existing global registry: `globalThis.SuncoastMfeRegistry["mfe-internal-operations"]`
+- `contractModuleDefinition`
+- `createContractModuleDefinition()`
+- `contractModuleManifest`
 
-The contract adapter passes the host-owned `ShellRuntimeV1` into the existing module runtime as `contractRuntime`, bridges module events to the contract event service, provides contract lifecycle and health methods, and does not place bearer tokens in the contract context. Existing shell mounting, Directus definitions, props, and globals remain available while individual features migrate to host services.
+The shell resolves that export from `InternalOperationsMfeBundle` using `module.contract.json`. The MFE does not register `SuncoastMfeRegistry`, expose build-info globals, read shell globals or browser token storage, or provide the former `CmsModuleDefinition` mount adapter.
 
-Identity and session lifecycle now prefer `runtime.services.auth`. The MFE reads the token-free auth snapshot for notification attribution, observes auth changes, and clears its in-memory exchanged-token cache when the session changes. Legacy auth globals remain only as a compatibility fallback when the contract auth capability is unavailable or has not produced an initialized snapshot. Authorization-sensitive backend operations remain server-authorized; future client-side presentation gates must use `runtime.services.auth.authorize` rather than inspecting token claims.
+All manifest capabilities are required. Mounting fails before rendering when any required capability is missing. Runtime service failures are returned to the caller and are never replayed through another transport.
 
-The module-registry and auth-gateway JSON clients now prefer `runtime.services.http`. The shell resolves their named targets and attaches fresh credentials without exposing those credentials to the MFE. Compatibility falls back to the legacy request path only when the contract HTTP capability or named target is unavailable before a network request begins; service and authorization failures are returned directly and are never replayed through the fallback path.
+- `runtime.services.auth` is the only identity source. Snapshots are token-free, and authorization-sensitive backend operations remain server-authorized.
+- `runtime.services.http` owns module-registry, auth-gateway, and VM-statistics requests through named targets.
+- `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification data through `platform-graphql`.
+- `runtime.services.storage` is the only persistence path for preferences and view configuration; there are no `localStorage` reads or dual-writes.
+- `runtime.services.notifications` owns the service worker, browser-push registration, subscription persistence, and keep-alive.
+- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, and `sync` own their respective lifecycle behavior. Administrative mutations remain foreground-only and are never automatically replayed.
 
-Platform-management GraphQL now prefers `runtime.services.graphql` with the named `platform-graphql` target. The shell owns login-token refresh, Hasura token exchange, credential caching, and bearer attachment; the MFE receives only the GraphQL response envelope. The legacy direct GraphQL/token-exchange path remains temporarily available only when the contract capability, target, or exchange configuration is unavailable before a GraphQL request begins. Authentication, authorization, exchange-service, and GraphQL failures are not replayed through the legacy path.
-
-VM-statistics snapshot/system reads now prefer `runtime.services.http` through the named `vm-statistics` target. VM-statistics and runtime-status Hasura actions prefer `runtime.services.graphql` through `platform-graphql`. Both transports are credentialed by the shell; the MFE receives only response data. Compatibility falls back only when the required contract capability or named target is unavailable before the request starts. Network, authentication, authorization, and service failures are returned directly and are not replayed through the legacy path.
-
-Cloud-billing Hasura actions now use the same shell-owned `runtime.services.graphql` and `platform-graphql` target. Existing action discovery, normalized billing payloads, configuration, and local-development sample fallback remain unchanged. The direct credential/token-exchange path is retained only for a staged host that reports the contract capability or target as unavailable before sending a request.
-
-Browser notification registration now prefers `runtime.services.notifications`. The shell owns service-worker registration, push-subscription creation, backend persistence, and keep-alive; the MFE receives only the resulting notification context and never handles push endpoint or encryption-key material on the contract path. Permission prompting remains shell-owned and user-initiated. The existing shell-global and direct browser registration implementations remain available only when a staged host reports the notification contract capability as unavailable.
-
-Device, navigation, and connectivity integration now prefer `runtime.services.device`, `runtime.services.navigation`, and `runtime.services.network`. Shell device snapshots select the touch or desktop function navigation, the active function is deep-linkable through the `function` query parameter and follows browser back/forward navigation, and an offline status is rendered from the shell connectivity snapshot without treating connectivity hints as proof that a request will succeed. Existing runtime device globals, media queries, and browser connectivity events remain staged compatibility fallbacks when the corresponding contract capability is unavailable.
-
-Application preferences and non-sensitive view configuration now migrate to scoped `runtime.services.storage` keys. The MFE keeps legacy `localStorage` reads and dual-writes for one compatibility release, preserves edits made while asynchronous hydration is in flight, and rehydrates the correct user/tenant scope when the auth snapshot changes. Authenticated administrative data remains network-only: the MFE does not place it in `runtime.services.cache`, and it invalidates its shell-owned administrative cache namespaces when the authenticated session changes.
-
-Shell updates are surfaced through `runtime.services.updates` and remain user-controlled. Activation is disabled while a module promotion, platform operation, secret save, runtime action, or notification delivery test is in progress, with the same state reported to the shell through `runtime.services.navigation.setDirtyState`. Administrative and destructive mutations remain foreground-only; the MFE never enqueues them with `runtime.services.sync` and never automatically replays them after connectivity returns.
+The production build runs `validate:bundle`, which rejects legacy registry globals, shell/auth globals, browser token storage, direct service-worker registration, direct push subscription, and compatibility telemetry markers if any survive bundling.
 
 GitHub Packages requires npm authentication even when this package is public. For local development, authenticate npm with a GitHub token that has `read:packages`; GitHub Actions uses its repository `GITHUB_TOKEN` with `packages: read`.
 
@@ -73,36 +64,13 @@ npm ci
 
 ## GraphQL Runtime Configuration
 
-GraphQL endpoint/token values are runtime-resolved. They are not baked into the built bundle.
+GraphQL endpoints and credentials are shell-owned. The MFE sends documents, variables, timeout, and cache policy to the named `platform-graphql` target. It never receives a bearer token, performs token exchange, or retries through `fetch`.
 
-Resolution order:
+Build identity is available through `contractModuleDefinition.manifest.identity` and the module health response. No build metadata is written to global variables.
 
-1. `props.graphql.*` from CMS block config
-2. Shell runtime values (`#cms-root` data attrs / `window.__SUNCOAST_RUNTIME__.graphql`)
-3. Browser auth storage fallback for token (for preview helper flows)
+Local development must use a contract-v1 host or test harness that supplies every capability declared as required in `module.contract.json`. Calling the preview mount without a complete `ShellRuntimeV1` intentionally fails.
 
-Session lifecycle ownership:
-
-- Token refresh scheduling and session-expiry warning UI are owned by the shell runtime.
-- Identity and auth-state observation use the contract auth service when available. Module-registry, auth-gateway, and VM-statistics REST requests use the contract HTTP service. Platform-management, VM-statistics, runtime-status, and cloud-billing GraphQL requests use the contract GraphQL service. Legacy shell auth globals remain only behind the staged compatibility paths and for features that have not yet migrated.
-- For template guidance on logout events and local auth-state cleanup, see `MFE_AUTH_INTEGRATION_REFERENCE.md`.
-
-Build metadata debug helper (devtools):
-
-- `window.__SUNCOAST_GET_MFE_BUILD_INFO__("mfe-internal-operations")`
-- Returns compile-time metadata for the loaded bundle (module version, build version, commit, timestamp, mode).
-- `window.__SUNCOAST_GET_MFE_BUILD_INFO__()` returns all loaded MFE build entries by module key.
-- Lookup is exact-key first, then case-insensitive.
-
-Optional token exchange:
-
-- Configure `graphql.tokenExchange` to exchange the shell bearer token to the audience this MFE needs before GraphQL submit/stream calls.
-- Preferred: set `graphql.tokenExchange.exchangeUrl` to your backend exchange endpoint (for example `https://login.suncoast.systems/v1/auth/token-exchange`) so the browser never calls Keycloak token exchange directly.
-- When `exchangeUrl` is set, the MFE performs gateway exchange even if the source token already contains the requested audience (so gateway can still mint/augment required claims).
-- If module security is enabled (`secured=true` or `requiredRole` set) and the shell token lacks Hasura claims, the MFE now auto-attempts gateway token exchange using `exchangeUrl` + `appSlug` (even when `tokenExchange.enabled` is false).
-- If `tokenExchange.tokenUrl` / `tokenExchange.clientId` are omitted, the module falls back to shell auth runtime values (`data-auth-token-url`, `data-auth-client-id`, `window.__SUNCOAST_AUTH__.config`).
-
-Local preview:
+Local build configuration:
 
 1. Copy `.env.local.example` to `.env.local`
 2. Set optional preview auth values
@@ -140,7 +108,6 @@ If your auth provider returns `access_token` in URL hash (implicit flow), the pr
 - Module key: `mfe-internal-operations`
 - Renders internal operations views for system status, runtime canaries, auth gateway apps, MFE management, and cloud billing.
 - Shows normalized billing data for configured platform cloud services.
-- Includes the legacy async GraphQL chat runtime in `src/module.ts` for contract/reference compatibility.
 - Emits module events
 
 ## Cloud Billing Backend
@@ -170,40 +137,13 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
      - `hideWhenUnauthorized` (optional; hide instead of showing denied message for non-role access failures)
      - `unauthorizedMessage` (optional denied message when not hidden)
      - when `requiredRole` is set, the module also forwards that role into async request metadata so backend policy can reject unauthorized API requests
-   - optional `graphql.httpUrl` and `graphql.wsUrl` overrides (leave unset to use shell runtime defaults)
-   - optional `graphql.authToken` override (usually leave unset and let shell runtime auth provide token)
-   - `graphql.hasuraRole` is deprecated in async mode and ignored by runtime (role comes from token claims)
-   - optional `graphql.tokenExchange.*`:
-     - `enabled`
-     - `requestedAudience` (set this to the Hasura/GraphQL audience expected by auth hook)
-     - `requestedAudiences` (optional array; request multiple audiences in one exchanged token)
-     - `requestedScope` (optional)
-     - `requestHasuraClaims` (optional boolean; for gateway exchange, ask backend to resolve Hasura audience and mint Hasura-claims token)
-     - `exchangeUrl` (recommended; dedicated backend token exchange endpoint)
-     - `appSlug` (required for backend exchange mode)
-     - `tokenUrl` (optional; defaults from shell auth runtime)
-     - `clientId` (optional; defaults from shell auth runtime)
-   - `graphql.submitMutation` and `graphql.streamSubscription` (defaults are preconfigured for `publish_async_request` + `graphql_client_async_messages`)
-   - optional async transport hints:
-     - `async.mode` (`none`, `graphql-stream`, `kafka-graphql-bridge`, `request-response`, `subscribe`, `mixed`)
-     - `async.requestChannel`
-     - `async.responseChannel`
-  - `async.correlationIdPath`
-  - path mappings:
-    - `graphql.submitRequestIdPath`
-    - `graphql.streamTextPath`
-    - `graphql.streamDonePath`
-    - `graphql.streamErrorPath`
-  - optional `vmStats` token exchange for systems action/authenticated routes:
-    - `vmStats.tokenExchangePath` (defaults to `/v1/auth/token-exchange`)
-    - `vmStats.tokenExchangeUrl` (absolute override URL for token exchange)
-    - `vmStats.tokenExchangeAppSlug` (optional auth-gateway app slug sent to the token-exchange service for Hasura claims; leave empty to use the shell auth app slug)
-    - `vmStats.tokenExchangeRequestedAudience` (optional; leave empty for Hasura claims so auth-gateway resolves the concrete audience)
+   - configure shell target bindings for `module-registry`, `auth-gateway`, `vm-statistics`, and `platform-graphql`; do not place endpoints or credentials in module props
+   - optional VM-statistics action names, sections, and request timeouts; authentication and token exchange remain shell-owned
   - optional `cloudBilling` config for the billing view:
     - `cloudBilling.graphqlEndpoint` (defaults to the shell Hasura `/graphql` endpoint)
     - `cloudBilling.hasuraActionName` (optional override)
     - `cloudBilling.hasuraActionCandidates` (defaults to the generated Gravitee cloud billing actions)
-    - `cloudBilling.baseUrl` and `cloudBilling.summaryPath` are legacy compatibility settings; runtime billing reads use Hasura
+    - `cloudBilling.baseUrl` and `cloudBilling.summaryPath` are descriptive configuration only; runtime billing reads use the shell GraphQL target
     - `cloudBilling.services` (optional service ID allowlist; empty means all backend-configured services)
     - `cloudBilling.currency`
     - `cloudBilling.lookbackDays`
@@ -266,22 +206,15 @@ Module registry service endpoint called by workflow:
 
 ## Important Runtime Note
 
-This repo provides the MFE contract manifests and bundle. A contract-v1 shell should load `module.contract.json` and resolve `contractModuleDefinition` from the bundle.
-
-If the shell still mounts modules through the current internal registry, continue using the compatibility adapter:
-
-- export: `createCmsModuleDefinition()`
-
-The bundle also self-registers at:
-
-- `globalThis.SuncoastMfeRegistry["mfe-internal-operations"]`
+This MFE requires a contract-v1 shell. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. There is no legacy mounting surface.
 
 ## Scripts
 
 - `npm run clean` - remove `dist`
 - `npm run clean:dev` - remove `dev-dist`
 - `npm run typecheck` - TS type check
-- `npm run validate:contract` - validate the contract-v1 manifest and its legacy identity mapping
+- `npm run validate:contract` - validate the contract-only manifest, required capabilities, schema identity, and entrypoint
+- `npm run validate:bundle` - reject legacy runtime markers in the built bundle
 - `npm run build` - compile the single JS bundle and copy both module manifests
 - `npm run dev` - local preview server with live rebuild + preview harness
 - `npm run publish:registry` - generate local publish manifest from built artifacts

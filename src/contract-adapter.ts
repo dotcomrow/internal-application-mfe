@@ -53,7 +53,7 @@ function reportEventFailure(runtime: ShellRuntimeV1, eventType: string, result: 
   });
 }
 
-function createLegacyRuntime(
+function createInternalRuntime(
   runtime: ShellRuntimeV1,
   props: JsonObject,
   element: HTMLElement,
@@ -109,7 +109,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
     manifest: resolvedManifest(),
     create({ runtime, props }): ModuleInstance {
       let currentProps = props;
-      let legacyRuntime: ModuleRuntime | null = null;
+      let moduleRuntime: ModuleRuntime | null = null;
       let abortListener: (() => void) | null = null;
 
       const unmount = async () => {
@@ -117,30 +117,30 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           runtime.signal.removeEventListener("abort", abortListener);
           abortListener = null;
         }
-        if (legacyRuntime) {
-          await legacyRuntime.unmount();
-          legacyRuntime = null;
+        if (moduleRuntime) {
+          await moduleRuntime.unmount();
+          moduleRuntime = null;
         }
       };
 
       return {
         async mount({ element }) {
           await unmount();
-          legacyRuntime = createLegacyRuntime(runtime, currentProps, element);
-          await legacyRuntime.init?.({ props: asRecord(currentProps) });
-          await legacyRuntime.mount({ element });
+          moduleRuntime = createInternalRuntime(runtime, currentProps, element);
+          await moduleRuntime.init?.({ props: asRecord(currentProps) });
+          await moduleRuntime.mount({ element });
           abortListener = () => void unmount();
           runtime.signal.addEventListener("abort", abortListener, { once: true });
         },
         async update(nextProps) {
           currentProps = nextProps;
-          await legacyRuntime?.update?.({ props: asRecord(nextProps) });
+          await moduleRuntime?.update?.({ props: asRecord(nextProps) });
         },
         async handleCommand(command: ModuleCommand) {
-          if (!legacyRuntime?.handleCommand) {
+          if (!moduleRuntime?.handleCommand) {
             return commandFailure(`Unsupported command: ${command.name}`);
           }
-          const result = await legacyRuntime.handleCommand({
+          const result = await moduleRuntime.handleCommand({
             name: command.name,
             payload: command.payload,
           });
@@ -149,10 +149,10 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           return contractSuccess(result.data);
         },
         async suspend(reason) {
-          await legacyRuntime?.suspend?.(reason);
+          await moduleRuntime?.suspend?.(reason);
         },
         async resume() {
-          await legacyRuntime?.resume?.();
+          await moduleRuntime?.resume?.();
         },
         health() {
           const authCapability = runtime.capabilities.find((capability) => capability.name === "auth");
@@ -180,12 +180,12 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
             }
           }
           return {
-            status: legacyRuntime ? "healthy" : "degraded",
-            message: legacyRuntime ? "Internal operations module is mounted." : "Internal operations module is not mounted.",
+            status: moduleRuntime ? "healthy" : "degraded",
+            message: moduleRuntime ? "Internal operations module is mounted." : "Internal operations module is not mounted.",
             details: {
               contract: "@dotcomrow/shell-contract",
               contractVersion: runtime.contract.version,
-              migrationMode: "dual-stack",
+              migrationMode: "contract-only",
               authSource: "runtime.services.auth",
               authStatus,
               authRoleCount,
@@ -210,7 +210,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               networkAvailable: Boolean(networkCapability && networkCapability.available !== false),
               storageSource: "runtime.services.storage",
               storageAvailable: Boolean(storageCapability && storageCapability.available !== false),
-              storageMigrationMode: "legacy-read-and-dual-write",
+              storageMigrationMode: "contract-only",
               cacheSource: "runtime.services.cache",
               cacheAvailable: Boolean(cacheCapability && cacheCapability.available !== false),
               authenticatedCachePolicy: "network-only",

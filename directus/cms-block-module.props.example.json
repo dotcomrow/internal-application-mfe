@@ -29,11 +29,6 @@
       "gravitee_vm_stats_api_getservicelogs",
       "gravitee_vm_stats_api_healthz"
     ],
-    "tokenExchangeUrl": "",
-    "tokenExchangePath": "/v1/auth/token-exchange",
-    "tokenExchangeAppSlug": "",
-    "tokenExchangeRequestedAudience": "",
-    "tokenExchangeRequestedScope": "",
     "requestTimeoutMs": 120000,
     "sections": "quick,storage,processes,services,hardware,ports,sessions,logs",
     "useGraphql": true
@@ -74,10 +69,6 @@
     "productionHostnamePattern": "{app}.{domain}",
     "previewHostnamePattern": "{app}-preview.{domain}",
     "requestTimeoutMs": 120000,
-    "notificationVapidPublicKey": "",
-    "notificationVapidPublicKeyActionName": "gravitee_platform_notification_api_getbrowserpushpublickey",
-    "notificationServiceWorkerPath": "",
-    "notificationBrowserSubscriptionActionName": "gravitee_platform_notification_api_upsertbrowsersubscription",
     "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
     "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
     "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
