@@ -64,6 +64,20 @@ for (const operation of syncCapability?.configuration?.operations ?? []) {
   }
 }
 
+const realtimeCapability = contractManifest.capabilities.find((capability) => capability.name === "realtime");
+const realtimeSubscriptions = realtimeCapability?.configuration?.subscriptions ?? [];
+if (realtimeSubscriptions.length !== 1) {
+  throw new Error("Realtime capability must declare exactly one probe subscription.");
+}
+const realtimeProbe = realtimeSubscriptions[0];
+if (realtimeProbe.target !== "shell"
+  || realtimeProbe.transport !== "sse"
+  || realtimeProbe.endpointPath !== "/api/realtime/events"
+  || realtimeProbe.channels.length !== 1
+  || realtimeProbe.channels[0] !== "internal.realtime.probe") {
+  throw new Error("Realtime probe must be restricted to the shell SSE probe channel.");
+}
+
 if (contractManifest.io.propsSchema.uri !== "./module.definition.json#/io/props_schema") {
   throw new Error("Contract props schema must reference the compatibility definition's props schema.");
 }
@@ -97,6 +111,8 @@ for (const forbiddenMarker of [
   "sessionStorage",
   "serviceWorker.register",
   "pushManager.subscribe",
+  "new EventSource",
+  "new WebSocket",
   "migrationFallback",
   "tokenExchange",
 ]) {
@@ -125,6 +141,7 @@ for (const capability of [
   "navigation",
   "network",
   "sync",
+  "realtime",
   "notifications",
   "telemetry",
   "updates",

@@ -13,6 +13,7 @@ import type {
   NavigationTarget,
   NetworkSnapshot,
   NotificationContext,
+  RealtimeSubscription,
   ShellRuntimeV1,
   SyncOperation,
   SyncReceipt,
@@ -31,6 +32,7 @@ type ViewId =
   | "notifications"
   | "templates"
   | "sync-lab"
+  | "realtime-lab"
   | "preferences";
 type GatewayKind = "internal" | "external";
 type AccountStatus = "active" | "disabled" | "pending";
@@ -1075,6 +1077,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "notifications", label: "Notifications", summary: "Delivery tests", icon: "🔔" },
   { id: "templates", label: "Templates", summary: "Notification content", icon: "🗂️" },
   { id: "sync-lab", label: "PWA Sync", summary: "Durable queue tests", icon: "↻" },
+  { id: "realtime-lab", label: "PWA Realtime", summary: "Live connection tests", icon: "⇄" },
 ];
 
 const ACCOUNT_STATUSES: AccountStatus[] = ["active", "pending", "disabled"];
@@ -2513,6 +2516,7 @@ function isView(value: unknown): value is ViewId {
     value === "notifications" ||
     value === "templates" ||
     value === "sync-lab" ||
+    value === "realtime-lab" ||
     value === "preferences"
   );
 }
@@ -6982,6 +6986,7 @@ const REQUIRED_CONTRACT_CAPABILITIES = [
   "navigation",
   "network",
   "sync",
+  "realtime",
   "notifications",
   "telemetry",
   "updates",
@@ -7153,6 +7158,11 @@ let contractSyncLoading = false;
 let contractSyncLoaded = false;
 let contractSyncMessage = "";
 let activeContractSyncUnsubscribe: (() => void) | null = null;
+let activeContractRealtimeSubscription: RealtimeSubscription | null = null;
+let contractRealtimeState: ReturnType<RealtimeSubscription["getState"]> = "closed";
+let contractRealtimeMessages: JsonValue[] = [];
+let contractRealtimeMessage = "Connect to receive a shell-owned server-sent event every five seconds.";
+let contractRealtimeConnecting = false;
 let activeMountRawProps: MfeManagerProps | Record<string, unknown> | null | undefined;
 const contractStorageWriteChains = new Map<string, Promise<void>>();
 
@@ -7306,6 +7316,14 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
     });
   }
 
+  requireContractCapability(runtime, "realtime");
+  runtime.services.telemetry.event("mfe.internal.operations.contract_realtime_policy_active", {
+    capabilityAvailable: true,
+    target: "shell",
+    transport: "sse",
+    channel: "internal.realtime.probe",
+  });
+
   installContractUpdateBridge(runtime);
 }
 
@@ -7318,11 +7336,13 @@ function uninstallContractExperienceBridge(): void {
   activeContractNavigationUnsubscribe?.();
   activeContractUpdateUnsubscribe?.();
   activeContractSyncUnsubscribe?.();
+  void activeContractRealtimeSubscription?.close("module-unmount");
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
   activeContractNavigationUnsubscribe = null;
   activeContractUpdateUnsubscribe = null;
   activeContractSyncUnsubscribe = null;
+  activeContractRealtimeSubscription = null;
   activeContractDeviceSnapshot = null;
   activeContractNetworkSnapshot = null;
   activeContractUpdateSnapshot = null;
@@ -7341,6 +7361,10 @@ function uninstallContractExperienceBridge(): void {
   contractSyncLoading = false;
   contractSyncLoaded = false;
   contractSyncMessage = "";
+  contractRealtimeState = "closed";
+  contractRealtimeMessages = [];
+  contractRealtimeMessage = "Connect to receive a shell-owned server-sent event every five seconds.";
+  contractRealtimeConnecting = false;
 }
 
 function syncContractNavigation(view: ViewId): void {
@@ -18186,6 +18210,162 @@ function createSyncLabPage(): HTMLElement {
   });
 }
 
+async function startContractRealtimeProbe(): Promise<void> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "realtime");
+  if (activeContractRealtimeSubscription || contractRealtimeConnecting) return;
+  contractRealtimeConnecting = true;
+  contractRealtimeState = "connecting";
+  contractRealtimeMessage = "Opening the shell-owned realtime connection...";
+  render();
+  const result = await runtime.services.realtime.subscribe<JsonObject>({
+    target: "shell",
+    transport: "sse",
+    channel: "internal.realtime.probe",
+    onData(payload) {
+      contractRealtimeMessages = [payload, ...contractRealtimeMessages].slice(0, 20);
+      contractRealtimeMessage = `Received ${contractRealtimeMessages.length} live event${contractRealtimeMessages.length === 1 ? "" : "s"} in this session.`;
+      if (state.activeView === "realtime-lab") render();
+    },
+    onStateChange(nextState) {
+      contractRealtimeState = nextState;
+      if (nextState === "failed" || nextState === "closed") activeContractRealtimeSubscription = null;
+      if (state.activeView === "realtime-lab") render();
+    },
+    onError(error) {
+      contractRealtimeMessage = `${error.code}: ${error.message}`;
+      if (state.activeView === "realtime-lab") render();
+    },
+    options: { timeoutMs: 15_000 },
+  });
+  contractRealtimeConnecting = false;
+  if (!result.ok) {
+    contractRealtimeState = "failed";
+    contractRealtimeMessage = result.error.message;
+    setToast(result.error.message, "error");
+  } else {
+    activeContractRealtimeSubscription = result.value;
+    contractRealtimeState = result.value.getState();
+    runtime.services.telemetry.event("mfe.internal.operations.contract_realtime_probe_started", {
+      transport: "sse",
+      channel: "internal.realtime.probe",
+    });
+  }
+  if (state.activeView === "realtime-lab") render();
+}
+
+async function stopContractRealtimeProbe(): Promise<void> {
+  const subscription = activeContractRealtimeSubscription;
+  activeContractRealtimeSubscription = null;
+  if (subscription) await subscription.close("user-requested");
+  contractRealtimeState = "closed";
+  contractRealtimeMessage = "Realtime probe stopped. Previously received events remain visible below.";
+  if (state.activeView === "realtime-lab") render();
+}
+
+function realtimePayloadDetail(payload: JsonValue): string {
+  const record = asRecord(payload);
+  if (!record) return typeof payload === "string" ? payload : JSON.stringify(payload);
+  return [asString(record.kind) || "message", asString(record.serverTime)].filter(Boolean).join(" · ");
+}
+
+function createRealtimeLabPage(): HTMLElement {
+  return createElement("section", (section) => {
+    section.className = "section-card";
+    section.append(
+      createElement("div", (header) => {
+        header.className = "section-title-wrap";
+        header.append(
+          createElement("h2", (heading) => { heading.textContent = "PWA realtime lab"; }),
+          createElement("p", (copy) => {
+            copy.className = "section-muted";
+            copy.textContent = "Exercises a manifest-allowlisted, shell-owned live connection without exposing connection URLs or credentials to the MFE.";
+          }),
+        );
+      }),
+      createElement("div", (metrics) => {
+        metrics.className = "metrics-grid";
+        metrics.append(
+          createElement("article", (card) => {
+            card.className = "metric-card";
+            card.append(
+              createElement("h3", (heading) => { heading.textContent = "Connection"; }),
+              createElement("p", (value) => { value.textContent = contractRealtimeState; }),
+            );
+          }),
+          createElement("article", (card) => {
+            card.className = "metric-card";
+            card.append(
+              createElement("h3", (heading) => { heading.textContent = "Events"; }),
+              createElement("p", (value) => { value.textContent = String(contractRealtimeMessages.length); }),
+            );
+          }),
+        );
+      }),
+      createElement("div", (controls) => {
+        controls.className = "form-card";
+        controls.append(
+          createElement("h3", (heading) => { heading.textContent = "Live event probe"; }),
+          createElement("p", (copy) => {
+            copy.className = "section-muted";
+            copy.textContent = "The shell permits only the declared shell target, SSE transport, and internal.realtime.probe channel, with bounded reconnect and payload limits.";
+          }),
+          createElement("div", (actions) => {
+            actions.className = "inline-actions form-actions";
+            actions.append(
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = contractRealtimeConnecting ? "Connecting..." : "Start realtime";
+                button.disabled = contractRealtimeConnecting || activeContractRealtimeSubscription !== null;
+                button.addEventListener("click", () => void startContractRealtimeProbe());
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Stop realtime";
+                button.disabled = activeContractRealtimeSubscription === null;
+                button.addEventListener("click", () => void stopContractRealtimeProbe());
+              }),
+              createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Clear events";
+                button.disabled = contractRealtimeMessages.length === 0;
+                button.addEventListener("click", () => {
+                  contractRealtimeMessages = [];
+                  contractRealtimeMessage = "Event history cleared; the active connection remains open.";
+                  render();
+                });
+              }),
+            );
+          }),
+          createElement("p", (status) => {
+            status.className = "section-muted";
+            status.setAttribute("role", "status");
+            status.textContent = contractRealtimeMessage;
+          }),
+        );
+      }),
+      createElement("div", (list) => {
+        list.className = "record-list";
+        for (const payload of contractRealtimeMessages) {
+          list.append(createElement("article", (card) => {
+            card.className = "record-card";
+            card.append(
+              createElement("h3", (heading) => { heading.textContent = realtimePayloadDetail(payload); }),
+              createElement("pre", (body) => {
+                body.className = "code-block";
+                body.textContent = JSON.stringify(payload, null, 2);
+              }),
+            );
+          }));
+        }
+      }),
+    );
+  });
+}
+
 function createPreferencesPage(): HTMLElement {
   const providers = getConfiguredNotificationPreferenceProviders();
   const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
@@ -21949,6 +22129,8 @@ function createContent(): HTMLElement {
       return createPlatformNotificationTemplatesPage();
     case "sync-lab":
       return createSyncLabPage();
+    case "realtime-lab":
+      return createRealtimeLabPage();
     case "preferences":
       return createPreferencesPage();
     case "overview":

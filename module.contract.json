@@ -158,6 +158,29 @@
       }
     },
     {
+      "name": "realtime",
+      "level": "required",
+      "reason": "Exercises shell-owned live connections through an exact manifest allowlist without exposing transport credentials or endpoint ownership to the MFE.",
+      "configuration": {
+        "subscriptions": [
+          {
+            "target": "shell",
+            "transport": "sse",
+            "channels": ["internal.realtime.probe"],
+            "endpointPath": "/api/realtime/events"
+          }
+        ],
+        "maxSubscriptions": 2,
+        "maxPayloadBytes": 65536,
+        "reconnect": {
+          "maxAttempts": 8,
+          "initialBackoffMs": 500,
+          "maxBackoffMs": 10000
+        },
+        "credentialOwner": "shell"
+      }
+    },
+    {
       "name": "notifications",
       "level": "required",
       "reason": "Registers browser push and manages notification device preferences through the shell-owned service worker.",

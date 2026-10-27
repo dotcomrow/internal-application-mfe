@@ -6,9 +6,7 @@ Internal application micro-frontend package that:
 - requires the shell contract runtime and fails closed when a required capability is unavailable
 - builds to a single browser JS file (`dist/mfe-internal-operations.js`)
 - provides Directus seed data for `cms_modules`
-- demonstrates GraphQL async communication:
-  - submit via GraphQL HTTP mutation
-  - receive streamed response via GraphQL WS subscription
+- demonstrates shell-owned async communication through GraphQL, durable synchronization, and manifest-allowlisted realtime events
 
 ## Quick Start
 
@@ -51,9 +49,11 @@ All manifest capabilities are required. Mounting fails before rendering when any
 - `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification data through `platform-graphql`.
 - `runtime.services.storage` is the only persistence path for preferences and view configuration; there are no `localStorage` reads or dual-writes.
 - `runtime.services.notifications` owns the service worker, browser-push registration, subscription persistence, and keep-alive.
-- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, and `sync` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Real administrative mutations remain outside the queue.
+- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, `sync`, and `realtime` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Real administrative mutations remain outside the queue.
 
 The synchronization manifest allowlist declares three probe operation types. Queue records are scoped to the current app, site, release channel, module, and authenticated subject. They contain no credentials; the shell reacquires credentials at execution time and purges pending work when identity changes.
+
+The PWA Realtime function connects only through `runtime.services.realtime`. Its manifest allowlist permits the `shell` target, `sse` transport, and `internal.realtime.probe` channel; undeclared combinations fail closed. The shell owns the endpoint, lifecycle, payload limit, connection quota, and bounded reconnect policy. The MFE receives parsed event payloads but no transport credentials.
 
 The production build runs `validate:bundle`, which rejects legacy registry globals, shell/auth globals, browser token storage, direct service-worker registration, direct push subscription, and compatibility telemetry markers if any survive bundling.
 

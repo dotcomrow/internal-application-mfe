@@ -17,6 +17,8 @@ const forbiddenRuntimeMarkers = [
   "migrationFallback",
   "serviceWorker.register",
   "pushManager.subscribe",
+  "new EventSource",
+  "new WebSocket",
   "tokenExchange",
 ];
 
