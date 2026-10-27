@@ -7139,6 +7139,8 @@ let contractNavigationActiveReported = false;
 let activeContractUpdateSnapshot: UpdateSnapshot | null = null;
 let activeContractUpdateUnsubscribe: (() => void) | null = null;
 let contractUpdateApplying = false;
+let contractUpdateChecking = false;
+let contractUpdateDeferred = false;
 let contractUpdateActiveReported = false;
 let contractStorageHydrated = false;
 let contractStorageHydrationSequence = 0;
@@ -7329,6 +7331,8 @@ function uninstallContractExperienceBridge(): void {
   contractNetworkActiveReported = false;
   contractNavigationActiveReported = false;
   contractUpdateApplying = false;
+  contractUpdateChecking = false;
+  contractUpdateDeferred = false;
   contractUpdateActiveReported = false;
   contractStorageActiveReported = false;
   contractCacheActiveReported = false;
@@ -7406,9 +7410,53 @@ function installContractUpdateBridge(runtime: ShellRuntimeV1): void {
       automaticActivation: false,
     });
   }
+  void checkContractUpdate(false);
 }
 
-async function activateContractUpdate(): Promise<void> {
+async function checkContractUpdate(showResult = true): Promise<void> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateChecking) return;
+  if (activeContractNetworkSnapshot?.online === false) {
+    if (showResult) setToast("Reconnect before checking for shell updates.", "info");
+    return;
+  }
+
+  contractUpdateChecking = true;
+  render();
+  const result = await runtime.services.updates.check();
+  contractUpdateChecking = false;
+  if (activeContractRuntime !== runtime) return;
+  if (!result.ok) {
+    runtime.services.telemetry.error(result.error, { capability: "updates", action: "check" });
+    if (showResult) setToast(result.error.message || "Unable to check for shell updates.", "error");
+    render();
+    return;
+  }
+  activeContractUpdateSnapshot = result.value;
+  if (showResult) {
+    setToast(
+      result.value.state === "idle" ? "The shell is up to date." : "A shell update is available.",
+      result.value.state === "idle" ? "success" : "info",
+    );
+  }
+  render();
+}
+
+async function deferContractUpdate(): Promise<void> {
+  const runtime = activeContractRuntime;
+  if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateApplying) return;
+  const result = await runtime.services.updates.defer();
+  if (!result.ok) {
+    runtime.services.telemetry.error(result.error, { capability: "updates", action: "defer" });
+    setToast(result.error.message || "Unable to defer the shell update.", "error");
+    return;
+  }
+  contractUpdateDeferred = true;
+  setToast("Shell update deferred for this app session.", "info");
+  render();
+}
+
+async function prepareAndActivateContractUpdate(): Promise<void> {
   const runtime = activeContractRuntime;
   if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateApplying) return;
   const blockedReason = contractWorkInProgressReason();
@@ -7416,13 +7464,29 @@ async function activateContractUpdate(): Promise<void> {
     setToast(`Update deferred. ${blockedReason}`, "info");
     return;
   }
-  if (activeContractNetworkSnapshot?.online === false) {
-    setToast("Reconnect before applying the shell update.", "info");
+  if (activeContractNetworkSnapshot?.online === false && activeContractUpdateSnapshot?.state !== "ready") {
+    setToast("Reconnect before preparing the shell update.", "info");
     return;
   }
 
   contractUpdateApplying = true;
   render();
+  const prepared = await runtime.services.updates.prepare();
+  if (!prepared.ok) {
+    runtime.services.telemetry.error(prepared.error, { capability: "updates", action: "prepare" });
+    setToast(prepared.error.message || "Unable to prepare the shell update.", "error");
+    contractUpdateApplying = false;
+    render();
+    return;
+  }
+  activeContractUpdateSnapshot = prepared.value;
+  if (prepared.value.state !== "ready") {
+    setToast("No prepared shell update is ready to apply.", "info");
+    contractUpdateApplying = false;
+    render();
+    return;
+  }
+
   const result = await runtime.services.updates.activate({ reload: true });
   if (!result.ok) {
     runtime.services.telemetry.error(result.error, { capability: "updates", action: "activate" });
@@ -21908,7 +21972,7 @@ function createNetworkStatusBanner(): HTMLElement | null {
 
 function createUpdateStatusBanner(): HTMLElement | null {
   const snapshot = activeContractUpdateSnapshot;
-  if (!snapshot || (snapshot.state !== "available" && snapshot.state !== "ready")) {
+  if (!snapshot || snapshot.state === "idle" || contractUpdateDeferred) {
     return null;
   }
   const blockedReason = contractWorkInProgressReason();
@@ -21918,16 +21982,47 @@ function createUpdateStatusBanner(): HTMLElement | null {
     banner.setAttribute("aria-live", "polite");
     banner.append(
       createElement("span", (message) => {
-        message.textContent = blockedReason
-          ? `A shell update is ready and will remain deferred. ${blockedReason}`
-          : `A shell update is ready${snapshot.availableVersion ? ` (${snapshot.availableVersion})` : ""}.`;
+        if (snapshot.state === "checking") message.textContent = "Checking for shell updates...";
+        else if (snapshot.state === "downloading") message.textContent = "Preparing a shell update...";
+        else if (snapshot.state === "activating") message.textContent = "Applying the shell update...";
+        else if (snapshot.state === "failed") message.textContent = snapshot.errorMessage || "The shell update check failed.";
+        else {
+          message.textContent = blockedReason
+            ? `A shell update is ready and will remain deferred. ${blockedReason}`
+            : `A shell update is ready${snapshot.availableVersion ? ` (${snapshot.availableVersion})` : ""}.`;
+        }
       }),
-      createElement("button", (button) => {
-        button.type = "button";
-        button.className = "secondary";
-        button.textContent = contractUpdateApplying ? "Applying..." : "Apply update";
-        button.disabled = contractUpdateApplying || Boolean(blockedReason) || activeContractNetworkSnapshot?.online === false;
-        button.addEventListener("click", () => void activateContractUpdate());
+      createElement("div", (actions) => {
+        actions.className = "update-status-banner__actions";
+        if (snapshot.state === "failed") {
+          actions.append(createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = contractUpdateChecking ? "Checking..." : "Retry";
+            button.disabled = contractUpdateChecking || activeContractNetworkSnapshot?.online === false;
+            button.addEventListener("click", () => void checkContractUpdate());
+          }));
+          return;
+        }
+        if (snapshot.state !== "available" && snapshot.state !== "ready") return;
+        actions.append(
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = "Later";
+            button.disabled = contractUpdateApplying;
+            button.addEventListener("click", () => void deferContractUpdate());
+          }),
+          createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = contractUpdateApplying ? "Applying..." : "Apply update";
+            button.disabled = contractUpdateApplying
+              || Boolean(blockedReason)
+              || (activeContractNetworkSnapshot?.online === false && snapshot.state !== "ready");
+            button.addEventListener("click", () => void prepareAndActivateContractUpdate());
+          }),
+        );
       }),
     );
   });

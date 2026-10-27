@@ -144,6 +144,14 @@ body {
 .update-status-banner button {
   flex: 0 0 auto;
 }
+.update-status-banner__actions {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: flex-end;
+}
 .app-topbar .function-nav--desktop {
   flex: 0 1 auto;
   min-width: 0;

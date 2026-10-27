@@ -210,6 +210,8 @@ Module registry service endpoint called by workflow:
 
 This MFE requires a shell implementing `@dotcomrow/shell-contract` protocol 1.2 or newer. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. Administrative data remains network-only, while cache invalidation uses the shell-owned, identity-scoped cache boundary. There is no legacy mounting surface.
 
+The MFE consumes the shell-owned update lifecycle end to end. It checks on mount, renders checking/downloading/ready/failed/activating states, prepares a waiting worker before activation, supports session deferral, and relies on the shell navigation dirty-state boundary to block activation during administrative work.
+
 ## Scripts
 
 - `npm run clean` - remove `dist`
