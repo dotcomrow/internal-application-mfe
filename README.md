@@ -208,7 +208,7 @@ Module registry service endpoint called by workflow:
 
 ## Important Runtime Note
 
-This MFE requires a shell implementing `@dotcomrow/shell-contract` protocol 1.1 or newer. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. There is no legacy mounting surface.
+This MFE requires a shell implementing `@dotcomrow/shell-contract` protocol 1.2 or newer. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. Administrative data remains network-only, while cache invalidation uses the shell-owned, identity-scoped cache boundary. There is no legacy mounting surface.
 
 ## Scripts
 

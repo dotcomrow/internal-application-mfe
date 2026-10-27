@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "dependencies": {
-    "@dotcomrow/shell-contract": "0.2.0"
+    "@dotcomrow/shell-contract": "0.3.0"
   },
   "scripts": {
     "clean": "rm -rf dist",

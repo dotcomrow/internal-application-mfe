@@ -34,8 +34,8 @@ if (contractManifest.execution.entry !== "./mfe-internal-operations.js") {
   throw new Error("Contract execution entry must resolve beside the published manifest.");
 }
 
-if (contractManifest.contract.supported.minimum !== "1.1.0") {
-  throw new Error("Contract-only synchronization requires shell contract 1.1.0 or newer.");
+if (contractManifest.contract.supported.minimum !== "1.2.0") {
+  throw new Error("Contract-native caching requires shell contract 1.2.0 or newer.");
 }
 
 const syncCapability = contractManifest.capabilities.find((capability) => capability.name === "sync");
