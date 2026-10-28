@@ -49,6 +49,7 @@ All manifest capabilities are required. Mounting fails before rendering when any
 - `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification data through `platform-graphql`.
 - `runtime.services.storage` is the only persistence path for preferences and view configuration; there are no `localStorage` reads or dual-writes.
 - `runtime.services.notifications` owns the service worker, browser-push registration, subscription persistence, and keep-alive.
+- `runtime.services.toasts` owns transient in-application feedback, offline status, stacking, timing, actions, accessibility, and lifecycle cleanup. The MFE does not render a local toast or update banner.
 - `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, `sync`, `operations`, and `realtime` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Real administrative mutations remain outside the queue.
 
 The synchronization manifest allowlist declares three probe operation types. Queue records are scoped to the current app, site, release channel, module, and authenticated subject. They contain no credentials; the shell reacquires credentials at execution time and purges pending work when identity changes.

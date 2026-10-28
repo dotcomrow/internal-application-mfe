@@ -125,33 +125,6 @@ body {
   flex: 1 1 auto;
   min-width: 0;
 }
-.network-status-banner,
-.update-status-banner {
-  background: color-mix(in srgb, var(--app-warning) 14%, var(--app-surface));
-  border: 1px solid color-mix(in srgb, var(--app-warning) 48%, var(--app-border));
-  border-radius: 8px;
-  color: var(--app-text);
-  font-size: 0.82rem;
-  line-height: 1.35;
-  padding: 0.65rem 0.75rem;
-}
-.update-status-banner {
-  align-items: center;
-  display: flex;
-  gap: 0.75rem;
-  justify-content: space-between;
-}
-.update-status-banner button {
-  flex: 0 0 auto;
-}
-.update-status-banner__actions {
-  align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  justify-content: flex-end;
-}
 .app-topbar .function-nav--desktop {
   flex: 0 1 auto;
   min-width: 0;
@@ -3334,47 +3307,6 @@ button:disabled {
   min-height: 4.7rem;
 }`,
 
-  feedback: `.toast {
-  position: fixed;
-  left: 50%;
-  right: auto;
-  bottom: calc(0.75rem + env(safe-area-inset-bottom));
-  z-index: 2147483600;
-  transform: translate(-50%, 140%);
-  opacity: 0;
-  transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 380ms ease;
-  pointer-events: none;
-  width: min(42rem, calc(100% - 1.1rem));
-  box-sizing: border-box;
-  margin: 0;
-  border: 1px solid var(--app-border);
-  border-radius: 10px;
-  padding: 0.65rem 0.8rem;
-  background: var(--app-surface);
-  color: var(--app-text);
-  box-shadow: var(--app-shadow);
-}
-.toast--visible {
-  transform: translate(-50%, 0);
-  opacity: 1;
-}
-.toast--hiding {
-  transform: translate(-50%, 140%);
-  opacity: 0;
-}
-.toast--info {
-  border-color: color-mix(in srgb, var(--app-brand), black 20%);
-  color: color-mix(in srgb, var(--app-text), var(--app-brand) 15%);
-}
-.toast--error {
-  border-color: color-mix(in srgb, var(--app-error), black 20%);
-  color: var(--app-error);
-}
-.toast--success {
-  border-color: color-mix(in srgb, var(--app-success), black 20%);
-  color: var(--app-success);
-}`,
-
   links: `a.secondary {
   color: inherit;
   text-decoration: none;
@@ -3620,23 +3552,6 @@ a.secondary:hover {
     gap: 0.45rem;
   }
 
-  .toast {
-    left: 0.55rem;
-    right: 0.55rem;
-    width: auto;
-    max-width: none;
-    transform: translateY(140%);
-    bottom: calc(5.35rem + env(safe-area-inset-bottom));
-  }
-
-  .toast--visible {
-    transform: translateY(0);
-  }
-
-  .toast--hiding {
-    transform: translateY(140%);
-  }
-
   #app,
   html,
   body {
@@ -3710,7 +3625,6 @@ export const INTERNAL_OPERATIONS_UI_STYLE_ORDER: Array<keyof typeof INTERNAL_OPE
   "organizationManagement",
   "dialogs",
   "forms",
-  "feedback",
   "links",
   "responsive",
 ];

@@ -28,6 +28,21 @@ for (const marker of forbiddenRuntimeMarkers) {
   }
 }
 
+for (const legacyPresentationMarker of [
+  "network-status-banner",
+  "update-status-banner",
+  "toast--visible",
+  "toast--hiding",
+]) {
+  if (bundle.includes(legacyPresentationMarker)) {
+    throw new Error(`Contract-only bundle contains legacy MFE-owned notification UI: ${legacyPresentationMarker}`);
+  }
+}
+
+if (!bundle.includes("services.toasts")) {
+  throw new Error("Contract-only bundle must present transient feedback through runtime.services.toasts.");
+}
+
 if (/\bfetch\s*\(/.test(bundle)) {
   throw new Error("Contract-only bundle must not issue direct fetch requests.");
 }
@@ -36,8 +51,8 @@ if (manifest.metadata?.migrationMode !== "contract-only") {
   throw new Error("Built manifest is not contract-only.");
 }
 
-if (!manifest.$schema.includes("shell-contract-v0.4.0")) {
-  throw new Error("Built manifest must reference the shell-contract v0.4.0 schema.");
+if (!manifest.$schema.includes("shell-contract-v0.5.0")) {
+  throw new Error("Built manifest must reference the shell-contract v0.5.0 schema.");
 }
 
 for (const schemaFile of [

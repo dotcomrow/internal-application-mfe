@@ -1,11 +1,11 @@
 {
-  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.4.0/packages/shell-contract/schemas/module-manifest.schema.json",
+  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.5.0/packages/shell-contract/schemas/module-manifest.schema.json",
   "kind": "suncoast.module",
   "manifestVersion": "1.0",
   "contract": {
     "name": "@dotcomrow/shell-contract",
     "supported": {
-      "minimum": "1.3.0",
+      "minimum": "1.4.0",
       "maximumExclusive": "2.0.0"
     }
   },
@@ -277,6 +277,11 @@
       "configuration": {
         "serviceWorkerOwner": "shell"
       }
+    },
+    {
+      "name": "toasts",
+      "level": "required",
+      "reason": "Presents shell-owned in-application feedback, connectivity state, and actionable status without rendering MFE-local notification UI."
     },
     {
       "name": "telemetry",

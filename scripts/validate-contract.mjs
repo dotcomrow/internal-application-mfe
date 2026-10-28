@@ -34,15 +34,15 @@ if (contractManifest.execution.entry !== "./mfe-internal-operations.js") {
   throw new Error("Contract execution entry must resolve beside the published manifest.");
 }
 
-if (contractManifest.contract.supported.minimum !== "1.3.0") {
-  throw new Error("Contract-native durable operations require shell contract 1.3.0 or newer.");
+if (contractManifest.contract.supported.minimum !== "1.4.0") {
+  throw new Error("Shell-owned toast integration requires shell contract 1.4.0 or newer.");
 }
-if (!contractManifest.$schema.includes("shell-contract-v0.4.0")) {
-  throw new Error("Contract manifest must reference the shell-contract v0.4.0 schema.");
+if (!contractManifest.$schema.includes("shell-contract-v0.5.0")) {
+  throw new Error("Contract manifest must reference the shell-contract v0.5.0 schema.");
 }
-if (propsDefinition.contract_version !== "1.3.0"
-  || propsDefinition.compatibility?.min_host_contract_version !== "1.3.0") {
-  throw new Error("Compatibility definition must require shell contract protocol 1.3.0.");
+if (propsDefinition.contract_version !== "1.4.0"
+  || propsDefinition.compatibility?.min_host_contract_version !== "1.4.0") {
+  throw new Error("Compatibility definition must require shell contract protocol 1.4.0.");
 }
 
 const syncCapability = contractManifest.capabilities.find((capability) => capability.name === "sync");
@@ -183,7 +183,10 @@ if (/\bfetch\s*\(/.test(runtimeSource)) {
   throw new Error("Contract-only runtime source must not issue direct fetch requests.");
 }
 if (!runtimeSource.includes("runtime.services.operations")) {
-  throw new Error("Contract 0.4 runtime must consume durable operations through runtime.services.operations.");
+  throw new Error("Contract runtime must consume durable operations through runtime.services.operations.");
+}
+if (!runtimeSource.includes("runtime.services.toasts")) {
+  throw new Error("Contract runtime must present transient feedback through runtime.services.toasts.");
 }
 
 const requiredCapabilities = new Set(
@@ -205,6 +208,7 @@ for (const capability of [
   "operations",
   "realtime",
   "notifications",
+  "toasts",
   "telemetry",
   "updates",
 ]) {

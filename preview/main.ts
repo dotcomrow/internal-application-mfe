@@ -19,7 +19,6 @@ import type {
   ShellRuntimeV1,
   SyncOperation,
   SyncReceipt,
-  UpdateSnapshot,
 } from "@dotcomrow/shell-contract";
 
 type ViewId =
@@ -6949,16 +6948,6 @@ function isAuthGatewayConfigured(): boolean {
 
 let editingAuthAccountId: string | null = null;
 let mfeSearchDebounceHandle: number | null = null;
-const TOAST_DISPLAY_DURATION_MS = 10_000;
-let toastSequence = 0;
-let toastHideHandle: number | null = null;
-let toastHideFinalizeHandle: number | null = null;
-const TOAST_SLIDE_DURATION_MS = 420;
-let toastState: { message: string; tone: "info" | "error" | "success"; hiding: boolean } = {
-  message: "",
-  tone: "info",
-  hiding: false,
-};
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
 let activeContractRuntime: ShellRuntimeV1 | undefined;
@@ -6993,6 +6982,7 @@ const REQUIRED_CONTRACT_CAPABILITIES = [
   "operations",
   "realtime",
   "notifications",
+  "toasts",
   "telemetry",
   "updates",
 ] as const;
@@ -7146,12 +7136,8 @@ let activeContractNavigationUnsubscribe: (() => void) | null = null;
 let contractDeviceActiveReported = false;
 let contractNetworkActiveReported = false;
 let contractNavigationActiveReported = false;
-let activeContractUpdateSnapshot: UpdateSnapshot | null = null;
-let activeContractUpdateUnsubscribe: (() => void) | null = null;
-let contractUpdateApplying = false;
-let contractUpdateChecking = false;
-let contractUpdateDeferred = false;
-let contractUpdateActiveReported = false;
+let contractToastsActiveReported = false;
+let networkStatusToastSequence = 0;
 let contractStorageHydrated = false;
 let contractStorageHydrationSequence = 0;
 let contractStorageMutationGeneration = 0;
@@ -7218,8 +7204,71 @@ function applyContractNavigationTarget(target: NavigationTarget): void {
   if (view !== state.activeView) setView(view, { syncNavigation: false });
 }
 
+const NETWORK_STATUS_TOAST_KEY = "internal-network-status";
+
+async function syncNetworkStatusToast(
+  runtime: ShellRuntimeV1,
+  snapshot: NetworkSnapshot,
+  announceRecovery: boolean,
+): Promise<void> {
+  const sequence = ++networkStatusToastSequence;
+  const existing = runtime.services.toasts.getSnapshot().find(
+    (toast) => toast.dedupeKey === NETWORK_STATUS_TOAST_KEY,
+  );
+
+  if (snapshot.online === false) {
+    const shown = await runtime.services.toasts.show({
+      tone: "warning",
+      subject: "You are offline",
+      body: "Existing information may remain visible, but live data and administrative actions require a connection.",
+      persistent: true,
+      dedupeKey: NETWORK_STATUS_TOAST_KEY,
+      ariaLive: "polite",
+    }, { signal: runtime.signal });
+    if (!shown.ok) {
+      runtime.services.telemetry.error(shown.error, {
+        capability: "toasts",
+        action: "show-network-status",
+      });
+      return;
+    }
+    if (
+      activeContractRuntime !== runtime
+      || (sequence !== networkStatusToastSequence && activeContractNetworkSnapshot?.online !== false)
+    ) {
+      await runtime.services.toasts.dismiss(shown.value.id);
+    }
+    return;
+  }
+
+  if (existing) {
+    const dismissed = await runtime.services.toasts.dismiss(existing.id);
+    if (!dismissed.ok && dismissed.error.code !== "NOT_FOUND") {
+      runtime.services.telemetry.error(dismissed.error, {
+        capability: "toasts",
+        action: "dismiss-network-status",
+      });
+    }
+  }
+  if (announceRecovery && sequence === networkStatusToastSequence && activeContractRuntime === runtime) {
+    setToast("Live data and administrative actions are available again.", "success", {
+      subject: "Connection restored",
+      dedupeKey: "internal-network-restored",
+    });
+  }
+}
+
 function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   uninstallContractExperienceBridge();
+  requireContractCapability(runtime, "toasts");
+  if (!contractToastsActiveReported) {
+    contractToastsActiveReported = true;
+    runtime.services.telemetry.event("mfe.internal.operations.contract_toasts_active", {
+      service: "toasts",
+      presentationOwner: "shell",
+      localToastFallback: false,
+    });
+  }
   requireContractCapability(runtime, "device");
   activeContractDeviceSnapshot = runtime.services.device.getSnapshot();
   cachedShellNavigationMode = null;
@@ -7239,6 +7288,7 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
 
   requireContractCapability(runtime, "network");
   activeContractNetworkSnapshot = runtime.services.network.getSnapshot();
+  void syncNetworkStatusToast(runtime, activeContractNetworkSnapshot, false);
   activeContractNetworkUnsubscribe = runtime.services.network.subscribe((snapshot) => {
     if (activeContractRuntime !== runtime) return;
     const previous = activeContractNetworkSnapshot;
@@ -7254,6 +7304,7 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
         effectiveType: snapshot.effectiveType ?? "unknown",
         saveData: snapshot.saveData ?? false,
       });
+      void syncNetworkStatusToast(runtime, snapshot, previous?.online === false && snapshot.online);
       render();
     }
   });
@@ -7347,7 +7398,6 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
     channel: "internal.realtime.probe",
   });
 
-  installContractUpdateBridge(runtime);
 }
 
 function uninstallContractExperienceBridge(): void {
@@ -7357,7 +7407,6 @@ function uninstallContractExperienceBridge(): void {
   activeContractDeviceUnsubscribe?.();
   activeContractNetworkUnsubscribe?.();
   activeContractNavigationUnsubscribe?.();
-  activeContractUpdateUnsubscribe?.();
   activeContractSyncUnsubscribe?.();
   for (const subscription of activeContractOperationSubscriptions.values()) {
     void subscription.close("module-unmount");
@@ -7367,20 +7416,16 @@ function uninstallContractExperienceBridge(): void {
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
   activeContractNavigationUnsubscribe = null;
-  activeContractUpdateUnsubscribe = null;
   activeContractSyncUnsubscribe = null;
   activeContractRealtimeSubscription = null;
   activeContractDeviceSnapshot = null;
   activeContractNetworkSnapshot = null;
-  activeContractUpdateSnapshot = null;
+  networkStatusToastSequence += 1;
   cachedShellNavigationMode = null;
   contractDeviceActiveReported = false;
   contractNetworkActiveReported = false;
   contractNavigationActiveReported = false;
-  contractUpdateApplying = false;
-  contractUpdateChecking = false;
-  contractUpdateDeferred = false;
-  contractUpdateActiveReported = false;
+  contractToastsActiveReported = false;
   contractStorageActiveReported = false;
   contractCacheActiveReported = false;
   contractSyncPolicyReported = false;
@@ -7449,108 +7494,6 @@ function syncContractDirtyState(): void {
     dirty: Boolean(reason),
     ...(reason ? { reason } : {}),
   });
-}
-
-function installContractUpdateBridge(runtime: ShellRuntimeV1): void {
-  requireContractCapability(runtime, "updates");
-  activeContractUpdateSnapshot = runtime.services.updates.getSnapshot();
-  activeContractUpdateUnsubscribe = runtime.services.updates.subscribe((snapshot) => {
-    if (activeContractRuntime !== runtime) return;
-    activeContractUpdateSnapshot = snapshot;
-    render();
-  });
-  if (!contractUpdateActiveReported) {
-    contractUpdateActiveReported = true;
-    runtime.services.telemetry.event("mfe.internal.operations.contract_updates_active", {
-      state: activeContractUpdateSnapshot.state,
-      currentVersion: activeContractUpdateSnapshot.currentVersion,
-      automaticActivation: false,
-    });
-  }
-  void checkContractUpdate(false);
-}
-
-async function checkContractUpdate(showResult = true): Promise<void> {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateChecking) return;
-  if (activeContractNetworkSnapshot?.online === false) {
-    if (showResult) setToast("Reconnect before checking for shell updates.", "info");
-    return;
-  }
-
-  contractUpdateChecking = true;
-  render();
-  const result = await runtime.services.updates.check();
-  contractUpdateChecking = false;
-  if (activeContractRuntime !== runtime) return;
-  if (!result.ok) {
-    runtime.services.telemetry.error(result.error, { capability: "updates", action: "check" });
-    if (showResult) setToast(result.error.message || "Unable to check for shell updates.", "error");
-    render();
-    return;
-  }
-  activeContractUpdateSnapshot = result.value;
-  if (showResult) {
-    setToast(
-      result.value.state === "idle" ? "The shell is up to date." : "A shell update is available.",
-      result.value.state === "idle" ? "success" : "info",
-    );
-  }
-  render();
-}
-
-async function deferContractUpdate(): Promise<void> {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateApplying) return;
-  const result = await runtime.services.updates.defer();
-  if (!result.ok) {
-    runtime.services.telemetry.error(result.error, { capability: "updates", action: "defer" });
-    setToast(result.error.message || "Unable to defer the shell update.", "error");
-    return;
-  }
-  contractUpdateDeferred = true;
-  setToast("Shell update deferred for this app session.", "info");
-  render();
-}
-
-async function prepareAndActivateContractUpdate(): Promise<void> {
-  const runtime = activeContractRuntime;
-  if (!runtime || !contractCapabilityAvailable(runtime, "updates") || contractUpdateApplying) return;
-  const blockedReason = contractWorkInProgressReason();
-  if (blockedReason) {
-    setToast(`Update deferred. ${blockedReason}`, "info");
-    return;
-  }
-  if (activeContractNetworkSnapshot?.online === false && activeContractUpdateSnapshot?.state !== "ready") {
-    setToast("Reconnect before preparing the shell update.", "info");
-    return;
-  }
-
-  contractUpdateApplying = true;
-  render();
-  const prepared = await runtime.services.updates.prepare();
-  if (!prepared.ok) {
-    runtime.services.telemetry.error(prepared.error, { capability: "updates", action: "prepare" });
-    setToast(prepared.error.message || "Unable to prepare the shell update.", "error");
-    contractUpdateApplying = false;
-    render();
-    return;
-  }
-  activeContractUpdateSnapshot = prepared.value;
-  if (prepared.value.state !== "ready") {
-    setToast("No prepared shell update is ready to apply.", "info");
-    contractUpdateApplying = false;
-    render();
-    return;
-  }
-
-  const result = await runtime.services.updates.activate({ reload: true });
-  if (!result.ok) {
-    runtime.services.telemetry.error(result.error, { capability: "updates", action: "activate" });
-    setToast(result.error.message || "Unable to apply the shell update.", "error");
-    contractUpdateApplying = false;
-    render();
-  }
 }
 
 function handleUserPreferencesOpenEvent(): void {
@@ -8225,39 +8168,38 @@ function saveState(): void {
   writeStorage(JSON.stringify(state));
 }
 
-function setToast(message: string, tone: "info" | "error" | "success" = "info"): void {
-  if (toastHideHandle !== null) {
-    window.clearTimeout(toastHideHandle);
-  }
-  if (toastHideFinalizeHandle !== null) {
-    window.clearTimeout(toastHideFinalizeHandle);
-  }
-  toastHideHandle = null;
-  toastHideFinalizeHandle = null;
+type InternalToastOptions = {
+  subject?: string;
+  dedupeKey?: string;
+  persistent?: boolean;
+};
 
-  const requestId = ++toastSequence;
-  toastState = { message, tone, hiding: false };
-  render();
-
-  if (!message) {
-    return;
-  }
-
-  toastHideHandle = window.setTimeout(() => {
-    if (toastSequence !== requestId) {
-      return;
-    }
-    toastState = { message, tone, hiding: true };
-    render();
-
-    toastHideFinalizeHandle = window.setTimeout(() => {
-      if (toastSequence !== requestId) {
-        return;
-      }
-      toastState = { message: "", tone, hiding: false };
-      render();
-    }, TOAST_SLIDE_DURATION_MS);
-  }, TOAST_DISPLAY_DURATION_MS);
+function setToast(
+  message: string,
+  tone: "info" | "error" | "success" = "info",
+  options: InternalToastOptions = {},
+): void {
+  const body = message.trim();
+  if (!body) return;
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "toasts");
+  const subject = options.subject
+    ?? (tone === "success" ? "Completed" : tone === "error" ? "Action failed" : "Application status");
+  void runtime.services.toasts.show({
+    tone,
+    subject,
+    body,
+    ...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+    ...(options.persistent ? { persistent: true } : {}),
+    ariaLive: tone === "error" ? "assertive" : "polite",
+  }, { signal: runtime.signal }).then((result) => {
+    if (result.ok) return;
+    runtime.services.telemetry.error(result.error, {
+      capability: "toasts",
+      action: "show",
+      tone,
+    });
+  });
 }
 
 function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void {
@@ -13339,10 +13281,6 @@ function resetState(): void {
   saveState();
   setToast("State reset to starter seed.", "success");
   render();
-}
-
-function buildStatusTag(value: "info" | "error" | "success"): string {
-  return `toast toast--${value}`;
 }
 
 function createNav(mode: FunctionNavigationMode): HTMLElement {
@@ -22469,76 +22407,6 @@ function createContent(): HTMLElement {
   }
 }
 
-function createNetworkStatusBanner(): HTMLElement | null {
-  if (activeContractNetworkSnapshot?.online !== false) {
-    return null;
-  }
-  return createElement("div", (banner) => {
-    banner.className = "network-status-banner";
-    banner.setAttribute("role", "status");
-    banner.setAttribute("aria-live", "polite");
-    banner.textContent = "Offline. Existing information may remain visible, but live data and administrative actions require a connection.";
-  });
-}
-
-function createUpdateStatusBanner(): HTMLElement | null {
-  const snapshot = activeContractUpdateSnapshot;
-  if (!snapshot || snapshot.state === "idle" || contractUpdateDeferred) {
-    return null;
-  }
-  const blockedReason = contractWorkInProgressReason();
-  return createElement("div", (banner) => {
-    banner.className = "update-status-banner";
-    banner.setAttribute("role", "status");
-    banner.setAttribute("aria-live", "polite");
-    banner.append(
-      createElement("span", (message) => {
-        if (snapshot.state === "checking") message.textContent = "Checking for shell updates...";
-        else if (snapshot.state === "downloading") message.textContent = "Preparing a shell update...";
-        else if (snapshot.state === "activating") message.textContent = "Applying the shell update...";
-        else if (snapshot.state === "failed") message.textContent = snapshot.errorMessage || "The shell update check failed.";
-        else {
-          message.textContent = blockedReason
-            ? `A shell update is ready and will remain deferred. ${blockedReason}`
-            : `A shell update is ready${snapshot.availableVersion ? ` (${snapshot.availableVersion})` : ""}.`;
-        }
-      }),
-      createElement("div", (actions) => {
-        actions.className = "update-status-banner__actions";
-        if (snapshot.state === "failed") {
-          actions.append(createElement("button", (button) => {
-            button.type = "button";
-            button.className = "secondary";
-            button.textContent = contractUpdateChecking ? "Checking..." : "Retry";
-            button.disabled = contractUpdateChecking || activeContractNetworkSnapshot?.online === false;
-            button.addEventListener("click", () => void checkContractUpdate());
-          }));
-          return;
-        }
-        if (snapshot.state !== "available" && snapshot.state !== "ready") return;
-        actions.append(
-          createElement("button", (button) => {
-            button.type = "button";
-            button.className = "secondary";
-            button.textContent = "Later";
-            button.disabled = contractUpdateApplying;
-            button.addEventListener("click", () => void deferContractUpdate());
-          }),
-          createElement("button", (button) => {
-            button.type = "button";
-            button.className = "secondary";
-            button.textContent = contractUpdateApplying ? "Applying..." : "Apply update";
-            button.disabled = contractUpdateApplying
-              || Boolean(blockedReason)
-              || (activeContractNetworkSnapshot?.online === false && snapshot.state !== "ready");
-            button.addEventListener("click", () => void prepareAndActivateContractUpdate());
-          }),
-        );
-      }),
-    );
-  });
-}
-
 function createPublishToProdDialog(): HTMLElement | null {
   if (!publishToProdDialog) {
     return null;
@@ -23372,15 +23240,6 @@ function render(): void {
   }
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
   const navMode = getFunctionNavigationMode();
-  const showToast = toastState.message.length > 0;
-  const toast = showToast
-    ? createElement("div", (toastNode) => {
-      toastNode.className = `${buildStatusTag(toastState.tone)} toast${toastState.hiding ? " toast--hiding" : " toast--visible"}`;
-      toastNode.setAttribute("role", "status");
-      toastNode.setAttribute("aria-live", "polite");
-      toastNode.textContent = toastState.message;
-    })
-    : null;
   const touchNavigation = navMode === "touch"
     ? (document.getElementById(TOUCH_NAV_PORTAL_ID) as HTMLElement | null)
     : null;
@@ -23401,13 +23260,7 @@ function render(): void {
     contentContainer.className = "page-content";
   });
   content.className = "page-content";
-  const networkStatusBanner = createNetworkStatusBanner();
-  const updateStatusBanner = createUpdateStatusBanner();
-  content.replaceChildren(
-    ...[networkStatusBanner, updateStatusBanner, createContent()].filter(
-      (element): element is HTMLElement => Boolean(element),
-    ),
-  );
+  content.replaceChildren(createContent());
 
   const topbar = createElement("div", (topbarNode) => {
     topbarNode.className = "app-topbar";
@@ -23427,9 +23280,6 @@ function render(): void {
     shellNode.className = "app-shell";
 
     shellNode.append(topbar, content);
-    if (toast) {
-      shellNode.append(toast);
-    }
 
     if (navMode === "touch") {
       shellNode.classList.add("app-shell--touch");

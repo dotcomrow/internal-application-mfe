@@ -159,6 +159,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           const httpCapability = runtime.capabilities.find((capability) => capability.name === "http");
           const graphqlCapability = runtime.capabilities.find((capability) => capability.name === "graphql");
           const notificationsCapability = runtime.capabilities.find((capability) => capability.name === "notifications");
+          const toastsCapability = runtime.capabilities.find((capability) => capability.name === "toasts");
           const deviceCapability = runtime.capabilities.find((capability) => capability.name === "device");
           const navigationCapability = runtime.capabilities.find((capability) => capability.name === "navigation");
           const networkCapability = runtime.capabilities.find((capability) => capability.name === "network");
@@ -203,6 +204,9 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
                 notificationsCapability && notificationsCapability.available !== false
               ),
               browserNotificationServiceWorkerOwner: "shell",
+              toastsSource: "runtime.services.toasts",
+              toastsAvailable: Boolean(toastsCapability && toastsCapability.available !== false),
+              toastPresentationOwner: "shell",
               deviceSource: "runtime.services.device",
               deviceAvailable: Boolean(deviceCapability && deviceCapability.available !== false),
               navigationSource: "runtime.services.navigation",
