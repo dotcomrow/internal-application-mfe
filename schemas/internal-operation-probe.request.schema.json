@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/internal-operation-probe.request.schema.json",
+  "title": "Internal operation probe request",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "message": { "type": "string", "maxLength": 2048 },
+    "value": { "type": ["string", "number", "boolean", "null"] },
+    "delay_seconds": { "type": "number", "minimum": 0, "maximum": 30 },
+    "submittedAt": { "type": "string", "format": "date-time" }
+  },
+  "required": ["submittedAt"]
+}

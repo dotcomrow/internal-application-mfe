@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/internal-operation-probe.result.schema.json",
+  "title": "Internal operation probe result",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "echo": { "type": "object" },
+    "delay_seconds": { "type": "number", "minimum": 0, "maximum": 30 },
+    "payload": {},
+    "handled_at": { "type": "string", "format": "date-time" },
+    "worker": { "type": "string" }
+  }
+}

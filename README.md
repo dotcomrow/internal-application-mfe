@@ -6,7 +6,7 @@ Internal application micro-frontend package that:
 - requires the shell contract runtime and fails closed when a required capability is unavailable
 - builds to a single browser JS file (`dist/mfe-internal-operations.js`)
 - provides Directus seed data for `cms_modules`
-- demonstrates shell-owned async communication through GraphQL, durable synchronization, and manifest-allowlisted realtime events
+- demonstrates shell-owned async communication through GraphQL, durable synchronization, Kafka-backed operations, and manifest-allowlisted realtime events
 
 ## Quick Start
 
@@ -49,9 +49,11 @@ All manifest capabilities are required. Mounting fails before rendering when any
 - `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification data through `platform-graphql`.
 - `runtime.services.storage` is the only persistence path for preferences and view configuration; there are no `localStorage` reads or dual-writes.
 - `runtime.services.notifications` owns the service worker, browser-push registration, subscription persistence, and keep-alive.
-- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, `sync`, and `realtime` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Real administrative mutations remain outside the queue.
+- `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, `sync`, `operations`, and `realtime` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Real administrative mutations remain outside the queue.
 
 The synchronization manifest allowlist declares three probe operation types. Queue records are scoped to the current app, site, release channel, module, and authenticated subject. They contain no credentials; the shell reacquires credentials at execution time and purges pending work when identity changes.
+
+The PWA Operations function declares three bounded backend probes: echo, delayed echo, and expected failure. The shell owns GraphQL authentication and policy enforcement, persists each request through the transactional outbox, publishes it to Kafka, observes progress and terminal receipts, and exposes exact cancellation and retry actions. Request, result, and progress schemas are packaged with the published MFE.
 
 The PWA Realtime function connects only through `runtime.services.realtime`. Its manifest allowlist permits the `shell` target, `sse` transport, and `internal.realtime.probe` channel; undeclared combinations fail closed. The shell owns the endpoint, lifecycle, payload limit, connection quota, and bounded reconnect policy. The MFE receives parsed event payloads but no transport credentials.
 
@@ -208,7 +210,7 @@ Module registry service endpoint called by workflow:
 
 ## Important Runtime Note
 
-This MFE requires a shell implementing `@dotcomrow/shell-contract` protocol 1.2 or newer. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. Administrative data remains network-only, while cache invalidation uses the shell-owned, identity-scoped cache boundary. There is no legacy mounting surface.
+This MFE requires a shell implementing `@dotcomrow/shell-contract` protocol 1.3 or newer. The shell loads `module.contract.json`, resolves `contractModuleDefinition` from `InternalOperationsMfeBundle`, verifies every required capability, and mounts the returned module instance. Administrative data remains network-only, while cache invalidation uses the shell-owned, identity-scoped cache boundary. There is no legacy mounting surface.
 
 The MFE consumes the shell-owned update lifecycle end to end. It checks on mount, renders checking/downloading/ready/failed/activating states, prepares a waiting worker before activation, supports session deferral, and relies on the shell navigation dirty-state boundary to block activation during administrative work.
 

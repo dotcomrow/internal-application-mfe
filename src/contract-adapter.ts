@@ -166,6 +166,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           const cacheCapability = runtime.capabilities.find((capability) => capability.name === "cache");
           const updatesCapability = runtime.capabilities.find((capability) => capability.name === "updates");
           const syncCapability = runtime.capabilities.find((capability) => capability.name === "sync");
+          const operationsCapability = runtime.capabilities.find((capability) => capability.name === "operations");
           let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
           let authRoleCount = 0;
           let authPermissionCount = 0;
@@ -220,6 +221,10 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               syncSource: "runtime.services.sync",
               syncAvailable: Boolean(syncCapability && syncCapability.available !== false),
               automaticMutationReplay: false,
+              operationsSource: "runtime.services.operations",
+              operationsAvailable: Boolean(operationsCapability && operationsCapability.available !== false),
+              operationsHandler: "platform-test-worker",
+              operationsTransport: "graphql-transactional-outbox-kafka",
             },
           };
         },

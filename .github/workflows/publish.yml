@@ -96,6 +96,7 @@ jobs:
             dist/module.definition.json
             dist/module.contract.json
             dist/module.publish.json
+            dist/schemas/*.json
             dist/openobserve-sourcemaps/metadata.json
             dist/openobserve-sourcemaps/sourcemaps.zip
             directus/cms-module.seed.json
@@ -113,6 +114,7 @@ jobs:
             dist/module.definition.json
             dist/module.contract.json
             dist/module.publish.json
+            dist/schemas/*.json
             directus/cms-module.seed.json
             directus/cms-block-module.props.example.json
 
@@ -206,6 +208,9 @@ jobs:
             "dist/mfe-internal-operations.js"
             "dist/module.contract.json"
             "dist/module.publish.json"
+            "dist/schemas/internal-operation-probe.request.schema.json"
+            "dist/schemas/internal-operation-probe.result.schema.json"
+            "dist/schemas/internal-operation-probe.progress.schema.json"
             "dist/openobserve-sourcemaps/sourcemaps.zip"
             "scripts/notify-catalog-service.mjs"
           )

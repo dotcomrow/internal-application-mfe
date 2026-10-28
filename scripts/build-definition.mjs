@@ -26,6 +26,7 @@ const builtManifest = {
 
 await fs.mkdir("dist", { recursive: true });
 await fs.copyFile("module.definition.json", "dist/module.definition.json");
+await fs.cp("schemas", "dist/schemas", { recursive: true });
 await fs.writeFile(
   "dist/module.contract.json",
   `${JSON.stringify(builtManifest, null, 2)}\n`,

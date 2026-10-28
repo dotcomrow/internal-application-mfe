@@ -34,8 +34,15 @@ if (contractManifest.execution.entry !== "./mfe-internal-operations.js") {
   throw new Error("Contract execution entry must resolve beside the published manifest.");
 }
 
-if (contractManifest.contract.supported.minimum !== "1.2.0") {
-  throw new Error("Contract-native caching requires shell contract 1.2.0 or newer.");
+if (contractManifest.contract.supported.minimum !== "1.3.0") {
+  throw new Error("Contract-native durable operations require shell contract 1.3.0 or newer.");
+}
+if (!contractManifest.$schema.includes("shell-contract-v0.4.0")) {
+  throw new Error("Contract manifest must reference the shell-contract v0.4.0 schema.");
+}
+if (propsDefinition.contract_version !== "1.3.0"
+  || propsDefinition.compatibility?.min_host_contract_version !== "1.3.0") {
+  throw new Error("Compatibility definition must require shell contract protocol 1.3.0.");
 }
 
 const syncCapability = contractManifest.capabilities.find((capability) => capability.name === "sync");
@@ -76,6 +83,57 @@ if (realtimeProbe.target !== "shell"
   || realtimeProbe.channels.length !== 1
   || realtimeProbe.channels[0] !== "internal.realtime.probe") {
   throw new Error("Realtime probe must be restricted to the shell SSE probe channel.");
+}
+
+const operationsCapability = contractManifest.capabilities.find((capability) => capability.name === "operations");
+const operationsConfiguration = operationsCapability?.configuration ?? {};
+if (operationsConfiguration.target !== "platform-graphql"
+  || operationsConfiguration.realtimeTarget !== "platform-graphql"
+  || operationsConfiguration.submitOperationName !== "SubmitPlatformOperation"
+  || operationsConfiguration.getOperationName !== "GetPlatformOperation"
+  || operationsConfiguration.listOperationName !== "ListPlatformOperations"
+  || operationsConfiguration.cancelOperationName !== "CancelPlatformOperation"
+  || operationsConfiguration.retryOperationName !== "RetryPlatformOperation"
+  || operationsConfiguration.streamOperationName !== "StreamPlatformOperation") {
+  throw new Error("Operations capability must use the named platform GraphQL contract operations.");
+}
+const durableOperations = operationsConfiguration.operations ?? [];
+const durableOperationRoutes = new Map(durableOperations.map((operation) => [operation.type, operation]));
+const operationSchemaUris = {
+  requestSchema: "./manifest.json#/definition/io/operation_schemas/request",
+  resultSchema: "./manifest.json#/definition/io/operation_schemas/result",
+  progressSchema: "./manifest.json#/definition/io/operation_schemas/progress",
+};
+for (const [type, operationName] of [
+  ["internal.operation.probe.echo", "echo"],
+  ["internal.operation.probe.delay", "delay"],
+  ["internal.operation.probe.failure", "fail"],
+]) {
+  const operation = durableOperationRoutes.get(type);
+  if (!operation
+    || operation.handler !== "platform-test-worker"
+    || operation.operation !== operationName
+    || operation.idempotencyRequired !== true
+    || operation.offlineEligible !== false
+    || operation.requiresForeground !== false
+    || operation.requiresConfirmation !== false) {
+    throw new Error(`Durable operation ${type} must use the bounded platform test worker route.`);
+  }
+  for (const [schemaKey, expectedUri] of Object.entries(operationSchemaUris)) {
+    if (operation[schemaKey]?.uri !== expectedUri) {
+      throw new Error(`Durable operation ${type} must reference its self-contained published ${schemaKey}.`);
+    }
+  }
+}
+for (const [schemaName, schemaFile] of Object.entries({
+  request: "schemas/internal-operation-probe.request.schema.json",
+  result: "schemas/internal-operation-probe.result.schema.json",
+  progress: "schemas/internal-operation-probe.progress.schema.json",
+})) {
+  const packagedSchema = JSON.parse(await readFile(schemaFile, "utf8"));
+  if (JSON.stringify(packagedSchema) !== JSON.stringify(propsDefinition.io?.operation_schemas?.[schemaName])) {
+    throw new Error(`Published inline ${schemaName} operation schema must match ${schemaFile}.`);
+  }
 }
 
 if (contractManifest.io.propsSchema.uri !== "./module.definition.json#/io/props_schema") {
@@ -124,6 +182,9 @@ for (const forbiddenMarker of [
 if (/\bfetch\s*\(/.test(runtimeSource)) {
   throw new Error("Contract-only runtime source must not issue direct fetch requests.");
 }
+if (!runtimeSource.includes("runtime.services.operations")) {
+  throw new Error("Contract 0.4 runtime must consume durable operations through runtime.services.operations.");
+}
 
 const requiredCapabilities = new Set(
   contractManifest.capabilities
@@ -141,6 +202,7 @@ for (const capability of [
   "navigation",
   "network",
   "sync",
+  "operations",
   "realtime",
   "notifications",
   "telemetry",

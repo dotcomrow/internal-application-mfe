@@ -44,5 +44,6 @@ jobs:
             dist/mfe-internal-operations.js.map
             dist/module.definition.json
             dist/module.contract.json
+            dist/schemas/*.json
             directus/cms-module.seed.json
             directus/cms-block-module.props.example.json

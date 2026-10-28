@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.2.0",
+  "contract_version": "1.3.0",
   "module_key": "mfe-internal-operations",
   "provider": "mfe",
   "component_type": "mfe.internal.operations",
@@ -576,6 +576,50 @@
         "platformManagement"
       ]
     },
+    "operation_schemas": {
+      "request": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/internal-operation-probe.request.schema.json",
+        "title": "Internal operation probe request",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message": { "type": "string", "maxLength": 2048 },
+          "value": { "type": ["string", "number", "boolean", "null"] },
+          "delay_seconds": { "type": "number", "minimum": 0, "maximum": 30 },
+          "submittedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["submittedAt"]
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/internal-operation-probe.result.schema.json",
+        "title": "Internal operation probe result",
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "echo": { "type": "object" },
+          "delay_seconds": { "type": "number", "minimum": 0, "maximum": 30 },
+          "payload": {},
+          "handled_at": { "type": "string", "format": "date-time" },
+          "worker": { "type": "string" }
+        }
+      },
+      "progress": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/internal-operation-probe.progress.schema.json",
+        "title": "Internal operation probe progress",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sequence": { "type": "integer", "minimum": 0 },
+          "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+          "message": { "type": "string", "maxLength": 2048 },
+          "updated_at": { "type": "string", "format": "date-time" }
+        },
+        "required": ["sequence", "updated_at"]
+      }
+    },
     "events_out": [],
     "commands_in": []
   },
@@ -631,7 +675,7 @@
     "supports_suspend": false
   },
   "compatibility": {
-    "min_host_contract_version": "1.2.0",
+    "min_host_contract_version": "1.3.0",
     "breaking_change_policy": "semver-major"
   }
 }

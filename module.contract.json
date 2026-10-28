@@ -1,11 +1,11 @@
 {
-  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.3.0/packages/shell-contract/schemas/module-manifest.schema.json",
+  "$schema": "https://raw.githubusercontent.com/dotcomrow/cloudflare-shell-template-app/shell-contract-v0.4.0/packages/shell-contract/schemas/module-manifest.schema.json",
   "kind": "suncoast.module",
   "manifestVersion": "1.0",
   "contract": {
     "name": "@dotcomrow/shell-contract",
     "supported": {
-      "minimum": "1.2.0",
+      "minimum": "1.3.0",
       "maximumExclusive": "2.0.0"
     }
   },
@@ -155,6 +155,96 @@
         "maxPayloadBytes": 262144,
         "maxResultBytes": 65536,
         "purgePendingOnIdentityChange": true
+      }
+    },
+    {
+      "name": "operations",
+      "level": "required",
+      "reason": "Exercises manifest-authorized durable operations through the shell-owned GraphQL, transactional outbox, Kafka, worker, and response-writer path.",
+      "configuration": {
+        "target": "platform-graphql",
+        "realtimeTarget": "platform-graphql",
+        "submitOperationName": "SubmitPlatformOperation",
+        "getOperationName": "GetPlatformOperation",
+        "listOperationName": "ListPlatformOperations",
+        "cancelOperationName": "CancelPlatformOperation",
+        "retryOperationName": "RetryPlatformOperation",
+        "streamOperationName": "StreamPlatformOperation",
+        "operations": [
+          {
+            "type": "internal.operation.probe.echo",
+            "version": "1.0.0",
+            "description": "Echoes a bounded payload to prove successful durable operation delivery.",
+            "handler": "platform-test-worker",
+            "operation": "echo",
+            "requestSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/request" },
+            "resultSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/result" },
+            "progressSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/progress" },
+            "safety": "idempotent-write",
+            "idempotencyRequired": true,
+            "offlineEligible": false,
+            "cancelable": false,
+            "defaultPriority": "normal",
+            "allowedPriorities": ["normal", "low"],
+            "maxPayloadBytes": 65536,
+            "maxResultBytes": 262144,
+            "defaultTimeoutSeconds": 60,
+            "maxQueueSeconds": 300,
+            "maxAttempts": 3,
+            "requiresForeground": false,
+            "requiresConfirmation": false
+          },
+          {
+            "type": "internal.operation.probe.delay",
+            "version": "1.0.0",
+            "description": "Runs a bounded delayed echo to exercise progress and cancellation.",
+            "handler": "platform-test-worker",
+            "operation": "delay",
+            "requestSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/request" },
+            "resultSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/result" },
+            "progressSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/progress" },
+            "safety": "idempotent-write",
+            "idempotencyRequired": true,
+            "offlineEligible": false,
+            "cancelable": true,
+            "defaultPriority": "normal",
+            "allowedPriorities": ["normal", "low"],
+            "maxPayloadBytes": 65536,
+            "maxResultBytes": 262144,
+            "defaultTimeoutSeconds": 60,
+            "maxQueueSeconds": 300,
+            "maxAttempts": 3,
+            "requiresForeground": false,
+            "requiresConfirmation": false
+          },
+          {
+            "type": "internal.operation.probe.failure",
+            "version": "1.0.0",
+            "description": "Produces an expected retryable failure to exercise error and retry receipts.",
+            "handler": "platform-test-worker",
+            "operation": "fail",
+            "requestSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/request" },
+            "resultSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/result" },
+            "progressSchema": { "uri": "./manifest.json#/definition/io/operation_schemas/progress" },
+            "safety": "idempotent-write",
+            "idempotencyRequired": true,
+            "offlineEligible": false,
+            "cancelable": false,
+            "defaultPriority": "normal",
+            "allowedPriorities": ["normal", "low"],
+            "maxPayloadBytes": 65536,
+            "maxResultBytes": 262144,
+            "defaultTimeoutSeconds": 60,
+            "maxQueueSeconds": 300,
+            "maxAttempts": 2,
+            "requiresForeground": false,
+            "requiresConfirmation": false
+          }
+        ],
+        "maxOutstandingOperations": 25,
+        "maxPayloadBytes": 65536,
+        "maxResultBytes": 262144,
+        "pollFallbackMs": 1000
       }
     },
     {
