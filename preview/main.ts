@@ -69,6 +69,8 @@ type PlatformNotificationTemplatesPanel = "list" | "editor";
 type PlatformDeploymentsPanel = "apps" | "workspace" | "activity";
 type GitHubSourceAuthMode = "token" | "github_app";
 type UserPreferenceSortOrder = "newest_first" | "oldest_first";
+type UserNotificationDeviceTarget = "" | "favorite_device" | "all_devices";
+type ResolvedNotificationDeviceTarget = "current_device" | Exclude<UserNotificationDeviceTarget, "">;
 
 type PlatformDeploySecretsInput = {
   tfe_token: string;
@@ -110,6 +112,7 @@ type UserPreferences = {
   notifications: {
     primaryProviderKey: PlatformNotificationPreferenceProviderKey;
     fallbackProviderKey: PlatformNotificationPreferenceProviderKey | "";
+    browserPushDeviceTarget: UserNotificationDeviceTarget;
   };
   sorting: {
     searchResultsDateOrder: UserPreferenceSortOrder;
@@ -123,6 +126,7 @@ type ResolvedNotificationPreferences = {
   provider_order: PlatformNotificationPreferenceProviderKey[];
   channel_order: PlatformNotificationChannel[];
   fallback_channels: PlatformNotificationFallbackChannel[];
+  browser_push_device_target: ResolvedNotificationDeviceTarget;
 };
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -1284,6 +1288,7 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   notifications: {
     primaryProviderKey: "web-push:browser_push",
     fallbackProviderKey: "smtp:default",
+    browserPushDeviceTarget: "",
   },
   sorting: {
     searchResultsDateOrder: "newest_first",
@@ -2230,6 +2235,24 @@ function isUserPreferenceSortOrder(value: unknown): value is UserPreferenceSortO
   return value === "newest_first" || value === "oldest_first";
 }
 
+function isUserNotificationDeviceTarget(value: unknown): value is UserNotificationDeviceTarget {
+  return value === "" || value === "favorite_device" || value === "all_devices";
+}
+
+function resolveUserNotificationDeviceTarget(value: UserNotificationDeviceTarget): ResolvedNotificationDeviceTarget {
+  return value || "current_device";
+}
+
+function getUserNotificationDeviceTargetLabel(value: UserNotificationDeviceTarget): string {
+  if (value === "favorite_device") {
+    return "Favorite device";
+  }
+  if (value === "all_devices") {
+    return "All devices";
+  }
+  return "Current device";
+}
+
 function isNotificationFallbackChannel(value: unknown): value is PlatformNotificationFallbackChannel {
   return value === "email" || value === "sms";
 }
@@ -2264,10 +2287,16 @@ function normalizeUserPreferences(source: unknown): UserPreferences {
   const fallbackProviderKey = rawFallbackProviderKey && isNotificationPreferenceProviderKey(rawFallbackProviderKey)
     ? rawFallbackProviderKey
     : DEFAULT_USER_PREFERENCES.notifications.fallbackProviderKey;
+  const rawBrowserPushDeviceTarget = asString(
+    notifications.browserPushDeviceTarget ?? notifications.browser_push_device_target,
+  ).toLowerCase();
   return {
     notifications: {
       primaryProviderKey,
       fallbackProviderKey: fallbackProviderKey === primaryProviderKey ? "" : fallbackProviderKey,
+      browserPushDeviceTarget: isUserNotificationDeviceTarget(rawBrowserPushDeviceTarget)
+        ? rawBrowserPushDeviceTarget
+        : DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget,
     },
     sorting: {
       searchResultsDateOrder: isUserPreferenceSortOrder(
@@ -7946,6 +7975,9 @@ function resolveNotificationPreferences(): ResolvedNotificationPreferences {
     provider_order: providerOrder.length > 0 ? providerOrder : [primaryProvider.key],
     channel_order: effectiveChannelOrder,
     fallback_channels: fallbackChannels,
+    browser_push_device_target: resolveUserNotificationDeviceTarget(
+      userPreferences.notifications.browserPushDeviceTarget,
+    ),
   };
 }
 
@@ -11575,6 +11607,7 @@ function createPlatformNotificationTestRecipient(
       channels: ["browser_push"],
       data: {
         user_email: address,
+        browser_push_device_target: "favorite_device",
         notification_test_target_type: targetType,
       },
     };
@@ -17715,6 +17748,7 @@ function saveUserPreferencesFromForm(form: HTMLFormElement): void {
   const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
   const primaryRaw = getValue(form, "notification_primary_provider").toLowerCase();
   const fallbackRaw = getValue(form, "notification_fallback_provider").toLowerCase();
+  const browserPushDeviceTargetRaw = getValue(form, "notification_browser_push_device_target").toLowerCase();
   const sortRaw = getValue(form, "search_results_date_order");
   const primaryProvider = isNotificationPreferenceProviderKey(primaryRaw)
     ? getNotificationPreferenceProviderByKey(primaryRaw, providers)
@@ -17730,6 +17764,9 @@ function saveUserPreferencesFromForm(form: HTMLFormElement): void {
     notifications: {
       primaryProviderKey,
       fallbackProviderKey,
+      browserPushDeviceTarget: isUserNotificationDeviceTarget(browserPushDeviceTargetRaw)
+        ? browserPushDeviceTargetRaw
+        : DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget,
     },
     sorting: {
       searchResultsDateOrder: isUserPreferenceSortOrder(sortRaw)
@@ -18692,6 +18729,27 @@ function createPreferencesPage(): HTMLElement {
             card.className = "metric-card preferences-summary__card";
             card.append(
               createElement("h3", (heading) => {
+                heading.textContent = "Browser push devices";
+              }),
+              createElement("p", (value) => {
+                value.textContent = getUserNotificationDeviceTargetLabel(
+                  userPreferences.notifications.browserPushDeviceTarget,
+                );
+              }),
+              createElement("p", (detail) => {
+                detail.className = "section-muted";
+                detail.textContent = userPreferences.notifications.browserPushDeviceTarget === "all_devices"
+                  ? "Each notification is sent to every active registered device"
+                  : userPreferences.notifications.browserPushDeviceTarget === "favorite_device"
+                    ? "Notifications are routed to the selected favorite device"
+                    : "Notifications are routed to the device making the request";
+              }),
+            );
+          }),
+          createElement("article", (card) => {
+            card.className = "metric-card preferences-summary__card";
+            card.append(
+              createElement("h3", (heading) => {
                 heading.textContent = "Date sorting";
               }),
               createElement("p", (value) => {
@@ -18718,7 +18776,7 @@ function createPreferencesPage(): HTMLElement {
               }),
               createElement("p", (copy) => {
                 copy.className = "section-muted";
-                copy.textContent = "The favorite device receives browser notifications for this account. Without a favorite, notifications use the registered browser that made the request, then fall back to another active device.";
+                copy.textContent = "Choose a favorite here, then select current, favorite, or all devices in Notifications below. The default current-device option follows the registered browser making the request.";
               }),
             );
           }),
@@ -18835,6 +18893,31 @@ function createPreferencesPage(): HTMLElement {
                       }
                       appendFallbackOptions(target.value, select.value);
                     });
+                  }),
+                );
+              }),
+              createElement("label", (label) => {
+                label.textContent = "Browser push devices";
+                label.append(
+                  createElement("select", (select) => {
+                    select.name = "notification_browser_push_device_target";
+                    for (const optionDefinition of [
+                      { value: "", label: "Current device (default)" },
+                      { value: "favorite_device", label: "Favorite device" },
+                      { value: "all_devices", label: "ALL devices" },
+                    ] as const) {
+                      select.append(
+                        createElement("option", (option) => {
+                          option.value = optionDefinition.value;
+                          option.selected = optionDefinition.value === userPreferences.notifications.browserPushDeviceTarget;
+                          option.textContent = optionDefinition.label;
+                        }),
+                      );
+                    }
+                  }),
+                  createElement("span", (help) => {
+                    help.className = "section-muted";
+                    help.textContent = "ALL sends each browser notification to every active registered device for the user.";
                   }),
                 );
               }),
