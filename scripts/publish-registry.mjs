@@ -88,6 +88,9 @@ async function main() {
   const publishedAt = toIsoNow();
   const bundleSha256 = sha256Hex(bundleBytes);
 
+  // The registry owns the absolute bundle_url because it is only known after
+  // the upload is assigned its public asset location. The portable manifest
+  // resolves the same asset through bundle.file_name and the contract entry.
   const publishManifest = {
     module_key: moduleKey,
     module_version: moduleVersion,
@@ -98,7 +101,6 @@ async function main() {
       tag: releaseTag || null,
       sha: releaseSha || null,
     },
-    bundle_url: publishedBundleUrl,
     bundle: {
       file_name: publishedBundleFileName,
       sha256: bundleSha256,
