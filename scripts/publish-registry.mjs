@@ -27,8 +27,10 @@ function sha256Hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-const bundleFileName = "mfe-internal-operations.js";
-const bundlePath = `dist/${bundleFileName}`;
+const sourceBundleFileName = "mfe-internal-operations.js";
+const sourceBundlePath = `dist/${sourceBundleFileName}`;
+const publishedBundleFileName = "bundle.js";
+const publishedBundleUrl = `./${publishedBundleFileName}`;
 
 function resolveModuleVersion() {
   const explicitVersion = asString(
@@ -62,7 +64,7 @@ async function main() {
   const moduleSeed = JSON.parse(await fs.readFile("directus/cms-module.seed.json", "utf8"));
   const moduleDefinition = JSON.parse(await fs.readFile("module.definition.json", "utf8"));
   const contractManifest = JSON.parse(await fs.readFile("dist/module.contract.json", "utf8"));
-  const bundleBytes = await fs.readFile(bundlePath);
+  const bundleBytes = await fs.readFile(sourceBundlePath);
 
   const moduleKey = ensureRequired(
     moduleSeed.module_key || moduleDefinition.module_key,
@@ -74,6 +76,10 @@ async function main() {
     identity: {
       ...contractManifest.identity,
       version: moduleVersion,
+    },
+    execution: {
+      ...contractManifest.execution,
+      entry: publishedBundleUrl,
     },
   };
 
@@ -92,8 +98,9 @@ async function main() {
       tag: releaseTag || null,
       sha: releaseSha || null,
     },
+    bundle_url: publishedBundleUrl,
     bundle: {
-      file_name: bundleFileName,
+      file_name: publishedBundleFileName,
       sha256: bundleSha256,
       size_bytes: bundleBytes.byteLength,
     },

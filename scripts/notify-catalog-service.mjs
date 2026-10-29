@@ -221,6 +221,21 @@ async function main() {
     manifest?.bundle?.file_name,
     bundlePath.split(/[\\/]/u).pop() || "mfe-internal-operations.js",
   );
+  const publishedBundleUrl = ensureRequired(
+    manifest.bundle_url,
+    "module.publish.bundle_url",
+  );
+  const contractEntry = ensureRequired(
+    manifest?.contract_manifest?.execution?.entry,
+    "module.publish.contract_manifest.execution.entry",
+  );
+  if (bundleFileName !== "bundle.js"
+    || publishedBundleUrl !== `./${bundleFileName}`
+    || contractEntry !== publishedBundleUrl) {
+    throw new Error(
+      "Published bundle filename, bundle URL, and contract execution entry must all resolve to ./bundle.js.",
+    );
+  }
 
   const payload = {
     module_key: moduleKey,
