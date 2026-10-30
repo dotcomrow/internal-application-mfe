@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/platform-operation.progress.schema.json",
+  "title": "Platform operation progress",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sequence", "updated_at"],
+  "properties": {
+    "sequence": { "type": "integer", "minimum": 0 },
+    "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+    "phase": { "type": "string" },
+    "current": { "type": "number" },
+    "total": { "type": "number", "minimum": 0 },
+    "unit": { "type": "string" },
+    "message": { "type": "string" },
+    "payload": {},
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

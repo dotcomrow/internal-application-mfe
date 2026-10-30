@@ -34,15 +34,15 @@ if (contractManifest.execution.entry !== "./mfe-internal-operations.js") {
   throw new Error("Contract execution entry must resolve beside the published manifest.");
 }
 
-if (contractManifest.contract.supported.minimum !== "1.4.0") {
-  throw new Error("Shell-owned toast integration requires shell contract 1.4.0 or newer.");
+if (contractManifest.contract.supported.minimum !== "1.5.0") {
+  throw new Error("Resource-aware watched operations require shell contract protocol 1.5.0 or newer.");
 }
-if (!contractManifest.$schema.includes("shell-contract-v0.5.0")) {
-  throw new Error("Contract manifest must reference the shell-contract v0.5.0 schema.");
+if (!contractManifest.$schema.includes("shell-contract-v0.6.0")) {
+  throw new Error("Contract manifest must reference the shell-contract v0.6.0 schema.");
 }
-if (propsDefinition.contract_version !== "1.4.0"
-  || propsDefinition.compatibility?.min_host_contract_version !== "1.4.0") {
-  throw new Error("Compatibility definition must require shell contract protocol 1.4.0.");
+if (propsDefinition.contract_version !== "1.5.0"
+  || propsDefinition.compatibility?.min_host_contract_version !== "1.5.0") {
+  throw new Error("Compatibility definition must require shell contract protocol 1.5.0.");
 }
 
 const syncCapability = contractManifest.capabilities.find((capability) => capability.name === "sync");
@@ -94,7 +94,9 @@ if (operationsConfiguration.target !== "platform-graphql"
   || operationsConfiguration.listOperationName !== "ListPlatformOperations"
   || operationsConfiguration.cancelOperationName !== "CancelPlatformOperation"
   || operationsConfiguration.retryOperationName !== "RetryPlatformOperation"
-  || operationsConfiguration.streamOperationName !== "StreamPlatformOperation") {
+  || operationsConfiguration.streamOperationName !== "StreamPlatformOperation"
+  || operationsConfiguration.watchOperationsName !== "WatchPlatformOperations"
+  || operationsConfiguration.maxWatchItems !== 100) {
   throw new Error("Operations capability must use the named platform GraphQL contract operations.");
 }
 const durableOperations = operationsConfiguration.operations ?? [];
@@ -123,6 +125,44 @@ for (const [type, operationName] of [
     if (operation[schemaKey]?.uri !== expectedUri) {
       throw new Error(`Durable operation ${type} must reference its self-contained published ${schemaKey}.`);
     }
+  }
+}
+for (const [type, operationName, safety, requiresConfirmation, requestSchemaKey, resultSchemaKey] of [
+  ["internal.platform.app-deployment.queue", "platform.app.deploy", "idempotent-write", false, "platform_app_request", "platform_app_result"],
+  ["internal.platform.app-destroy.queue", "platform.app.destroy", "destructive", true, "platform_app_request", "platform_app_result"],
+  ["internal.platform.notification.queue", "platform.notification.queue", "idempotent-write", false, "platform_notification_request", "platform_notification_result"],
+  ["internal.platform.runtime-canary.run", "platform.runtime-canary.run", "idempotent-write", false, "runtime_canary_request", "runtime_canary_result"],
+]) {
+  const operation = durableOperationRoutes.get(type);
+  if (!operation
+    || operation.handler !== "platform-operation-worker"
+    || operation.operation !== operationName
+    || operation.safety !== safety
+    || operation.idempotencyRequired !== true
+    || operation.offlineEligible !== false
+    || operation.requiresConfirmation !== requiresConfirmation
+    || operation.resultRetentionSeconds !== 604800
+    || operation.resourceKinds?.length !== 1) {
+    throw new Error(`Durable platform operation ${type} must use the resource-bound platform operation worker route.`);
+  }
+  if (operation.requestSchema?.uri !== `./manifest.json#/definition/io/operation_schemas/${requestSchemaKey}`
+    || operation.resultSchema?.uri !== `./manifest.json#/definition/io/operation_schemas/${resultSchemaKey}`
+    || operation.progressSchema?.uri !== "./manifest.json#/definition/io/operation_schemas/platform_progress") {
+    throw new Error(`Durable platform operation ${type} must reference its route-specific published schemas.`);
+  }
+}
+for (const [schemaFile, schemaKey] of [
+  ["platform-app-operation.request.schema.json", "platform_app_request"],
+  ["platform-app-operation.result.schema.json", "platform_app_result"],
+  ["platform-notification-operation.request.schema.json", "platform_notification_request"],
+  ["platform-notification-operation.result.schema.json", "platform_notification_result"],
+  ["runtime-canary-operation.request.schema.json", "runtime_canary_request"],
+  ["runtime-canary-operation.result.schema.json", "runtime_canary_result"],
+  ["platform-operation.progress.schema.json", "platform_progress"],
+]) {
+  const packagedSchema = JSON.parse(await readFile(`schemas/${schemaFile}`, "utf8"));
+  if (JSON.stringify(packagedSchema) !== JSON.stringify(propsDefinition.io?.operation_schemas?.[schemaKey])) {
+    throw new Error(`Published inline ${schemaKey} operation schema must match schemas/${schemaFile}.`);
   }
 }
 for (const [schemaName, schemaFile] of Object.entries({

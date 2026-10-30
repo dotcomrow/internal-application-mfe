@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/runtime-canary-operation.result.schema.json",
+  "title": "Runtime canary run result",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["run", "steps"],
+  "properties": {
+    "request_id": { "type": "string" },
+    "run": { "type": "object", "additionalProperties": true },
+    "steps": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+    "result": { "type": "object", "additionalProperties": true }
+  }
+}

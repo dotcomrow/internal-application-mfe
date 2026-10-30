@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/platform-app-operation.request.schema.json",
+  "title": "Platform app deployment command",
+  "description": "Queues a deploy, redeploy, update, delete, or destroy command for one Directus-managed platform app.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app_id", "operation_type"],
+  "properties": {
+    "app_id": { "type": "string", "minLength": 1, "description": "Authoritative platform_apps record identifier." },
+    "app_key": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "realm": { "type": "string", "enum": ["internal", "external"] },
+    "operation_type": { "type": "string", "enum": ["create", "update", "redeploy", "delete", "destroy"] },
+    "notification_context": {
+      "type": ["object", "null"],
+      "description": "Token-free routing context used by the deployment service for terminal notifications.",
+      "additionalProperties": true
+    }
+  }
+}

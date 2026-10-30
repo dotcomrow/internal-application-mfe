@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/platform-notification-operation.request.schema.json",
+  "title": "Platform notification queue command",
+  "description": "Validates and queues a notification request for the platform notification Kafka pipeline.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["event_key", "source", "channels", "recipients", "idempotency_key", "correlation_id"],
+  "properties": {
+    "event_key": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "minLength": 1 },
+    "severity": { "type": "string" },
+    "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+    "organization_id": { "type": ["string", "null"] },
+    "app_id": { "type": ["string", "null"] },
+    "notification_key": { "type": "string" },
+    "provider_key": { "type": "string" },
+    "channels": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+    "recipients": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": true } },
+    "parameters": { "type": "object", "additionalProperties": true },
+    "data": { "type": "object", "additionalProperties": true },
+    "metadata": { "type": "object", "additionalProperties": true },
+    "idempotency_key": { "type": "string", "minLength": 1 },
+    "correlation_id": { "type": "string", "minLength": 1 }
+  }
+}

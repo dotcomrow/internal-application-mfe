@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/platform-notification-operation.result.schema.json",
+  "title": "Platform notification queue result",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["ok", "status"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "notification_request_id": { "type": ["string", "null"] },
+    "status": { "type": "string" },
+    "duplicate": { "type": "boolean" },
+    "correlation_id": { "type": "string" },
+    "queue_topic": { "type": "string" }
+  }
+}

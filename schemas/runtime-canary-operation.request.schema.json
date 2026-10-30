@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/runtime-canary-operation.request.schema.json",
+  "title": "Runtime canary run command",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["definition_key", "source", "request_id"],
+  "properties": {
+    "definition_key": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "enum": ["manual", "schedule", "flink"] },
+    "request_id": { "type": "string", "minLength": 1 }
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.4.0",
+  "contract_version": "1.5.0",
   "module_key": "mfe-internal-operations",
   "provider": "mfe",
   "component_type": "mfe.internal.operations",
@@ -78,7 +78,6 @@
       "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
       "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
       "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
-      "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
       "notificationFallbackChannels": []
     }
   },
@@ -466,7 +465,6 @@
             "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
             "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
             "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
-            "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
             "notificationFallbackChannels": []
           },
           "properties": {
@@ -536,11 +534,6 @@
               "type": "string",
               "title": "Browser Push Subscription Stats Action",
               "default": "gravitee_platform_notification_api_getbrowsersubscriptionstats"
-            },
-            "notificationQueueActionName": {
-              "type": "string",
-              "title": "Notification Queue Action",
-              "default": "gravitee_platform_notification_api_queuenotification"
             },
             "notificationFallbackChannels": {
               "type": "array",
@@ -618,6 +611,131 @@
           "updated_at": { "type": "string", "format": "date-time" }
         },
         "required": ["sequence", "updated_at"]
+      },
+      "platform_app_request": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/platform-app-operation.request.schema.json",
+        "title": "Platform app deployment command",
+        "description": "Queues a deploy, redeploy, update, delete, or destroy command for one Directus-managed platform app.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["app_id", "operation_type"],
+        "properties": {
+          "app_id": { "type": "string", "minLength": 1, "description": "Authoritative platform_apps record identifier." },
+          "app_key": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "realm": { "type": "string", "enum": ["internal", "external"] },
+          "operation_type": { "type": "string", "enum": ["create", "update", "redeploy", "delete", "destroy"] },
+          "notification_context": { "type": ["object", "null"], "description": "Token-free routing context used by the deployment service for terminal notifications.", "additionalProperties": true }
+        }
+      },
+      "platform_app_result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/platform-app-operation.result.schema.json",
+        "title": "Platform app deployment queue result",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "app_id", "operation_id"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "app_id": { "type": "string" },
+          "operation_id": { "type": "string", "description": "Downstream platform_app_operations identifier." },
+          "job_name": { "type": ["string", "null"] },
+          "operation_type": { "type": "string", "enum": ["create", "update", "redeploy", "delete", "destroy"] },
+          "requested_operation_type": { "type": "string", "enum": ["create", "update", "redeploy", "delete", "destroy"] },
+          "status": { "type": "string" },
+          "active": { "type": "boolean" },
+          "duplicate": { "type": "boolean" },
+          "idempotent": { "type": "boolean" },
+          "message": { "type": "string" }
+        }
+      },
+      "platform_notification_request": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/platform-notification-operation.request.schema.json",
+        "title": "Platform notification queue command",
+        "description": "Validates and queues a notification request for the platform notification Kafka pipeline.",
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["event_key", "source", "channels", "recipients", "idempotency_key", "correlation_id"],
+        "properties": {
+          "event_key": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1 },
+          "severity": { "type": "string" },
+          "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+          "organization_id": { "type": ["string", "null"] },
+          "app_id": { "type": ["string", "null"] },
+          "notification_key": { "type": "string" },
+          "provider_key": { "type": "string" },
+          "channels": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+          "recipients": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": true } },
+          "parameters": { "type": "object", "additionalProperties": true },
+          "data": { "type": "object", "additionalProperties": true },
+          "metadata": { "type": "object", "additionalProperties": true },
+          "idempotency_key": { "type": "string", "minLength": 1 },
+          "correlation_id": { "type": "string", "minLength": 1 }
+        }
+      },
+      "platform_notification_result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/platform-notification-operation.result.schema.json",
+        "title": "Platform notification queue result",
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["ok", "status"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "notification_request_id": { "type": ["string", "null"] },
+          "status": { "type": "string" },
+          "duplicate": { "type": "boolean" },
+          "correlation_id": { "type": "string" },
+          "queue_topic": { "type": "string" }
+        }
+      },
+      "runtime_canary_request": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/runtime-canary-operation.request.schema.json",
+        "title": "Runtime canary run command",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["definition_key", "source", "request_id"],
+        "properties": {
+          "definition_key": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "enum": ["manual", "schedule", "flink"] },
+          "request_id": { "type": "string", "minLength": 1 }
+        }
+      },
+      "runtime_canary_result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/runtime-canary-operation.result.schema.json",
+        "title": "Runtime canary run result",
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["run", "steps"],
+        "properties": {
+          "request_id": { "type": "string" },
+          "run": { "type": "object", "additionalProperties": true },
+          "steps": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+          "result": { "type": "object", "additionalProperties": true }
+        }
+      },
+      "platform_progress": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/platform-operation.progress.schema.json",
+        "title": "Platform operation progress",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sequence", "updated_at"],
+        "properties": {
+          "sequence": { "type": "integer", "minimum": 0 },
+          "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+          "phase": { "type": "string" },
+          "current": { "type": "number" },
+          "total": { "type": "number", "minimum": 0 },
+          "unit": { "type": "string" },
+          "message": { "type": "string" },
+          "payload": {},
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
       }
     },
     "events_out": [],
@@ -676,7 +794,7 @@
     "supports_suspend": false
   },
   "compatibility": {
-    "min_host_contract_version": "1.4.0",
+    "min_host_contract_version": "1.5.0",
     "breaking_change_policy": "semver-major"
   }
 }

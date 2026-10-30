@@ -51,14 +51,21 @@ if (manifest.metadata?.migrationMode !== "contract-only") {
   throw new Error("Built manifest is not contract-only.");
 }
 
-if (!manifest.$schema.includes("shell-contract-v0.5.0")) {
-  throw new Error("Built manifest must reference the shell-contract v0.5.0 schema.");
+if (!manifest.$schema.includes("shell-contract-v0.6.0")) {
+  throw new Error("Built manifest must reference the shell-contract v0.6.0 schema.");
 }
 
 for (const schemaFile of [
   "internal-operation-probe.request.schema.json",
   "internal-operation-probe.result.schema.json",
   "internal-operation-probe.progress.schema.json",
+  "platform-app-operation.request.schema.json",
+  "platform-app-operation.result.schema.json",
+  "platform-notification-operation.request.schema.json",
+  "platform-notification-operation.result.schema.json",
+  "runtime-canary-operation.request.schema.json",
+  "runtime-canary-operation.result.schema.json",
+  "platform-operation.progress.schema.json",
 ]) {
   JSON.parse(await readFile(`dist/schemas/${schemaFile}`, "utf8"));
 }

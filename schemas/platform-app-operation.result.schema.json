@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/platform-app-operation.result.schema.json",
+  "title": "Platform app deployment queue result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "app_id", "operation_id"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "app_id": { "type": "string" },
+    "operation_id": { "type": "string", "description": "Downstream platform_app_operations identifier." },
+    "job_name": { "type": ["string", "null"] },
+    "operation_type": { "type": "string", "enum": ["create", "update", "redeploy", "delete", "destroy"] },
+    "requested_operation_type": { "type": "string", "enum": ["create", "update", "redeploy", "delete", "destroy"] },
+    "status": { "type": "string" },
+    "active": { "type": "boolean" },
+    "duplicate": { "type": "boolean" },
+    "idempotent": { "type": "boolean" },
+    "message": { "type": "string" }
+  }
+}

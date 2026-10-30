@@ -392,7 +392,6 @@
           "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
           "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
           "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
-          "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
           "notificationFallbackChannels": []
         },
         "properties": {
@@ -462,11 +461,6 @@
             "type": "string",
             "title": "Browser Push Subscription Stats Action",
             "default": "gravitee_platform_notification_api_getbrowsersubscriptionstats"
-          },
-          "notificationQueueActionName": {
-            "type": "string",
-            "title": "Notification Queue Action",
-            "default": "gravitee_platform_notification_api_queuenotification"
           },
           "notificationFallbackChannels": {
             "type": "array",
@@ -578,7 +572,6 @@
       "notificationBrowserSubscriptionSearchActionName": "gravitee_platform_notification_api_searchbrowsersubscriptions",
       "notificationBrowserSubscriptionBrowseActionName": "gravitee_platform_notification_api_browsebrowsersubscriptions",
       "notificationBrowserSubscriptionStatsActionName": "gravitee_platform_notification_api_getbrowsersubscriptionstats",
-      "notificationQueueActionName": "gravitee_platform_notification_api_queuenotification",
       "notificationFallbackChannels": []
     }
   }

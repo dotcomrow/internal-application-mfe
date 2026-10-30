@@ -742,7 +742,6 @@ interface PlatformManagementConfig {
   notificationBrowserSubscriptionSearchActionName: string;
   notificationBrowserSubscriptionBrowseActionName: string;
   notificationBrowserSubscriptionStatsActionName: string;
-  notificationQueueActionName: string;
   notificationFallbackChannels: PlatformNotificationFallbackChannel[];
 }
 
@@ -1229,8 +1228,6 @@ const PLATFORM_DIRECTUS_ACTIONS = {
   deleteNotificationTemplateAsset: "gravitee_directus_api_deletesingleitemsplatformnotificationtemplateassets",
 } as const;
 const PLATFORM_DEPLOY_ACTIONS = {
-  queueDeploy: "gravitee_platform_deploy_api_queuedeploy",
-  queueDestroy: "gravitee_platform_deploy_api_queuedestroy",
   loadSecrets: "gravitee_platform_deploy_api_getplatformdeploysecrets",
   saveSecrets: "gravitee_platform_deploy_api_saveplatformdeploysecrets",
 } as const;
@@ -1239,7 +1236,6 @@ const PLATFORM_NOTIFICATION_ACTIONS = {
   browseBrowserSubscriptions: "gravitee_platform_notification_api_browsebrowsersubscriptions",
   getBrowserSubscriptionStats: "gravitee_platform_notification_api_getbrowsersubscriptionstats",
   setPreferredBrowserSubscription: "gravitee_platform_notification_api_setpreferredbrowsersubscription",
-  queueNotification: "gravitee_platform_notification_api_queuenotification",
 } as const;
 const PLATFORM_NOTIFICATION_BROWSER_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
 const PLATFORM_NOTIFICATION_EMAIL_TEST_TEMPLATE_KEY = "platform.notification.test.email";
@@ -1340,7 +1336,6 @@ const DEFAULT_PLATFORM_MANAGEMENT_CONFIG: PlatformManagementConfig = {
   notificationBrowserSubscriptionSearchActionName: PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
   notificationBrowserSubscriptionBrowseActionName: PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
   notificationBrowserSubscriptionStatsActionName: PLATFORM_NOTIFICATION_ACTIONS.getBrowserSubscriptionStats,
-  notificationQueueActionName: PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
   notificationFallbackChannels: [],
 };
 
@@ -2208,13 +2203,6 @@ function parsePlatformManagementConfigFromSource(
         asString(parsed.notification_browser_subscription_stats_action_name, defaults.notificationBrowserSubscriptionStatsActionName),
       ),
       defaults.notificationBrowserSubscriptionStatsActionName,
-    ),
-    notificationQueueActionName: normalizeGraphQLActionName(
-      asString(
-        parsed.notificationQueueActionName,
-        asString(parsed.notification_queue_action_name, defaults.notificationQueueActionName),
-      ),
-      defaults.notificationQueueActionName,
     ),
     notificationFallbackChannels,
   };
@@ -6827,15 +6815,29 @@ async function triggerRuntimeStatusCanary(definitionKey: string): Promise<void> 
   render();
 
   try {
-    const response = await requestRuntimeStatusAction<unknown>({
-      action: "trigger",
-      definition_key: definitionKey,
-      trigger_source: "manual",
+    const idempotencyKey = `runtime-canary:${definitionKey}:${createUuid()}`;
+    const receipt = await submitPlatformContractOperation({
+      type: "internal.platform.runtime-canary.run",
+      version: "1.0.0",
+      payload: {
+        definition_key: definitionKey,
+        source: "manual",
+        request_id: idempotencyKey,
+      },
+      idempotencyKey,
+      correlationId: idempotencyKey,
+      resource: {
+        kind: "platform.runtime-canary",
+        id: definitionKey,
+        displayName: definitionKey,
+      },
+      metadata: { initiated_from: "runtime-status", durable_transport: "kafka" },
     });
-    const detail = normalizeRuntimeStatusRunDetail(response);
+    const detail = normalizeRuntimeStatusRunDetail(receipt.result);
     if (detail.run) {
       runtimeStatusSelectedRunDetail = detail;
     }
+    setToast(`Runtime canary ${definitionKey} completed.`, "success");
     await loadRuntimeStatusSummary(true);
   } catch (error) {
     runtimeStatusError = error instanceof Error ? error.message : "Failed to trigger canary.";
@@ -7183,7 +7185,9 @@ let contractOperationsLoading = false;
 let contractOperationsLoaded = false;
 let contractOperationsMessage = "";
 let contractOperationActionInFlight = false;
-const activeContractOperationSubscriptions = new Map<string, RealtimeSubscription>();
+let contractOperationsNextCursor: string | undefined;
+let contractOperationsHasMore = false;
+let activeContractOperationsWatch: RealtimeSubscription | null = null;
 let activeContractRealtimeSubscription: RealtimeSubscription | null = null;
 let contractRealtimeState: ReturnType<RealtimeSubscription["getState"]> = "closed";
 let contractRealtimeMessages: JsonValue[] = [];
@@ -7411,12 +7415,20 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   runtime.services.telemetry.event("mfe.internal.operations.contract_operations_policy_active", {
     capabilityAvailable: true,
     handler: "platform-test-worker",
+    protocol: "1.5.0",
+    observation: "filtered-multi-operation-watch",
+    history: "cursor-paginated",
     operationTypes: [
       "internal.operation.probe.echo",
       "internal.operation.probe.delay",
       "internal.operation.probe.failure",
+      "internal.platform.app-deployment.queue",
+      "internal.platform.app-destroy.queue",
+      "internal.platform.notification.queue",
+      "internal.platform.runtime-canary.run",
     ],
   });
+  void startContractOperationsWatch();
   void refreshContractOperationReceipts(false);
 
   requireContractCapability(runtime, "realtime");
@@ -7437,10 +7449,8 @@ function uninstallContractExperienceBridge(): void {
   activeContractNetworkUnsubscribe?.();
   activeContractNavigationUnsubscribe?.();
   activeContractSyncUnsubscribe?.();
-  for (const subscription of activeContractOperationSubscriptions.values()) {
-    void subscription.close("module-unmount");
-  }
-  activeContractOperationSubscriptions.clear();
+  void activeContractOperationsWatch?.close("module-unmount");
+  activeContractOperationsWatch = null;
   void activeContractRealtimeSubscription?.close("module-unmount");
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
@@ -7608,8 +7618,6 @@ type PlatformDeployProps = {
   notification_browser_subscription_browse_action_name?: string;
   notificationBrowserSubscriptionStatsActionName?: string;
   notification_browser_subscription_stats_action_name?: string;
-  notificationQueueActionName?: string;
-  notification_queue_action_name?: string;
   notificationFallbackChannels?: string | string[];
   notification_fallback_channels?: string | string[];
 };
@@ -7898,7 +7906,6 @@ function persistPlatformManagementConfig(): void {
       notificationBrowserSubscriptionSearchActionName: platformManagementConfig.notificationBrowserSubscriptionSearchActionName,
       notificationBrowserSubscriptionBrowseActionName: platformManagementConfig.notificationBrowserSubscriptionBrowseActionName,
       notificationBrowserSubscriptionStatsActionName: platformManagementConfig.notificationBrowserSubscriptionStatsActionName,
-      notificationQueueActionName: platformManagementConfig.notificationQueueActionName,
       notificationFallbackChannels: platformManagementConfig.notificationFallbackChannels,
     }),
   );
@@ -11809,11 +11816,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     platformNotificationTestMessage = `Queueing ${testProvider.label} test notification...`;
     render();
 
-    const response = normalizePlatformNotificationQueueResponse(
-      await requestPlatformAction<unknown>(
-        platformManagementConfig.notificationQueueActionName || PLATFORM_NOTIFICATION_ACTIONS.queueNotification,
-        {
-          body: stripEmptyPlatformValues({
+    const notificationPayload = stripEmptyPlatformValues({
             event_key: testProvider.eventKey,
             source: "internal-application-mfe",
             severity: "info",
@@ -11872,10 +11875,22 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             },
             idempotency_key: correlationId,
             correlation_id: correlationId,
-          }),
-        },
-      ),
-    );
+          });
+    const receipt = await submitPlatformContractOperation({
+      type: "internal.platform.notification.queue",
+      version: "1.0.0",
+      payload: notificationPayload as JsonObject,
+      idempotencyKey: correlationId,
+      correlationId,
+      priority: "normal",
+      resource: {
+        kind: "platform.notification-request",
+        id: correlationId,
+        displayName: `${testProvider.label} delivery test`,
+      },
+      metadata: { initiated_from: "notifications", durable_transport: "kafka" },
+    }, { timeoutMs: 180_000 });
+    const response = normalizePlatformNotificationQueueResponse(receipt.result);
 
     platformNotificationTestStatus = response.ok ? "sent" : "error";
     platformNotificationTestRequestId = response.notification_request_id;
@@ -12107,17 +12122,48 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
   render();
 
   try {
-    const actionName = operationType === "destroy" || operationType === "delete"
-      ? PLATFORM_DEPLOY_ACTIONS.queueDestroy
-      : PLATFORM_DEPLOY_ACTIONS.queueDeploy;
+    const destructive = operationType === "destroy" || operationType === "delete";
     const notificationContext = await resolvePlatformBrowserNotificationContext(app, operationType);
-    const result = await requestPlatformAction<PlatformDeployQueueResponse>(actionName, {
-      path: { id: app.id },
-      body: {
+    const idempotencyKey = `platform-app:${app.id}:${operationType}:${createUuid()}`;
+    const receipt = await submitPlatformContractOperation({
+      type: destructive
+        ? "internal.platform.app-destroy.queue"
+        : "internal.platform.app-deployment.queue",
+      version: "1.0.0",
+      payload: {
+        app_id: app.id,
+        app_key: app.app_key,
+        realm: app.keycloak_realm,
         operation_type: operationType,
-        notification_context: notificationContext,
+        notification_context: notificationContext as unknown as JsonObject,
       },
+      idempotencyKey,
+      correlationId: idempotencyKey,
+      priority: destructive ? "high" : "normal",
+      resource: {
+        kind: "platform.app",
+        id: app.id,
+        displayName: `${app.keycloak_realm}/${app.app_key}`,
+      },
+      metadata: { initiated_from: "platform-management", durable_transport: "kafka" },
+    }, {
+      confirmed: destructive,
+      timeoutMs: 180_000,
     });
+    const resultRecord = asRecord(receipt.result) ?? {};
+    const result: PlatformDeployQueueResponse = {
+      ok: resultRecord.ok !== false,
+      app_id: asString(resultRecord.app_id, app.id),
+      operation_id: asString(resultRecord.operation_id, receipt.operationId),
+      job_name: asString(resultRecord.job_name) || null,
+      operation_type: normalizePlatformOperationType(resultRecord.operation_type),
+      requested_operation_type: normalizePlatformOperationType(resultRecord.requested_operation_type),
+      status: normalizePlatformOperationStatus(resultRecord.status),
+      active: asBooleanValue(resultRecord.active) ?? undefined,
+      duplicate: asBooleanValue(resultRecord.duplicate) ?? undefined,
+      idempotent: asBooleanValue(resultRecord.idempotent) ?? undefined,
+      message: asString(resultRecord.message),
+    };
     if (result.duplicate) {
       setToast(
         `Deployment already ${result.status ?? "running"} for ${app.keycloak_realm}/${app.app_key}; tracking operation ${result.operation_id}.`,
@@ -18232,6 +18278,10 @@ const OPERATION_PROBE_TYPES = [
   "internal.operation.probe.echo",
   "internal.operation.probe.delay",
   "internal.operation.probe.failure",
+  "internal.platform.app-deployment.queue",
+  "internal.platform.app-destroy.queue",
+  "internal.platform.notification.queue",
+  "internal.platform.runtime-canary.run",
 ] as const;
 
 function operationProbeKey(kind: OperationProbeKind): string {
@@ -18248,51 +18298,131 @@ function upsertContractOperationReceipt(receipt: OperationReceipt): void {
   contractOperationReceipts.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
-async function trackContractOperation(operationId: string): Promise<void> {
-  if (activeContractOperationSubscriptions.has(operationId)) return;
+function operationTerminalError(receipt: OperationReceipt): Error {
+  if (receipt.error?.message) return new Error(`${receipt.error.code}: ${receipt.error.message}`);
+  return new Error(`Operation ${receipt.operationId} ended in state ${receipt.state}.`);
+}
+
+async function awaitContractOperation(
+  operationId: string,
+  timeoutMs = 240_000,
+): Promise<OperationReceipt> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "operations");
+  const current = await runtime.services.operations.get(operationId, { signal: runtime.signal });
+  if (!current.ok) throw new Error(current.error.message);
+  if (current.value && TERMINAL_OPERATION_STATES.has(current.value.state)) {
+    if (current.value.state !== "succeeded") throw operationTerminalError(current.value);
+    return current.value;
+  }
+
+  return new Promise<OperationReceipt>((resolve, reject) => {
+    let settled = false;
+    let subscription: RealtimeSubscription | null = null;
+    const timeout = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      void subscription?.close("operation-wait-timeout");
+      reject(new Error(`Operation ${operationId} did not finish within ${Math.round(timeoutMs / 1000)} seconds.`));
+    }, timeoutMs);
+    const finish = (receipt: OperationReceipt) => {
+      if (settled || !TERMINAL_OPERATION_STATES.has(receipt.state)) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      upsertContractOperationReceipt(receipt);
+      void subscription?.close("terminal");
+      if (receipt.state === "succeeded") resolve(receipt);
+      else reject(operationTerminalError(receipt));
+    };
+    void runtime.services.operations.subscribe(operationId, finish, {
+      signal: runtime.signal,
+      timeoutMs: Math.min(timeoutMs, 300_000),
+    }).then((result) => {
+      if (settled) {
+        if (result.ok) void result.value.close("already-terminal");
+        return;
+      }
+      if (!result.ok) {
+        settled = true;
+        window.clearTimeout(timeout);
+        reject(new Error(result.error.message));
+        return;
+      }
+      subscription = result.value;
+    });
+  });
+}
+
+async function submitPlatformContractOperation(
+  request: OperationRequest,
+  options?: { confirmed?: boolean; timeoutMs?: number },
+): Promise<OperationReceipt> {
+  const runtime = requireContractRuntime();
+  requireContractCapability(runtime, "operations");
+  const submitted = await runtime.services.operations.submit(request, {
+    signal: runtime.signal,
+    confirmed: options?.confirmed,
+  });
+  if (!submitted.ok) throw new Error(submitted.error.message);
+  upsertContractOperationReceipt(submitted.value);
+  if (TERMINAL_OPERATION_STATES.has(submitted.value.state)) {
+    if (submitted.value.state !== "succeeded") throw operationTerminalError(submitted.value);
+    return submitted.value;
+  }
+  return awaitContractOperation(submitted.value.operationId, options?.timeoutMs);
+}
+
+async function startContractOperationsWatch(): Promise<void> {
+  if (activeContractOperationsWatch) return;
   const runtime = activeContractRuntime;
   if (!runtime || !contractCapabilityAvailable(runtime, "operations")) return;
-  const result = await runtime.services.operations.subscribe(operationId, (receipt) => {
+  const result = await runtime.services.operations.watch((receipt) => {
     upsertContractOperationReceipt(receipt);
-    if (TERMINAL_OPERATION_STATES.has(receipt.state)) {
-      const subscription = activeContractOperationSubscriptions.get(operationId);
-      activeContractOperationSubscriptions.delete(operationId);
-      void subscription?.close("terminal");
-    }
     if (state.activeView === "operations-lab") render();
+  }, {
+    operationTypes: [...OPERATION_PROBE_TYPES],
+    includeTerminal: true,
+    emitInitial: true,
+    limit: 100,
+    signal: runtime.signal,
   });
   if (!result.ok) {
     contractOperationsMessage = result.error.message;
     if (state.activeView === "operations-lab") render();
     return;
   }
-  activeContractOperationSubscriptions.set(operationId, result.value);
+  if (activeContractRuntime !== runtime) {
+    await result.value.close("runtime-replaced");
+    return;
+  }
+  activeContractOperationsWatch = result.value;
 }
 
-async function refreshContractOperationReceipts(showLoading = true): Promise<void> {
+async function refreshContractOperationReceipts(showLoading = true, append = false): Promise<void> {
   const runtime = activeContractRuntime;
   if (!runtime || !contractCapabilityAvailable(runtime, "operations")) return;
   if (showLoading) {
     contractOperationsLoading = true;
     render();
   }
-  const result = await runtime.services.operations.list({
+  const result = await runtime.services.operations.listPage({
     operationTypes: [...OPERATION_PROBE_TYPES],
     includeTerminal: true,
     limit: 50,
+    ...(append && contractOperationsNextCursor ? { cursor: contractOperationsNextCursor } : {}),
   });
   contractOperationsLoading = false;
   contractOperationsLoaded = true;
   if (!result.ok) {
     contractOperationsMessage = result.error.message;
   } else {
-    contractOperationReceipts = result.value;
-    contractOperationsMessage = result.value.length === 0
+    if (!append) contractOperationReceipts = [];
+    for (const receipt of result.value.items) upsertContractOperationReceipt(receipt);
+    contractOperationsNextCursor = result.value.nextCursor;
+    contractOperationsHasMore = result.value.hasMore;
+    contractOperationsMessage = contractOperationReceipts.length === 0
       ? "The current identity has no Kafka-backed operation receipts."
       : "";
-    for (const receipt of result.value) {
-      if (!TERMINAL_OPERATION_STATES.has(receipt.state)) void trackContractOperation(receipt.operationId);
-    }
   }
   if (state.activeView === "operations-lab") render();
 }
@@ -18305,12 +18435,16 @@ async function submitContractOperationProbe(kind: OperationProbeKind): Promise<v
   syncContractDirtyState();
   render();
   const idempotencyKey = operationProbeKey(kind);
+  const correlationId = idempotencyKey;
   const request: OperationRequest = kind === "echo"
     ? {
         type: "internal.operation.probe.echo",
         version: "1.0.0",
-        payload: { message: "Contract 0.4.0 operation probe", submittedAt: nowStamp() },
+        payload: { message: "Contract 0.6.0 operation probe", submittedAt: nowStamp() },
         idempotencyKey,
+        correlationId,
+        resource: { kind: "internal.operation-probe", id: idempotencyKey, displayName: "Echo success probe" },
+        metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.5.0" },
       }
     : kind === "delay"
       ? {
@@ -18318,12 +18452,18 @@ async function submitContractOperationProbe(kind: OperationProbeKind): Promise<v
           version: "1.0.0",
           payload: { delay_seconds: 15, value: "Cancelable delayed operation probe", submittedAt: nowStamp() },
           idempotencyKey,
+          correlationId,
+          resource: { kind: "internal.operation-probe", id: idempotencyKey, displayName: "Cancelable delay probe" },
+          metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.5.0" },
         }
       : {
           type: "internal.operation.probe.failure",
           version: "1.0.0",
           payload: { message: "Expected operation failure for retry validation", submittedAt: nowStamp() },
           idempotencyKey,
+          correlationId,
+          resource: { kind: "internal.operation-probe", id: idempotencyKey, displayName: "Expected failure probe" },
+          metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.5.0" },
         };
   const result = await runtime.services.operations.submit(request);
   contractOperationActionInFlight = false;
@@ -18335,7 +18475,6 @@ async function submitContractOperationProbe(kind: OperationProbeKind): Promise<v
     upsertContractOperationReceipt(result.value);
     contractOperationsMessage = `Submitted ${result.value.operationType} as ${result.value.operationId}.`;
     setToast(`${kind} operation accepted.`, "success");
-    void trackContractOperation(result.value.operationId);
   }
   render();
 }
@@ -18366,7 +18505,6 @@ async function retryContractOperation(operationId: string): Promise<void> {
   else {
     upsertContractOperationReceipt(result.value);
     setToast("Operation queued for retry.", "success");
-    void trackContractOperation(result.value.operationId);
   }
   await refreshContractOperationReceipts(false);
 }
@@ -18378,6 +18516,8 @@ function operationReceiptDetail(receipt: OperationReceipt): string {
     `submitted ${formatStamp(receipt.submittedAt)}`,
   ];
   if (receipt.completedAt) parts.push(`completed ${formatStamp(receipt.completedAt)}`);
+  if (receipt.resultExpiresAt) parts.push(`result retained until ${formatStamp(receipt.resultExpiresAt)}`);
+  if (receipt.resource) parts.push(`${receipt.resource.kind} ${receipt.resource.displayName || receipt.resource.id}`);
   return parts.join(" · ");
 }
 
@@ -18394,13 +18534,23 @@ function createOperationsLabPage(): HTMLElement {
           createElement("h2", (heading) => { heading.textContent = "PWA operations lab"; }),
           createElement("p", (copy) => {
             copy.className = "section-muted";
-            copy.textContent = "Exercises contract-authorized durable work through GraphQL, the transactional outbox, Kafka, an isolated worker group, and the response writer.";
+            copy.textContent = "Observes contract-authorized durable probes and real platform commands through GraphQL, the transactional outbox, Kafka, isolated worker groups, and the response writer.";
           }),
         );
       }),
       createElement("div", (metrics) => {
         metrics.className = "metrics-grid";
-        const states: Array<OperationReceipt["state"]> = ["accepted", "queued", "running", "succeeded", "failed", "cancelled"];
+        const states: Array<OperationReceipt["state"]> = [
+          "accepted",
+          "queued",
+          "running",
+          "cancel-requested",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "expired",
+          "dead-lettered",
+        ];
         for (const operationState of states) {
           const count = contractOperationReceipts.filter((receipt) => receipt.state === operationState).length;
           metrics.append(createElement("article", (card) => {
@@ -18415,10 +18565,10 @@ function createOperationsLabPage(): HTMLElement {
       createElement("div", (controls) => {
         controls.className = "form-card";
         controls.append(
-          createElement("h3", (heading) => { heading.textContent = "Durable operation probes"; }),
+          createElement("h3", (heading) => { heading.textContent = "Durable operation reference"; }),
           createElement("p", (copy) => {
             copy.className = "section-muted";
-            copy.textContent = "Echo validates completion, delay provides a cancellation window, and expected failure creates a retryable receipt. All routes are explicitly declared by the module manifest.";
+            copy.textContent = "Echo validates completion, delay provides a cancellation window, and expected failure creates a retryable receipt. App deploy/destroy, notification queueing, and runtime canaries submitted elsewhere in the MFE appear in the same resource-aware live stream and paginated history.";
           }),
           createElement("div", (actions) => {
             actions.className = "inline-actions form-actions";
@@ -18443,6 +18593,15 @@ function createOperationsLabPage(): HTMLElement {
               button.disabled = contractOperationsLoading || contractOperationActionInFlight;
               button.addEventListener("click", () => void refreshContractOperationReceipts());
             }));
+            if (contractOperationsHasMore) {
+              actions.append(createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary";
+                button.textContent = "Load older receipts";
+                button.disabled = contractOperationsLoading || contractOperationActionInFlight;
+                button.addEventListener("click", () => void refreshContractOperationReceipts(true, true));
+              }));
+            }
           }),
           createElement("p", (status) => {
             status.className = "section-muted";
@@ -18471,7 +18630,15 @@ function createOperationsLabPage(): HTMLElement {
               const receiptProgress = receipt.progress;
               card.append(createElement("p", (progress) => {
                 progress.className = "section-muted";
-                progress.textContent = `Progress ${receiptProgress.percent ?? 0}% · ${receiptProgress.message ?? "Updated"}`;
+                const progressParts = [
+                  `Progress ${receiptProgress.percent ?? 0}%`,
+                  receiptProgress.phase,
+                  receiptProgress.current !== undefined && receiptProgress.total !== undefined
+                    ? `${receiptProgress.current}/${receiptProgress.total}${receiptProgress.unit ? ` ${receiptProgress.unit}` : ""}`
+                    : "",
+                  receiptProgress.message ?? "Updated",
+                ].filter(Boolean);
+                progress.textContent = progressParts.join(" · ");
               }));
             }
             if (receipt.error) {
@@ -18484,9 +18651,36 @@ function createOperationsLabPage(): HTMLElement {
             if (receipt.result !== undefined) {
               card.append(createElement("pre", (result) => { result.className = "code-block"; result.textContent = JSON.stringify(receipt.result, null, 2); }));
             }
+            if (receipt.children) {
+              const children = receipt.children;
+              card.append(createElement("p", (summary) => {
+                summary.className = "section-muted";
+                summary.textContent = `Children ${children.total} · ${children.active} active · ${children.succeeded} succeeded · ${children.failed} failed · ${children.cancelled} cancelled`;
+              }));
+            }
+            if (receipt.warnings?.length) {
+              for (const warning of receipt.warnings) {
+                card.append(createElement("p", (message) => {
+                  message.className = "organization-error";
+                  message.textContent = `${warning.code}: ${warning.message}`;
+                }));
+              }
+            }
+            if (receipt.links?.length) {
+              card.append(createElement("div", (links) => {
+                links.className = "inline-actions";
+                for (const link of receipt.links ?? []) {
+                  links.append(createElement("a", (anchor) => {
+                    anchor.href = link.href;
+                    anchor.textContent = link.label || link.rel;
+                    anchor.rel = "noreferrer";
+                  }));
+                }
+              }));
+            }
             card.append(createElement("div", (actions) => {
               actions.className = "inline-actions";
-              if (receipt.cancelable) {
+              if (receipt.availableActions?.includes("cancel")) {
                 actions.append(createElement("button", (button) => {
                   button.type = "button";
                   button.className = "secondary";
@@ -18495,7 +18689,7 @@ function createOperationsLabPage(): HTMLElement {
                   button.addEventListener("click", () => void cancelContractOperation(receipt.operationId));
                 }));
               }
-              if (receipt.state === "failed" || receipt.state === "dead-lettered") {
+              if (receipt.availableActions?.includes("retry")) {
                 actions.append(createElement("button", (button) => {
                   button.type = "button";
                   button.className = "secondary";
