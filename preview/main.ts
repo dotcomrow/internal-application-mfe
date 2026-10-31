@@ -10100,9 +10100,22 @@ function normalizePlatformNotificationFallbackChannels(
 async function resolveContractNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
+  requestPermission = false,
 ): Promise<NotificationContext> {
   const runtime = requireContractRuntime();
   requireContractCapability(runtime, "notifications");
+
+  if (requestPermission) {
+    const permissionResult = await runtime.services.notifications.requestPermission();
+    if (!permissionResult.ok) {
+      runtime.services.telemetry.error(permissionResult.error, {
+        service: "notifications",
+        operationType,
+        action: "requestPermission",
+      });
+      throw new Error(`Shell notifications permission request failed: ${permissionResult.error.message}`);
+    }
+  }
 
   const result = await runtime.services.notifications.ensureRegistered({
     appId: app.id,
@@ -10181,8 +10194,9 @@ function finalizePlatformBrowserNotificationContext(
 async function resolvePlatformBrowserNotificationContext(
   app: PlatformApp,
   operationType: PlatformOperationType,
+  requestPermission = false,
 ): Promise<PlatformBrowserNotificationContext> {
-  const contractContext = await resolveContractNotificationContext(app, operationType);
+  const contractContext = await resolveContractNotificationContext(app, operationType, requestPermission);
   return createPlatformBrowserNotificationContextFromContract(contractContext, app, operationType);
 }
 
@@ -11792,7 +11806,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
 
   try {
     const context = isPlatformNotificationBrowserPushProvider(testProvider) && platformNotificationTestTargetType === "current_browser"
-      ? await resolvePlatformBrowserNotificationContext(app, "update")
+      ? await resolvePlatformBrowserNotificationContext(app, "update", true)
       : platformNotificationTestContext;
     if (isPlatformNotificationBrowserPushProvider(testProvider) && platformNotificationTestTargetType === "current_browser") {
       platformNotificationTestContext = context;
@@ -17834,7 +17848,7 @@ async function saveNotificationDeviceRouting(
     if (!app) {
       throw new Error("Load or create a platform app before selecting the current notification device.");
     }
-    const context = await resolvePlatformBrowserNotificationContext(app, "update");
+    const context = await resolvePlatformBrowserNotificationContext(app, "update", true);
     if (!context.browser_push.subscription_id && !context.browser_push.browser_installation_id) {
       throw new Error("This browser does not have an active browser push subscription.");
     }
