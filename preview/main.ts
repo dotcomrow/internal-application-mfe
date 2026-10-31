@@ -935,6 +935,7 @@ interface PlatformNotificationBrowserSubscriptionSearchResult {
   user_email: string;
   is_preferred: boolean;
   is_notification_target: boolean;
+  browser_push_device_target: ResolvedNotificationDeviceTarget | "";
   display_name: string;
   user_agent: string;
   source: string;
@@ -958,6 +959,13 @@ interface PlatformNotificationBrowserSubscriptionBrowseResult extends PlatformNo
   registration_status: string;
   fallback_required: boolean | null;
   disabled_by_user: boolean | null;
+}
+
+interface PlatformNotificationBrowserSubscriptionRoutingResult {
+  browser_push_device_target: ResolvedNotificationDeviceTarget;
+  eligible_device_count: number;
+  selected_device_count: number;
+  selected_browser_subscription_ids: string[];
 }
 
 interface PlatformNotificationSubscriptionBrowseFilters {
@@ -2229,6 +2237,10 @@ function isUserNotificationDeviceTarget(value: unknown): value is UserNotificati
   return value === "" || value === "favorite_device" || value === "all_devices";
 }
 
+function isResolvedNotificationDeviceTarget(value: unknown): value is ResolvedNotificationDeviceTarget {
+  return value === "current_device" || value === "favorite_device" || value === "all_devices";
+}
+
 function resolveUserNotificationDeviceTarget(value: UserNotificationDeviceTarget): ResolvedNotificationDeviceTarget {
   return value || "current_device";
 }
@@ -2277,11 +2289,16 @@ function normalizeUserPreferences(source: unknown): UserPreferences {
   const fallbackProviderKey = rawFallbackProviderKey && isNotificationPreferenceProviderKey(rawFallbackProviderKey)
     ? rawFallbackProviderKey
     : DEFAULT_USER_PREFERENCES.notifications.fallbackProviderKey;
+  const rawBrowserPushDeviceTarget = asString(
+    notifications.browserPushDeviceTarget ?? notifications.browser_push_device_target,
+  ).toLowerCase();
   return {
     notifications: {
       primaryProviderKey,
       fallbackProviderKey: fallbackProviderKey === primaryProviderKey ? "" : fallbackProviderKey,
-      browserPushDeviceTarget: DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget,
+      browserPushDeviceTarget: isUserNotificationDeviceTarget(rawBrowserPushDeviceTarget)
+        ? rawBrowserPushDeviceTarget
+        : DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget,
     },
     sorting: {
       searchResultsDateOrder: isUserPreferenceSortOrder(
@@ -7915,7 +7932,7 @@ function persistUserPreferences(): void {
       ...userPreferences,
       notifications: {
         ...userPreferences.notifications,
-        browserPushDeviceTarget: DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget,
+        browserPushDeviceTarget: userPreferences.notifications.browserPushDeviceTarget,
       },
     }),
   );
@@ -10489,6 +10506,9 @@ function normalizePlatformNotificationBrowserSubscriptionSearchResult(value: unk
     user_email: asString(source.user_email),
     is_preferred: asBooleanValue(source.is_preferred) ?? false,
     is_notification_target: asBooleanValue(source.is_notification_target) ?? false,
+    browser_push_device_target: isResolvedNotificationDeviceTarget(asString(source.browser_push_device_target))
+      ? asString(source.browser_push_device_target) as ResolvedNotificationDeviceTarget
+      : "",
     display_name: platformNotificationSubscriptionDisplayName(source),
     user_agent: asString(source.user_agent),
     source: asString(source.source),
@@ -17793,7 +17813,9 @@ function getNotificationPreferenceProviderLabel(
     key;
 }
 
-async function saveNotificationDeviceRouting(target: UserNotificationDeviceTarget): Promise<void> {
+async function saveNotificationDeviceRouting(
+  target: UserNotificationDeviceTarget,
+): Promise<PlatformNotificationBrowserSubscriptionRoutingResult> {
   const user = readPlatformNotificationUserHint();
   const userEmail = user.email.trim().toLocaleLowerCase();
   if (!userEmail) {
@@ -17817,7 +17839,19 @@ async function saveNotificationDeviceRouting(target: UserNotificationDeviceTarge
     body.browser_installation_id = context.browser_push.browser_installation_id || undefined;
   }
 
-  await requestPlatformAction<unknown>(PLATFORM_NOTIFICATION_ACTIONS.setBrowserSubscriptionRouting, { body });
+  const result = await requestPlatformAction<PlatformNotificationBrowserSubscriptionRoutingResult>(
+    PLATFORM_NOTIFICATION_ACTIONS.setBrowserSubscriptionRouting,
+    { body },
+  );
+  if (
+    target === "all_devices"
+    && result.selected_device_count !== result.eligible_device_count
+  ) {
+    throw new Error(
+      `All-device routing selected ${result.selected_device_count} of ${result.eligible_device_count} eligible devices.`,
+    );
+  }
+  return result;
 }
 
 async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void> {
@@ -17840,8 +17874,9 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
   const browserPushDeviceTarget = isUserNotificationDeviceTarget(browserPushDeviceTargetRaw)
     ? browserPushDeviceTargetRaw
     : DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget;
+  let routingResult: PlatformNotificationBrowserSubscriptionRoutingResult;
   try {
-    await saveNotificationDeviceRouting(browserPushDeviceTarget);
+    routingResult = await saveNotificationDeviceRouting(browserPushDeviceTarget);
   } catch (error) {
     preferenceBrowserSubscriptionsStatus = "error";
     preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(
@@ -17872,7 +17907,12 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
     platformNotificationTestTargetType,
     getPlatformNotificationTestProvider(platformNotificationTestProviderKey),
   );
-  setToast("Preferences and notification devices saved.", "success");
+  setToast(
+    browserPushDeviceTarget === "all_devices"
+      ? `Preferences saved. All ${routingResult.selected_device_count} eligible devices will receive notifications.`
+      : "Preferences and notification devices saved.",
+    "success",
+  );
   await loadPreferenceBrowserSubscriptions(true);
 }
 
@@ -17937,12 +17977,22 @@ async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> 
     preferenceBrowserSubscriptions = normalized.filter(
       (subscription) => subscription.user_email.trim().toLocaleLowerCase() === userEmail,
     );
+    const durableTargets = new Set(
+      preferenceBrowserSubscriptions
+        .map((subscription) => subscription.browser_push_device_target)
+        .filter(isResolvedNotificationDeviceTarget),
+    );
     const targeted = preferenceBrowserSubscriptions.filter((subscription) => subscription.is_notification_target);
-    const inferredTarget: UserNotificationDeviceTarget = targeted.length > 1 && targeted.length === preferenceBrowserSubscriptions.length
-      ? "all_devices"
-      : targeted.length === 1 && targeted[0].is_preferred
-        ? "favorite_device"
-        : "";
+    const durableTarget = durableTargets.size === 1 ? [...durableTargets][0] : null;
+    const inferredTarget: UserNotificationDeviceTarget = durableTarget === "current_device"
+      ? ""
+      : durableTarget ?? (
+        targeted.length > 1 && targeted.length === preferenceBrowserSubscriptions.length
+          ? "all_devices"
+          : targeted.length === 1 && targeted[0].is_preferred
+            ? "favorite_device"
+            : ""
+      );
     userPreferences = {
       ...userPreferences,
       notifications: {
