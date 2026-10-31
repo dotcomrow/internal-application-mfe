@@ -11820,6 +11820,10 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     const correlationId = `internal-notification-test:${createUuid()}`;
     const testChannel = testProvider.channel;
     const notificationPreferences = resolveNotificationPreferences();
+    const notificationRequestPreferences: Record<string, unknown> = { ...notificationPreferences };
+    if (platformNotificationTestTargetType === "user") {
+      delete notificationRequestPreferences.browser_push_device_target;
+    }
     const notificationKey = selectedTestTemplate?.notification_key || testProvider.notificationKey;
     const requestedAt = nowStamp();
     const browserPushParameters = {
@@ -11851,7 +11855,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             notification_key: notificationKey,
             provider_key: testProvider.key,
             channels: [testChannel],
-            notification_preferences: notificationPreferences,
+            notification_preferences: notificationRequestPreferences,
             recipients: [recipient],
             parameters: testParameters ?? browserPushParameters,
             data: {
@@ -11879,7 +11883,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
               target_type: platformNotificationTestTargetType,
               notification_context_id: context?.context_id,
               notification_thread_id: context?.thread_id,
-              notification_preferences: notificationPreferences,
+              notification_preferences: notificationRequestPreferences,
               fallback_channels: context?.fallback_channels ?? notificationPreferences.fallback_channels,
               email: testChannel === "email"
                 ? { target_domain: platformNotificationTestEmailTarget.split("@").pop() || undefined }
