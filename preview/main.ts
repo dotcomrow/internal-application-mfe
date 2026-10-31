@@ -11360,7 +11360,7 @@ function getPlatformNotificationTargetTypeLabel(targetType: PlatformNotification
     return "Browser subscription";
   }
   if (targetType === "user") {
-    return "User's favorite device";
+    return "User's configured devices";
   }
   return "Email address";
 }
@@ -11638,7 +11638,6 @@ function createPlatformNotificationTestRecipient(
       channels: ["browser_push"],
       data: {
         user_email: address,
-        browser_push_device_target: "favorite_device",
         notification_test_target_type: targetType,
       },
     };
