@@ -51,8 +51,8 @@ if (manifest.metadata?.migrationMode !== "contract-only") {
   throw new Error("Built manifest is not contract-only.");
 }
 
-if (!manifest.$schema.includes("shell-contract-v0.6.0")) {
-  throw new Error("Built manifest must reference the shell-contract v0.6.0 schema.");
+if (!manifest.$schema.includes("shell-contract-v0.8.0")) {
+  throw new Error("Built manifest must reference the shell-contract v0.8.0 schema.");
 }
 
 for (const schemaFile of [

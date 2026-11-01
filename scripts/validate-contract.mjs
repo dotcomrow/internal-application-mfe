@@ -37,8 +37,8 @@ if (contractManifest.execution.entry !== "./mfe-internal-operations.js") {
 if (contractManifest.contract.supported.minimum !== "1.5.0") {
   throw new Error("Resource-aware watched operations require shell contract protocol 1.5.0 or newer.");
 }
-if (!contractManifest.$schema.includes("shell-contract-v0.6.0")) {
-  throw new Error("Contract manifest must reference the shell-contract v0.6.0 schema.");
+if (!contractManifest.$schema.includes("shell-contract-v0.8.0")) {
+  throw new Error("Contract manifest must reference the shell-contract v0.8.0 schema.");
 }
 if (propsDefinition.contract_version !== "1.5.0"
   || propsDefinition.compatibility?.min_host_contract_version !== "1.5.0") {

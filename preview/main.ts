@@ -63,7 +63,15 @@ type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "
 type PlatformNotificationFallbackChannel = "email" | "sms";
 type PlatformNotificationChannel = "browser_push" | PlatformNotificationFallbackChannel;
 type PlatformNotificationTestProviderKey = "web-push:browser_push" | "smtp:default";
-type PlatformNotificationPresentationPreset = "basic" | "click_url" | "multiple_actions" | "image" | "full";
+type PlatformNotificationPresentationPreset =
+  | "basic"
+  | "click_url"
+  | "multiple_actions"
+  | "image"
+  | "success"
+  | "warning"
+  | "error"
+  | "full";
 type PlatformNotificationPreferenceProviderKey = PlatformNotificationTestProviderKey | "sms:default";
 type PlatformNotificationsPanel = "test" | "subscriptions";
 type PlatformNotificationTemplatesPanel = "list" | "editor";
@@ -1268,6 +1276,18 @@ const PLATFORM_NOTIFICATION_PRESENTATION_PRESETS: Record<PlatformNotificationPre
     url: "/?view=notifications&notification_test=image",
     image_url: "/api/cms/icon?kind=icon-512",
     image_alt: "Suncoast application icon",
+  },
+  success: {
+    tone: "success",
+    url: "/?view=notifications&notification_test=success",
+  },
+  warning: {
+    tone: "warning",
+    url: "/?view=notifications&notification_test=warning",
+  },
+  error: {
+    tone: "error",
+    url: "/?view=notifications&notification_test=error",
   },
   full: {
     url: "/?view=notifications&notification_test=full",
@@ -11648,7 +11668,7 @@ function parsePlatformNotificationTestPresentationJson(raw: string): Record<stri
   const record = asRecord(parsed);
   if (!record) throw new Error("Notification presentation must be a JSON object.");
 
-  const allowedKeys = new Set(["url", "image_url", "image_alt", "actions"]);
+  const allowedKeys = new Set(["url", "icon_url", "image_url", "image_alt", "tone", "actions"]);
   const unsupportedKey = Object.keys(record).find((key) => !allowedKeys.has(key));
   if (unsupportedKey) {
     throw new Error(`Notification presentation does not support "${unsupportedKey}".`);
@@ -11680,7 +11700,15 @@ function parsePlatformNotificationTestPresentationJson(raw: string): Record<stri
   };
 
   const url = parseUrl(record.url, "Notification click URL", true);
+  const iconUrl = parseUrl(record.icon_url, "Notification icon URL", false);
   const imageUrl = parseUrl(record.image_url, "Notification image URL", false);
+  const tone = typeof record.tone === "string" ? record.tone.trim() : "";
+  if (tone && !["neutral", "info", "success", "warning", "error"].includes(tone)) {
+    throw new Error("Notification tone must be neutral, info, success, warning, or error.");
+  }
+  if (record.tone !== undefined && typeof record.tone !== "string") {
+    throw new Error("Notification tone must be a string.");
+  }
   if (record.image_alt !== undefined && typeof record.image_alt !== "string") {
     throw new Error("Notification image alt text must be a string.");
   }
@@ -11727,8 +11755,10 @@ function parsePlatformNotificationTestPresentationJson(raw: string): Record<stri
 
   return {
     ...(url ? { url } : {}),
+    ...(iconUrl ? { icon_url: iconUrl } : {}),
     ...(imageUrl ? { image_url: imageUrl } : {}),
     ...(imageAlt ? { image_alt: imageAlt } : {}),
+    ...(tone ? { tone } : {}),
     ...(actions.length ? { actions } : {}),
   };
 }
@@ -16807,12 +16837,15 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           </div>
           <fieldset class="organization-notification-test__presentation" data-notification-presentation>
             <legend>Browser presentation tests</legend>
-            <p class="section-muted">Choose a repeatable coverage case, then customize its click target, image, or action buttons before sending.</p>
+            <p class="section-muted">Choose a repeatable coverage case, then customize its tone, icon, image, click target, or action buttons before sending.</p>
             <div class="inline-actions organization-notification-test__presentation-presets" aria-label="Presentation test cases">
               <button type="button" class="secondary" data-notification-presentation-preset="basic">Basic</button>
               <button type="button" class="secondary" data-notification-presentation-preset="click_url">Click URL</button>
               <button type="button" class="secondary" data-notification-presentation-preset="multiple_actions">Multiple actions</button>
               <button type="button" class="secondary" data-notification-presentation-preset="image">Image</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="success">Success</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="warning">Warning</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="error">Error</button>
               <button type="button" class="secondary" data-notification-presentation-preset="full">Image + actions</button>
             </div>
             <div class="grid-two organization-notification-test__presentation-grid">
@@ -16823,6 +16856,21 @@ function createPlatformNotificationTestPanel(): HTMLElement {
               <label>
                 Notification image URL
                 <input name="presentation_image_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/path/to/image.png" data-notification-presentation-control />
+              </label>
+              <label>
+                Notification icon URL
+                <input name="presentation_icon_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/api/cms/icon?kind=icon-192" data-notification-presentation-control />
+              </label>
+              <label>
+                In-app tone
+                <select name="presentation_tone" data-notification-presentation-control>
+                  <option value="">Automatic from severity</option>
+                  <option value="neutral">Neutral</option>
+                  <option value="info">Info</option>
+                  <option value="success">Success</option>
+                  <option value="warning">Warning</option>
+                  <option value="error">Error</option>
+                </select>
               </label>
               <label class="organization-notification-test__presentation-wide">
                 Image alt text
@@ -16902,9 +16950,9 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             presentationInput.setCustomValidity("");
           });
         }
-        const getPresentationControl = (name: string): HTMLInputElement | null => {
+        const getPresentationControl = (name: string): HTMLInputElement | HTMLSelectElement | null => {
           const control = form.elements.namedItem(name);
-          return control instanceof HTMLInputElement ? control : null;
+          return control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control : null;
         };
         const setPresentationControlValue = (name: string, value: unknown) => {
           const control = getPresentationControl(name);
@@ -16912,8 +16960,10 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         };
         const applyPresentationToControls = (presentation: Record<string, unknown>) => {
           setPresentationControlValue("presentation_url", presentation.url);
+          setPresentationControlValue("presentation_icon_url", presentation.icon_url);
           setPresentationControlValue("presentation_image_url", presentation.image_url);
           setPresentationControlValue("presentation_image_alt", presentation.image_alt);
+          setPresentationControlValue("presentation_tone", presentation.tone);
           const actions = Array.isArray(presentation.actions) ? presentation.actions : [];
           for (let index = 0; index < 3; index += 1) {
             const action = asRecord(actions[index]) ?? {};
@@ -16942,12 +16992,16 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             }
           }
           const url = getPresentationControl("presentation_url")?.value.trim() || "";
+          const iconUrl = getPresentationControl("presentation_icon_url")?.value.trim() || "";
           const imageUrl = getPresentationControl("presentation_image_url")?.value.trim() || "";
           const imageAlt = getPresentationControl("presentation_image_alt")?.value.trim() || "";
+          const tone = getPresentationControl("presentation_tone")?.value.trim() || "";
           return {
             ...(url ? { url } : {}),
+            ...(iconUrl ? { icon_url: iconUrl } : {}),
             ...(imageUrl ? { image_url: imageUrl } : {}),
             ...(imageAlt ? { image_alt: imageAlt } : {}),
+            ...(tone ? { tone } : {}),
             ...(actions.length ? { actions } : {}),
           };
         };
@@ -16963,7 +17017,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         } catch {
           applyPresentationToControls({});
         }
-        for (const control of form.querySelectorAll<HTMLInputElement>("[data-notification-presentation-control]")) {
+        for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-notification-presentation-control]")) {
           control.disabled = isBusy;
           control.addEventListener("input", syncPresentationJsonFromControls);
         }
