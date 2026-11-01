@@ -3198,6 +3198,12 @@ let platformNotificationsPanel: PlatformNotificationsPanel = "test";
 let platformNotificationTemplatesPanel: PlatformNotificationTemplatesPanel = "list";
 let platformNotificationTestTemplateId = "";
 let platformNotificationTestParametersJson = "";
+let platformNotificationTestPresentationJson = `{
+  "url": "/",
+  "actions": [
+    { "id": "open", "label": "Open app", "url": "/" }
+  ]
+}`;
 let platformNotificationTestTargetType: PlatformNotificationTestTargetType = "current_browser";
 let platformNotificationTestBrowserSubscriptionId = "";
 let platformNotificationTestUserTarget = "";
@@ -11559,6 +11565,20 @@ function parsePlatformNotificationTestParametersJson(raw: string): Record<string
   return record;
 }
 
+function parsePlatformNotificationTestPresentationJson(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed) as unknown;
+  } catch {
+    throw new Error("Notification presentation must be valid JSON.");
+  }
+  const record = asRecord(parsed);
+  if (!record) throw new Error("Notification presentation must be a JSON object.");
+  return record;
+}
+
 function getPlatformNotificationTestTemplateOptions(
   provider: PlatformNotificationTestProvider,
 ): PlatformNotificationTemplateRecord[] {
@@ -11767,6 +11787,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
   );
   let selectedTestTemplate: PlatformNotificationTemplateRecord | null = null;
   let testParameters: Record<string, unknown> | null = null;
+  let testPresentation: Record<string, unknown> | undefined;
   if (isPlatformNotificationTemplateProvider(testProvider)) {
     platformNotificationTestTemplateId = asString(formData.get("template_id"), platformNotificationTestTemplateId);
     selectedTestTemplate = findPlatformNotificationTestTemplate(platformNotificationTestTemplateId, testProvider) ??
@@ -11786,6 +11807,20 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     } catch (error) {
       platformNotificationTestStatus = "error";
       platformNotificationTestMessage = error instanceof Error ? error.message : "Template parameters must be valid JSON.";
+      render();
+      return;
+    }
+  }
+  if (testProvider.channel === "browser_push") {
+    const rawPresentationJson = formData.get("presentation_json");
+    platformNotificationTestPresentationJson = typeof rawPresentationJson === "string"
+      ? rawPresentationJson
+      : platformNotificationTestPresentationJson;
+    try {
+      testPresentation = parsePlatformNotificationTestPresentationJson(platformNotificationTestPresentationJson);
+    } catch (error) {
+      platformNotificationTestStatus = "error";
+      platformNotificationTestMessage = error instanceof Error ? error.message : "Notification presentation must be valid JSON.";
       render();
       return;
     }
@@ -11846,6 +11881,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     const browserPushParameters = {
       subject: platformNotificationTestSubject,
       body: platformNotificationTestBody,
+            presentation: testPresentation,
       test: true,
       provider_key: testProvider.key,
       provider_label: testProvider.label,
@@ -16607,6 +16643,11 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             </label>
             <div class="organization-notification-test__results" data-notification-subscription-results></div>
           </div>
+          <label data-notification-presentation>
+            Presentation JSON
+            <textarea name="presentation_json" rows="7" spellcheck="false"></textarea>
+            <span class="section-muted">Optional same-origin URL, image_url, image_alt, and up to three declarative actions.</span>
+          </label>
           <div class="grid-two" data-notification-basic-content>
             <label>
               Subject
@@ -16629,6 +16670,13 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         const bodyInput = form.elements.namedItem("body");
         if (bodyInput instanceof HTMLTextAreaElement) {
           bodyInput.value = platformNotificationTestBody;
+        }
+        const presentationInput = form.elements.namedItem("presentation_json");
+        if (presentationInput instanceof HTMLTextAreaElement) {
+          presentationInput.value = platformNotificationTestPresentationJson;
+          presentationInput.addEventListener("input", () => {
+            platformNotificationTestPresentationJson = presentationInput.value;
+          });
         }
         const appIdInput = form.elements.namedItem("notification_app_id");
         if (appIdInput instanceof HTMLInputElement) {
@@ -16832,6 +16880,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         const emailTargetField = form.querySelector<HTMLElement>("[data-notification-target-email]");
         const emailTargetLabel = form.querySelector<HTMLElement>("[data-notification-target-email-label]");
         const basicContentField = form.querySelector<HTMLElement>("[data-notification-basic-content]");
+        const presentationField = form.querySelector<HTMLElement>("[data-notification-presentation]");
         const syncTargetFields = () => {
           const targetType = targetSelect instanceof HTMLSelectElement
             ? normalizePlatformNotificationTargetTypeForProvider(targetSelect.value, testProvider)
@@ -16843,6 +16892,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             emailTargetLabel.textContent = targetType === "user" ? "User email address" : "Recipient email address";
           }
           if (basicContentField) basicContentField.hidden = usesTemplateSelector;
+          if (presentationField) presentationField.hidden = testProvider.channel !== "browser_push";
         };
         syncTargetFields();
         if (targetSelect instanceof HTMLSelectElement) {
