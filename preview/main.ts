@@ -11011,9 +11011,8 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
   }
 
   try {
-    const response = await requestPlatformAction<PlatformDirectusListResponse>(
-      platformManagementConfig.notificationBrowserSubscriptionSearchActionName ||
-        PLATFORM_NOTIFICATION_ACTIONS.searchBrowserSubscriptions,
+    const response = await requestPlatformAction<unknown>(
+      PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
       {
         body: {
           query: platformNotificationSubscriptionSearchQuery,
@@ -11021,13 +11020,13 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
             ? "name"
             : platformNotificationSubscriptionSearchField,
           organization_id: scope.organizationId,
-          app_id: scope.appId,
-          status: "active",
-          limit: 500,
+          statuses: ["active"],
+          limit: 250,
+          scan_limit: 5_000,
         },
       },
     );
-    const matchingResults = normalizePlatformNotificationBrowserSubscriptionSearchResults(response)
+    const matchingResults = normalizePlatformNotificationSubscriptionBrowseResponse(response).browser_subscriptions
       .filter((result) => matchesPlatformNotificationSubscriptionSearch(
         result,
         platformNotificationSubscriptionSearchField,
@@ -11036,8 +11035,8 @@ async function searchPlatformNotificationBrowserSubscriptions(form: HTMLFormElem
     platformNotificationSubscriptionSearchResults = matchingResults;
     platformNotificationSubscriptionSearchStatus = "done";
     platformNotificationSubscriptionSearchMessage = platformNotificationSubscriptionSearchResults.length
-      ? `Found ${matchingResults.length} active browser subscription(s).`
-      : "No active browser subscriptions matched this search.";
+      ? `Found ${matchingResults.length} active browser subscription(s) across this organization.`
+      : "No active browser subscriptions in this organization matched this search.";
   } catch (error) {
     platformNotificationSubscriptionSearchStatus = "error";
     platformNotificationSubscriptionSearchMessage = formatPlatformManagementError(error, "Unable to search browser subscriptions.");
@@ -11873,15 +11872,11 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     const testChannel = testProvider.channel;
     const notificationPreferences = resolveNotificationPreferences();
     const notificationRequestPreferences: Record<string, unknown> = { ...notificationPreferences };
-    if (platformNotificationTestTargetType === "user") {
-      delete notificationRequestPreferences.browser_push_device_target;
-    }
     const notificationKey = selectedTestTemplate?.notification_key || testProvider.notificationKey;
     const requestedAt = nowStamp();
     const browserPushParameters = {
       subject: platformNotificationTestSubject,
       body: platformNotificationTestBody,
-            presentation: testPresentation,
       test: true,
       provider_key: testProvider.key,
       provider_label: testProvider.label,
@@ -11906,6 +11901,7 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
             actor_user_id: actorUser.user_id || undefined,
             browser_installation_id: context?.browser_push.browser_installation_id || undefined,
             notification_key: notificationKey,
+            presentation: testPresentation,
             provider_key: testProvider.key,
             channels: [testChannel],
             notification_preferences: notificationRequestPreferences,
@@ -16637,6 +16633,7 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             <div class="inline-actions">
               <button type="button" class="secondary" data-notification-subscription-search>Search subscriptions</button>
             </div>
+            <p class="section-muted">Searches all active browser subscriptions in the selected organization. Each result identifies its originating app.</p>
             <label>
               Selected browser subscription
               <input name="browser_subscription_id" type="text" readonly />
