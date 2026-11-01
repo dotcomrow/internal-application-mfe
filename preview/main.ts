@@ -10837,8 +10837,11 @@ function platformNotificationBrowserDescription(userAgent: string): string {
   return `${browser} on ${device}`;
 }
 
-function syncPlatformNotificationSubscriptionSearchPanel(form: HTMLFormElement): boolean {
-  if (!form.isConnected) {
+function syncPlatformNotificationSubscriptionSearchPanel(
+  form: HTMLFormElement,
+  allowDisconnected = false,
+): boolean {
+  if (!form.isConnected && !allowDisconnected) {
     return false;
   }
   const searchButton = form.querySelector<HTMLButtonElement>("[data-notification-subscription-search]");
@@ -16890,7 +16893,10 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           });
         }
         const resultsContainer = form.querySelector<HTMLElement>("[data-notification-subscription-results]");
-        if (resultsContainer) syncPlatformNotificationSubscriptionSearchPanel(form);
+        // The form is still being constructed here, so it is not connected yet.
+        // Paint the current search state now; async callers still reject stale,
+        // disconnected forms and fall back to a full render.
+        if (resultsContainer) syncPlatformNotificationSubscriptionSearchPanel(form, true);
         const refreshButton = form.querySelector<HTMLButtonElement>("[data-notification-test-refresh]");
         if (refreshButton) {
           refreshButton.disabled = !app || isBusy || platformNotificationTestTargetType !== "current_browser";
