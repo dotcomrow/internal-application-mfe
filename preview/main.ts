@@ -748,6 +748,7 @@ interface PlatformManagementConfig {
 interface PlatformBrowserNotificationContext {
   context_id: string;
   thread_id: string;
+  notification_app_id: string;
   requested_at: string;
   preferred_channels: PlatformNotificationChannel[];
   fallback_channels: PlatformNotificationFallbackChannel[];
@@ -10055,7 +10056,7 @@ function readPlatformNotificationUserHint(): PlatformBrowserNotificationContext[
 }
 
 function createPlatformBrowserNotificationContextBase(
-  app: PlatformApp,
+  app: Pick<PlatformApp, "id">,
   operationType: PlatformOperationType,
 ): PlatformBrowserNotificationContext {
   const contextId = createUuid();
@@ -10064,6 +10065,7 @@ function createPlatformBrowserNotificationContextBase(
   return {
     context_id: contextId,
     thread_id: `platform-operation-request:${contextId}`,
+    notification_app_id: app.id,
     requested_at: new Date().toISOString(),
     preferred_channels: [...notificationPreferences.channel_order],
     fallback_channels: [...notificationPreferences.fallback_channels],
@@ -10118,7 +10120,7 @@ function normalizePlatformNotificationFallbackChannels(
 }
 
 async function resolveContractNotificationContext(
-  app: PlatformApp,
+  app: Pick<PlatformApp, "id">,
   operationType: PlatformOperationType,
   requestPermission = false,
 ): Promise<NotificationContext> {
@@ -10162,7 +10164,7 @@ async function resolveContractNotificationContext(
 
 function createPlatformBrowserNotificationContextFromContract(
   contractContext: NotificationContext,
-  app: PlatformApp,
+  app: Pick<PlatformApp, "id">,
   operationType: PlatformOperationType,
   registrationError?: string,
 ): PlatformBrowserNotificationContext {
@@ -10212,7 +10214,7 @@ function finalizePlatformBrowserNotificationContext(
 }
 
 async function resolvePlatformBrowserNotificationContext(
-  app: PlatformApp,
+  app: Pick<PlatformApp, "id">,
   operationType: PlatformOperationType,
   requestPermission = false,
 ): Promise<PlatformBrowserNotificationContext> {
@@ -10339,6 +10341,22 @@ function getPlatformNotificationCurrentHostApp(): PlatformApp | null {
     const previewHost = platformNotificationHostFromAppValue(app.preview_hostname || app.preview_url);
     return productionHost === host || previewHost === host;
   }) ?? null;
+}
+
+function getInternalOperationsNotificationApp(): PlatformApp | null {
+  const currentHostApp = getPlatformNotificationCurrentHostApp();
+  if (
+    currentHostApp?.keycloak_realm === "internal"
+    && currentHostApp.app_key === "internal"
+    && currentHostApp.status === "active"
+  ) {
+    return currentHostApp;
+  }
+  return platformApps.find((app) =>
+    app.keycloak_realm === "internal"
+    && app.app_key === "internal"
+    && app.status === "active"
+  ) ?? null;
 }
 
 function platformNotificationHostFromAppValue(value: string): string {
@@ -12217,7 +12235,13 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
     // before snapshotting the operation context so another device's preference
     // change is not replaced by this browser's stale IndexedDB value.
     await loadPreferenceBrowserSubscriptions(true, true);
-    const notificationContext = await resolvePlatformBrowserNotificationContext(app, operationType);
+    const notificationApp = getInternalOperationsNotificationApp();
+    if (!notificationApp) {
+      throw new Error(
+        "The active internal/internal app must be loaded before an internal operation can queue notifications.",
+      );
+    }
+    const notificationContext = await resolvePlatformBrowserNotificationContext(notificationApp, operationType);
     const idempotencyKey = `platform-app:${app.id}:${operationType}:${createUuid()}`;
     const receipt = await submitPlatformContractOperation({
       type: destructive
@@ -17915,9 +17939,9 @@ async function saveNotificationDeviceRouting(
     user_email: userEmail,
   };
   if (!target) {
-    const app = getPlatformNotificationTestTargetApp();
+    const app = getInternalOperationsNotificationApp();
     if (!app) {
-      throw new Error("Load or create a platform app before selecting the current notification device.");
+      throw new Error("Load the active internal/internal app before selecting the current notification device.");
     }
     const context = await resolvePlatformBrowserNotificationContext(app, "update", true);
     if (!context.browser_push.subscription_id && !context.browser_push.browser_installation_id) {
