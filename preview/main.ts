@@ -3165,6 +3165,9 @@ let userPreferences =
 let preferenceBrowserSubscriptionsStatus: "idle" | "loading" | "ready" | "error" = "idle";
 let preferenceBrowserSubscriptionsMessage = "";
 let preferenceBrowserSubscriptions: PlatformNotificationBrowserSubscriptionSearchResult[] = [];
+let preferenceBrowserSubscriptionsLoading = false;
+let preferenceBrowserSubscriptionsRefreshHandle: number | null = null;
+const PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS = 10_000;
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
 type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user" | "email";
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
@@ -8279,6 +8282,9 @@ function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void
   if (view !== "deployments") {
     stopPlatformManagementStatusPoll();
   }
+  if (view !== "preferences") {
+    stopPreferenceBrowserSubscriptionsRefresh();
+  }
   state.activeView = view;
   editingAuthAccountId = null;
   saveState();
@@ -8290,6 +8296,14 @@ function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void
 }
 
 function maybeLoadDataForActiveView(view: ViewId): void {
+  if (view === "preferences") {
+    void loadPreferenceBrowserSubscriptions(
+      preferenceBrowserSubscriptionsStatus !== "idle",
+      preferenceBrowserSubscriptionsStatus !== "idle",
+    ).finally(ensurePreferenceBrowserSubscriptionsRefresh);
+    return;
+  }
+
   if (view === "sync-lab") {
     void refreshContractSyncReceipts();
     return;
@@ -12199,6 +12213,10 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
 
   try {
     const destructive = operationType === "destroy" || operationType === "delete";
+    // Device routing is account-wide and stored on subscription records. Refresh it
+    // before snapshotting the operation context so another device's preference
+    // change is not replaced by this browser's stale IndexedDB value.
+    await loadPreferenceBrowserSubscriptions(true, true);
     const notificationContext = await resolvePlatformBrowserNotificationContext(app, operationType);
     const idempotencyKey = `platform-app:${app.id}:${operationType}:${createUuid()}`;
     const receipt = await submitPlatformContractOperation({
@@ -18015,22 +18033,92 @@ async function resetUserPreferences(): Promise<void> {
   await loadPreferenceBrowserSubscriptions(true);
 }
 
-async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> {
-  if (preferenceBrowserSubscriptionsStatus === "loading" || (!force && preferenceBrowserSubscriptionsStatus === "ready")) {
+function preferenceBrowserSubscriptionsFingerprint(
+  subscriptions = preferenceBrowserSubscriptions,
+  target = userPreferences.notifications.browserPushDeviceTarget,
+): string {
+  return JSON.stringify({
+    target,
+    subscriptions: subscriptions.map((subscription) => ({
+      id: subscription.id,
+      browser_installation_id: subscription.browser_installation_id,
+      status: subscription.status,
+      permission: subscription.permission,
+      is_preferred: subscription.is_preferred,
+      is_notification_target: subscription.is_notification_target,
+      browser_push_device_target: subscription.browser_push_device_target,
+      last_seen_at: subscription.last_seen_at,
+      date_updated: subscription.date_updated,
+    })),
+  });
+}
+
+function stopPreferenceBrowserSubscriptionsRefresh(): void {
+  if (preferenceBrowserSubscriptionsRefreshHandle === null) {
     return;
+  }
+  window.clearTimeout(preferenceBrowserSubscriptionsRefreshHandle);
+  preferenceBrowserSubscriptionsRefreshHandle = null;
+}
+
+function ensurePreferenceBrowserSubscriptionsRefresh(): void {
+  if (
+    preferenceBrowserSubscriptionsRefreshHandle !== null
+    || state.activeView !== "preferences"
+    || !activeContractRuntime
+  ) {
+    return;
+  }
+  preferenceBrowserSubscriptionsRefreshHandle = window.setTimeout(() => {
+    preferenceBrowserSubscriptionsRefreshHandle = null;
+    if (state.activeView !== "preferences" || !activeContractRuntime) {
+      return;
+    }
+    void loadPreferenceBrowserSubscriptions(true, true).finally(ensurePreferenceBrowserSubscriptionsRefresh);
+  }, PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS);
+}
+
+function refreshPreferenceBrowserSubscriptionsFromLifecycle(): void {
+  if (
+    state.activeView !== "preferences"
+    || !activeContractRuntime
+    || document.visibilityState === "hidden"
+  ) {
+    return;
+  }
+  stopPreferenceBrowserSubscriptionsRefresh();
+  void loadPreferenceBrowserSubscriptions(true, true).finally(ensurePreferenceBrowserSubscriptionsRefresh);
+}
+
+function handlePreferenceBrowserSubscriptionsVisibilityChange(): void {
+  if (document.visibilityState === "visible") {
+    refreshPreferenceBrowserSubscriptionsFromLifecycle();
+  }
+}
+
+async function loadPreferenceBrowserSubscriptions(force = false, background = false): Promise<boolean> {
+  if (preferenceBrowserSubscriptionsLoading || (!force && preferenceBrowserSubscriptionsStatus === "ready")) {
+    return false;
   }
   const user = readPlatformNotificationUserHint();
   const userEmail = user.email.trim().toLocaleLowerCase();
   if (!userEmail) {
-    preferenceBrowserSubscriptionsStatus = "error";
-    preferenceBrowserSubscriptionsMessage = "Sign in again so registered notification devices can be matched to your email address.";
-    render();
-    return;
+    if (!background) {
+      preferenceBrowserSubscriptionsStatus = "error";
+      preferenceBrowserSubscriptionsMessage = "Sign in again so registered notification devices can be matched to your email address.";
+      render();
+    }
+    return false;
   }
-  preferenceBrowserSubscriptionsStatus = "loading";
-  preferenceBrowserSubscriptionsMessage = "Loading registered notification devices...";
-  render();
+  preferenceBrowserSubscriptionsLoading = true;
+  if (!background) {
+    preferenceBrowserSubscriptionsStatus = "loading";
+    preferenceBrowserSubscriptionsMessage = "Loading registered notification devices...";
+    render();
+  }
   try {
+    const previousFingerprint = preferenceBrowserSubscriptionsFingerprint();
+    const previousTarget = userPreferences.notifications.browserPushDeviceTarget;
     const response = await requestPlatformAction<PlatformDirectusListResponse>(
       PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
       {
@@ -18070,15 +18158,27 @@ async function loadPreferenceBrowserSubscriptions(force = false): Promise<void> 
         browserPushDeviceTarget: inferredTarget,
       },
     };
+    if (previousTarget !== inferredTarget) {
+      persistUserPreferences();
+    }
     preferenceBrowserSubscriptionsStatus = "ready";
     preferenceBrowserSubscriptionsMessage = preferenceBrowserSubscriptions.length
       ? `${preferenceBrowserSubscriptions.length} registered device${preferenceBrowserSubscriptions.length === 1 ? "" : "s"}.`
       : "No active browser notification devices are registered for this account.";
+    if (!background || previousFingerprint !== preferenceBrowserSubscriptionsFingerprint()) {
+      render();
+    }
+    return true;
   } catch (error) {
-    preferenceBrowserSubscriptionsStatus = "error";
-    preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(error, "Unable to load registered notification devices.");
+    if (!background) {
+      preferenceBrowserSubscriptionsStatus = "error";
+      preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(error, "Unable to load registered notification devices.");
+      render();
+    }
+    return false;
+  } finally {
+    preferenceBrowserSubscriptionsLoading = false;
   }
-  render();
 }
 
 async function setPreferredNotificationDevice(subscriptionId: string): Promise<void> {
@@ -23861,6 +23961,9 @@ export function mountInternalOperationsMfe(
   });
 
   installUserPreferencesOpenListener();
+  window.addEventListener("focus", refreshPreferenceBrowserSubscriptionsFromLifecycle);
+  window.addEventListener("online", refreshPreferenceBrowserSubscriptionsFromLifecycle);
+  document.addEventListener("visibilitychange", handlePreferenceBrowserSubscriptionsVisibilityChange);
 
   setModuleRegistryConfigFromProps(rawProps);
   setAuthGatewayConfigFromProps(rawProps);
@@ -23902,6 +24005,10 @@ export function mountInternalOperationsMfe(
       cloudBillingLoading = false;
       platformManagementRefreshing = false;
       stopPlatformManagementStatusPoll();
+      stopPreferenceBrowserSubscriptionsRefresh();
+      window.removeEventListener("focus", refreshPreferenceBrowserSubscriptionsFromLifecycle);
+      window.removeEventListener("online", refreshPreferenceBrowserSubscriptionsFromLifecycle);
+      document.removeEventListener("visibilitychange", handlePreferenceBrowserSubscriptionsVisibilityChange);
         removeTouchNavigationPortal();
         uninstallInteractionScrollCapture();
         if (appRoot) {
