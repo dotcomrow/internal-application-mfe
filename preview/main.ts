@@ -63,6 +63,7 @@ type PlatformOperationStatus = "queued" | "running" | "succeeded" | "failed" | "
 type PlatformNotificationFallbackChannel = "email" | "sms";
 type PlatformNotificationChannel = "browser_push" | PlatformNotificationFallbackChannel;
 type PlatformNotificationTestProviderKey = "web-push:browser_push" | "smtp:default";
+type PlatformNotificationPresentationPreset = "basic" | "click_url" | "multiple_actions" | "image" | "full";
 type PlatformNotificationPreferenceProviderKey = PlatformNotificationTestProviderKey | "sms:default";
 type PlatformNotificationsPanel = "test" | "subscriptions";
 type PlatformNotificationTemplatesPanel = "list" | "editor";
@@ -1250,6 +1251,45 @@ const PLATFORM_NOTIFICATION_ACTIONS = {
 } as const;
 const PLATFORM_NOTIFICATION_BROWSER_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
 const PLATFORM_NOTIFICATION_EMAIL_TEST_TEMPLATE_KEY = "platform.notification.test.email";
+const PLATFORM_NOTIFICATION_PRESENTATION_PRESETS: Record<PlatformNotificationPresentationPreset, Record<string, unknown>> = {
+  basic: {},
+  click_url: {
+    url: "/?view=notifications&notification_test=click_url",
+  },
+  multiple_actions: {
+    url: "/?view=notifications&notification_test=multiple_actions",
+    actions: [
+      { id: "notifications", label: "Notifications", url: "/?view=notifications" },
+      { id: "preferences", label: "Preferences", url: "/?view=preferences" },
+      { id: "home", label: "Home", url: "/" },
+    ],
+  },
+  image: {
+    url: "/?view=notifications&notification_test=image",
+    image_url: "/api/cms/icon?kind=icon-512",
+    image_alt: "Suncoast application icon",
+  },
+  full: {
+    url: "/?view=notifications&notification_test=full",
+    image_url: "/api/cms/icon?kind=icon-512",
+    image_alt: "Suncoast application icon",
+    actions: [
+      {
+        id: "notifications",
+        label: "Notifications",
+        url: "/?view=notifications",
+        icon_url: "/api/cms/icon?kind=icon-32",
+      },
+      {
+        id: "preferences",
+        label: "Preferences",
+        url: "/?view=preferences",
+        icon_url: "/api/cms/icon?kind=icon-32",
+      },
+      { id: "home", label: "Home", url: "/" },
+    ],
+  },
+};
 const PLATFORM_NOTIFICATION_TEST_PROVIDERS: PlatformNotificationTestProvider[] = [
   {
     key: "web-push:browser_push",
@@ -11607,7 +11647,90 @@ function parsePlatformNotificationTestPresentationJson(raw: string): Record<stri
   }
   const record = asRecord(parsed);
   if (!record) throw new Error("Notification presentation must be a JSON object.");
-  return record;
+
+  const allowedKeys = new Set(["url", "image_url", "image_alt", "actions"]);
+  const unsupportedKey = Object.keys(record).find((key) => !allowedKeys.has(key));
+  if (unsupportedKey) {
+    throw new Error(`Notification presentation does not support "${unsupportedKey}".`);
+  }
+
+  const parseUrl = (
+    value: unknown,
+    label: string,
+    sameOrigin: boolean,
+  ): string | undefined => {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value !== "string") throw new Error(`${label} must be a URL string.`);
+    const candidate = value.trim();
+    if (!candidate) return undefined;
+    if (candidate.length > 2048) throw new Error(`${label} must be 2,048 characters or fewer.`);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(candidate, window.location.origin);
+    } catch {
+      throw new Error(`${label} must be a valid URL.`);
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error(`${label} must use HTTP or HTTPS.`);
+    }
+    if (sameOrigin && parsedUrl.origin !== window.location.origin) {
+      throw new Error(`${label} must point to this app's origin.`);
+    }
+    return candidate;
+  };
+
+  const url = parseUrl(record.url, "Notification click URL", true);
+  const imageUrl = parseUrl(record.image_url, "Notification image URL", false);
+  if (record.image_alt !== undefined && typeof record.image_alt !== "string") {
+    throw new Error("Notification image alt text must be a string.");
+  }
+  const imageAlt = typeof record.image_alt === "string" ? record.image_alt.trim() : "";
+  if (imageAlt.length > 200) {
+    throw new Error("Notification image alt text must be 200 characters or fewer.");
+  }
+
+  if (record.actions !== undefined && !Array.isArray(record.actions)) {
+    throw new Error("Notification actions must be an array.");
+  }
+  const rawActions = Array.isArray(record.actions) ? record.actions : [];
+  if (rawActions.length > 3) {
+    throw new Error("Notification presentation supports at most three actions.");
+  }
+  const actionIds = new Set<string>();
+  const actions = rawActions.map((candidate, index) => {
+    const action = asRecord(candidate);
+    if (!action) throw new Error(`Action ${index + 1} must be a JSON object.`);
+    const unsupportedActionKey = Object.keys(action).find((key) => !["id", "label", "url", "icon_url"].includes(key));
+    if (unsupportedActionKey) {
+      throw new Error(`Action ${index + 1} does not support "${unsupportedActionKey}".`);
+    }
+    if (typeof action.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(action.id.trim())) {
+      throw new Error(`Action ${index + 1} ID must be 1-64 letters, numbers, dots, underscores, or hyphens.`);
+    }
+    const id = action.id.trim();
+    if (actionIds.has(id)) throw new Error(`Notification action ID "${id}" is duplicated.`);
+    actionIds.add(id);
+    if (typeof action.label !== "string" || !action.label.trim()) {
+      throw new Error(`Action ${index + 1} requires a label.`);
+    }
+    const label = action.label.trim();
+    if (label.length > 80) throw new Error(`Action ${index + 1} label must be 80 characters or fewer.`);
+    const actionUrl = parseUrl(action.url, `Action ${index + 1} URL`, true);
+    const iconUrl = parseUrl(action.icon_url, `Action ${index + 1} icon URL`, false);
+    return {
+      id,
+      label,
+      ...(actionUrl ? { url: actionUrl } : {}),
+      ...(iconUrl ? { icon_url: iconUrl } : {}),
+    };
+  });
+
+  return {
+    ...(url ? { url } : {}),
+    ...(imageUrl ? { image_url: imageUrl } : {}),
+    ...(imageAlt ? { image_alt: imageAlt } : {}),
+    ...(actions.length ? { actions } : {}),
+  };
 }
 
 function getPlatformNotificationTestTemplateOptions(
@@ -16682,11 +16805,72 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             </label>
             <div class="organization-notification-test__results" data-notification-subscription-results></div>
           </div>
-          <label data-notification-presentation>
-            Presentation JSON
-            <textarea name="presentation_json" rows="7" spellcheck="false"></textarea>
-            <span class="section-muted">Optional same-origin URL, image_url, image_alt, and up to three declarative actions.</span>
-          </label>
+          <fieldset class="organization-notification-test__presentation" data-notification-presentation>
+            <legend>Browser presentation tests</legend>
+            <p class="section-muted">Choose a repeatable coverage case, then customize its click target, image, or action buttons before sending.</p>
+            <div class="inline-actions organization-notification-test__presentation-presets" aria-label="Presentation test cases">
+              <button type="button" class="secondary" data-notification-presentation-preset="basic">Basic</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="click_url">Click URL</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="multiple_actions">Multiple actions</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="image">Image</button>
+              <button type="button" class="secondary" data-notification-presentation-preset="full">Image + actions</button>
+            </div>
+            <div class="grid-two organization-notification-test__presentation-grid">
+              <label>
+                Notification click URL
+                <input name="presentation_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/?view=notifications" data-notification-presentation-control />
+              </label>
+              <label>
+                Notification image URL
+                <input name="presentation_image_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/path/to/image.png" data-notification-presentation-control />
+              </label>
+              <label class="organization-notification-test__presentation-wide">
+                Image alt text
+                <input name="presentation_image_alt" type="text" maxlength="200" autocomplete="off" placeholder="Describe the notification image" data-notification-presentation-control />
+              </label>
+            </div>
+            <div class="organization-notification-test__presentation-actions">
+              <div class="organization-notification-test__presentation-heading">
+                <strong>Action buttons</strong>
+                <span class="section-muted">Up to three. IDs must be unique; navigation URLs stay on this app's origin.</span>
+              </div>
+              ${[1, 2, 3].map((number) => `
+                <div class="organization-notification-test__presentation-action" data-notification-presentation-action="${number - 1}">
+                  <strong>Action ${number}</strong>
+                  <div class="grid-two organization-notification-test__presentation-action-grid">
+                    <label>
+                      ID
+                      <input name="presentation_action_${number}_id" type="text" maxlength="64" autocomplete="off" placeholder="open" data-notification-presentation-control />
+                    </label>
+                    <label>
+                      Label
+                      <input name="presentation_action_${number}_label" type="text" maxlength="80" autocomplete="off" placeholder="Open" data-notification-presentation-control />
+                    </label>
+                    <label>
+                      URL
+                      <input name="presentation_action_${number}_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/" data-notification-presentation-control />
+                    </label>
+                    <label>
+                      Icon URL
+                      <input name="presentation_action_${number}_icon_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/path/to/action-icon.png" data-notification-presentation-control />
+                    </label>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+            <details class="organization-notification-test__presentation-json">
+              <summary>Advanced presentation JSON</summary>
+              <label>
+                Presentation JSON
+                <textarea name="presentation_json" rows="10" spellcheck="false"></textarea>
+              </label>
+              <div class="inline-actions">
+                <button type="button" class="secondary" data-notification-presentation-apply-json>Apply JSON to fields</button>
+                <button type="button" class="secondary" data-notification-presentation-clear>Clear presentation</button>
+              </div>
+              <span class="section-muted">The JSON editor uses the engine's exact presentation contract for advanced or negative tests.</span>
+            </details>
+          </fieldset>
           <div class="grid-two" data-notification-basic-content>
             <label>
               Subject
@@ -16715,6 +16899,115 @@ function createPlatformNotificationTestPanel(): HTMLElement {
           presentationInput.value = platformNotificationTestPresentationJson;
           presentationInput.addEventListener("input", () => {
             platformNotificationTestPresentationJson = presentationInput.value;
+            presentationInput.setCustomValidity("");
+          });
+        }
+        const getPresentationControl = (name: string): HTMLInputElement | null => {
+          const control = form.elements.namedItem(name);
+          return control instanceof HTMLInputElement ? control : null;
+        };
+        const setPresentationControlValue = (name: string, value: unknown) => {
+          const control = getPresentationControl(name);
+          if (control) control.value = typeof value === "string" ? value : "";
+        };
+        const applyPresentationToControls = (presentation: Record<string, unknown>) => {
+          setPresentationControlValue("presentation_url", presentation.url);
+          setPresentationControlValue("presentation_image_url", presentation.image_url);
+          setPresentationControlValue("presentation_image_alt", presentation.image_alt);
+          const actions = Array.isArray(presentation.actions) ? presentation.actions : [];
+          for (let index = 0; index < 3; index += 1) {
+            const action = asRecord(actions[index]) ?? {};
+            const number = index + 1;
+            setPresentationControlValue(`presentation_action_${number}_id`, action.id);
+            setPresentationControlValue(`presentation_action_${number}_label`, action.label);
+            setPresentationControlValue(`presentation_action_${number}_url`, action.url);
+            setPresentationControlValue(`presentation_action_${number}_icon_url`, action.icon_url);
+          }
+        };
+        const presentationFromControls = (): Record<string, unknown> => {
+          const actions: Record<string, unknown>[] = [];
+          for (let index = 0; index < 3; index += 1) {
+            const number = index + 1;
+            const id = getPresentationControl(`presentation_action_${number}_id`)?.value.trim() || "";
+            const label = getPresentationControl(`presentation_action_${number}_label`)?.value.trim() || "";
+            const url = getPresentationControl(`presentation_action_${number}_url`)?.value.trim() || "";
+            const iconUrl = getPresentationControl(`presentation_action_${number}_icon_url`)?.value.trim() || "";
+            if (id || label || url || iconUrl) {
+              actions.push({
+                ...(id ? { id } : {}),
+                ...(label ? { label } : {}),
+                ...(url ? { url } : {}),
+                ...(iconUrl ? { icon_url: iconUrl } : {}),
+              });
+            }
+          }
+          const url = getPresentationControl("presentation_url")?.value.trim() || "";
+          const imageUrl = getPresentationControl("presentation_image_url")?.value.trim() || "";
+          const imageAlt = getPresentationControl("presentation_image_alt")?.value.trim() || "";
+          return {
+            ...(url ? { url } : {}),
+            ...(imageUrl ? { image_url: imageUrl } : {}),
+            ...(imageAlt ? { image_alt: imageAlt } : {}),
+            ...(actions.length ? { actions } : {}),
+          };
+        };
+        const syncPresentationJsonFromControls = () => {
+          platformNotificationTestPresentationJson = formatJsonForForm(presentationFromControls());
+          if (presentationInput instanceof HTMLTextAreaElement) {
+            presentationInput.value = platformNotificationTestPresentationJson;
+            presentationInput.setCustomValidity("");
+          }
+        };
+        try {
+          applyPresentationToControls(parsePlatformNotificationTestPresentationJson(platformNotificationTestPresentationJson));
+        } catch {
+          applyPresentationToControls({});
+        }
+        for (const control of form.querySelectorAll<HTMLInputElement>("[data-notification-presentation-control]")) {
+          control.disabled = isBusy;
+          control.addEventListener("input", syncPresentationJsonFromControls);
+        }
+        for (const presetButton of form.querySelectorAll<HTMLButtonElement>("[data-notification-presentation-preset]")) {
+          presetButton.disabled = isBusy;
+          presetButton.addEventListener("click", () => {
+            const presetKey = presetButton.dataset.notificationPresentationPreset as PlatformNotificationPresentationPreset | undefined;
+            if (!presetKey || !(presetKey in PLATFORM_NOTIFICATION_PRESENTATION_PRESETS)) return;
+            const presentation = PLATFORM_NOTIFICATION_PRESENTATION_PRESETS[presetKey];
+            platformNotificationTestPresentationJson = formatJsonForForm(presentation);
+            applyPresentationToControls(presentation);
+            if (presentationInput instanceof HTMLTextAreaElement) {
+              presentationInput.value = platformNotificationTestPresentationJson;
+              presentationInput.setCustomValidity("");
+            }
+          });
+        }
+        const applyPresentationJsonButton = form.querySelector<HTMLButtonElement>("[data-notification-presentation-apply-json]");
+        if (applyPresentationJsonButton) {
+          applyPresentationJsonButton.disabled = isBusy;
+          applyPresentationJsonButton.addEventListener("click", () => {
+            if (!(presentationInput instanceof HTMLTextAreaElement)) return;
+            try {
+              const presentation = parsePlatformNotificationTestPresentationJson(presentationInput.value);
+              platformNotificationTestPresentationJson = formatJsonForForm(presentation);
+              presentationInput.value = platformNotificationTestPresentationJson;
+              presentationInput.setCustomValidity("");
+              applyPresentationToControls(presentation);
+            } catch (error) {
+              presentationInput.setCustomValidity(error instanceof Error ? error.message : "Invalid notification presentation.");
+              presentationInput.reportValidity();
+            }
+          });
+        }
+        const clearPresentationButton = form.querySelector<HTMLButtonElement>("[data-notification-presentation-clear]");
+        if (clearPresentationButton) {
+          clearPresentationButton.disabled = isBusy;
+          clearPresentationButton.addEventListener("click", () => {
+            platformNotificationTestPresentationJson = "{}";
+            applyPresentationToControls({});
+            if (presentationInput instanceof HTMLTextAreaElement) {
+              presentationInput.value = platformNotificationTestPresentationJson;
+              presentationInput.setCustomValidity("");
+            }
           });
         }
         const appIdInput = form.elements.namedItem("notification_app_id");

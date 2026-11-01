@@ -2702,6 +2702,84 @@ button:disabled {
   line-height: 1.45;
   resize: vertical;
 }
+.organization-notification-test__presentation {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.55rem;
+  background: var(--app-surface-2);
+}
+.organization-notification-test__presentation[hidden] {
+  display: none;
+}
+.organization-notification-test__presentation > legend {
+  padding: 0 0.3rem;
+  color: var(--app-text);
+  font-weight: 700;
+}
+.organization-notification-test__presentation > .section-muted {
+  margin: 0;
+}
+.organization-notification-test__presentation-presets {
+  align-items: stretch;
+}
+.organization-notification-test__presentation-presets button {
+  flex: 1 1 8rem;
+}
+.organization-notification-test__presentation-grid,
+.organization-notification-test__presentation-action-grid {
+  align-items: end;
+}
+.organization-notification-test__presentation-wide {
+  grid-column: 1 / -1;
+}
+.organization-notification-test__presentation-actions {
+  display: grid;
+  gap: 0.5rem;
+}
+.organization-notification-test__presentation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.3rem 0.8rem;
+}
+.organization-notification-test__presentation-action {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.45rem;
+  background: var(--app-surface);
+}
+.organization-notification-test__presentation-action > strong {
+  font-size: 0.82rem;
+}
+.organization-notification-test__presentation-json {
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--app-border);
+  border-radius: 0.45rem;
+  background: var(--app-surface);
+}
+.organization-notification-test__presentation-json > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.organization-notification-test__presentation-json[open] {
+  display: grid;
+  gap: 0.55rem;
+}
+.organization-notification-test__presentation-json textarea[name="presentation_json"] {
+  min-height: 12rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  resize: vertical;
+}
 .organization-notification-test__lookup {
   display: grid;
   gap: 0.55rem;
