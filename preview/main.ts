@@ -2,6 +2,10 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+import {
+  notificationTestRequestPreferences,
+  type NotificationTestTargetType,
+} from "./notification-request-preferences";
 import type {
   AuthSnapshot,
   ContractErrorCode,
@@ -3230,7 +3234,7 @@ let preferenceBrowserSubscriptionsLoading = false;
 let preferenceBrowserSubscriptionsRefreshHandle: number | null = null;
 const PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS = 10_000;
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
-type PlatformNotificationTestTargetType = "current_browser" | "browser_subscription" | "user" | "email";
+type PlatformNotificationTestTargetType = NotificationTestTargetType;
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
   query: "",
   field: "all",
@@ -12056,7 +12060,10 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
     const correlationId = `internal-notification-test:${createUuid()}`;
     const testChannel = testProvider.channel;
     const notificationPreferences = resolveNotificationPreferences();
-    const notificationRequestPreferences: Record<string, unknown> = { ...notificationPreferences };
+    const notificationRequestPreferences = notificationTestRequestPreferences(
+      notificationPreferences,
+      platformNotificationTestTargetType,
+    );
     const notificationKey = selectedTestTemplate?.notification_key || testProvider.notificationKey;
     const requestedAt = nowStamp();
     const browserPushParameters = {
@@ -12118,7 +12125,9 @@ async function sendPlatformNotificationTest(form: HTMLFormElement): Promise<void
               notification_context_id: context?.context_id,
               notification_thread_id: context?.thread_id,
               notification_preferences: notificationRequestPreferences,
-              fallback_channels: context?.fallback_channels ?? notificationPreferences.fallback_channels,
+              fallback_channels: platformNotificationTestTargetType === "user"
+                ? undefined
+                : context?.fallback_channels ?? notificationPreferences.fallback_channels,
               email: testChannel === "email"
                 ? { target_domain: platformNotificationTestEmailTarget.split("@").pop() || undefined }
                 : undefined,
