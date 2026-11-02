@@ -24028,13 +24028,62 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
   });
 }
 
+function syncElementAttributes(target: Element, source: Element): void {
+  for (const attribute of Array.from(target.attributes)) {
+    if (!source.hasAttribute(attribute.name)) {
+      target.removeAttribute(attribute.name);
+    }
+  }
+  for (const attribute of Array.from(source.attributes)) {
+    target.setAttribute(attribute.name, attribute.value);
+  }
+}
+
+function replaceDirectChildrenWithoutCollapse(target: HTMLElement, source: HTMLElement): void {
+  syncElementAttributes(target, source);
+  const currentChildren = Array.from(target.childNodes);
+  const nextChildren = Array.from(source.childNodes);
+  const sharedLength = Math.min(currentChildren.length, nextChildren.length);
+
+  for (let index = 0; index < sharedLength; index += 1) {
+    currentChildren[index]?.replaceWith(nextChildren[index] as Node);
+  }
+  if (nextChildren.length > sharedLength) {
+    target.append(...nextChildren.slice(sharedLength));
+  }
+  for (let index = sharedLength; index < currentChildren.length; index += 1) {
+    currentChildren[index]?.remove();
+  }
+}
+
+function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement): boolean {
+  const currentPage = content.firstElementChild;
+  if (
+    currentPage instanceof HTMLElement
+    && currentPage.classList.contains("platform-notifications-page")
+    && nextPage.classList.contains("platform-notifications-page")
+  ) {
+    replaceDirectChildrenWithoutCollapse(currentPage, nextPage);
+    return true;
+  }
+  content.replaceChildren(nextPage);
+  return false;
+}
+
 function render(): void {
   if (!appRoot) {
     return;
   }
   const scrollState = getRenderScrollState(captureMfeManagementScrollState());
+  const updatingNotificationsInPlace = Boolean(
+    appRoot.querySelector(":scope > .app-shell > .page-content > .platform-notifications-page"),
+  ) && state.activeView === "notifications";
   const activeElement = getMfeActiveElement();
-  if (activeElement instanceof HTMLElement && isElementInsideMfeSurface(activeElement)) {
+  if (
+    !updatingNotificationsInPlace
+    && activeElement instanceof HTMLElement
+    && appRoot.contains(activeElement)
+  ) {
     activeElement.blur();
   }
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
@@ -24060,7 +24109,7 @@ function render(): void {
     contentContainer.className = "page-content";
   });
   content.className = "page-content";
-  content.replaceChildren(createContent());
+  const notificationPageUpdatedInPlace = updateRenderedPageContent(content, createContent());
 
   const topbar = existingShell?.querySelector<HTMLElement>(":scope > .app-topbar")
     ?? createElement("div", (topbarNode) => {
@@ -24104,20 +24153,22 @@ function render(): void {
   );
   syncContractDirtyState();
 
-  const restoreGeneration = ++renderScrollRestoreGeneration;
-  restoreMfeManagementScrollState(scrollState);
-  if (systemStatusHardwareDialogOpen) {
-    applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-  }
-  window.requestAnimationFrame(() => {
-    if (restoreGeneration !== renderScrollRestoreGeneration) {
-      return;
-    }
+  if (!notificationPageUpdatedInPlace) {
+    const restoreGeneration = ++renderScrollRestoreGeneration;
     restoreMfeManagementScrollState(scrollState);
     if (systemStatusHardwareDialogOpen) {
       applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
     }
-  });
+    window.requestAnimationFrame(() => {
+      if (restoreGeneration !== renderScrollRestoreGeneration) {
+        return;
+      }
+      restoreMfeManagementScrollState(scrollState);
+      if (systemStatusHardwareDialogOpen) {
+        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+      }
+    });
+  }
 
   if (navMode === "touch") {
     if (!touchNavigation && navigation) {

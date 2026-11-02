@@ -22,6 +22,25 @@ test("normal renders retain the mounted MFE shell", () => {
   assert.match(renderSource, /if \(!shell\.isConnected\)/);
 });
 
+test("notification background renders retain the existing notification page", () => {
+  const updateSource = sourceSection(
+    mainSource,
+    "function updateRenderedPageContent",
+    "function render(): void",
+  );
+  assert.match(updateSource, /currentPage\.classList\.contains\("platform-notifications-page"\)/);
+  assert.match(updateSource, /nextPage\.classList\.contains\("platform-notifications-page"\)/);
+  assert.match(updateSource, /replaceDirectChildrenWithoutCollapse\(currentPage, nextPage\)/);
+  assert.match(updateSource, /return true;/);
+
+  const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
+  assert.match(renderSource, /notificationPageUpdatedInPlace = updateRenderedPageContent\(content, createContent\(\)\)/);
+  assert.doesNotMatch(renderSource, /content\.replaceChildren\s*\(/);
+  assert.match(renderSource, /if \(!notificationPageUpdatedInPlace\)/);
+  assert.match(renderSource, /!updatingNotificationsInPlace[\s\S]*?appRoot\.contains\(activeElement\)/);
+  assert.doesNotMatch(renderSource, /isElementInsideMfeSurface\(activeElement\)/);
+});
+
 test("contract updates do not unmount or clear the MFE", () => {
   const updateSource = sourceSection(moduleSource, "    async update(input)", "    unmount() {");
   assert.doesNotMatch(updateSource, /unmountInternal\s*\(/);
