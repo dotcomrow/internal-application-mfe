@@ -23729,6 +23729,12 @@ type MfeScrollGestureStart = {
   y: number;
 };
 
+type MfeFocusSnapshot = {
+  selector: string;
+  selectionEnd: number | null;
+  selectionStart: number | null;
+};
+
 const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 1_000;
 const INTERACTION_SCROLL_CANCEL_THRESHOLD_PX = 14;
 const INTERACTION_SCROLL_CONTROL_SELECTOR = [
@@ -23764,6 +23770,46 @@ function getMfeActiveElement(): Element | null {
     activeElement = activeElement.shadowRoot.activeElement;
   }
   return activeElement;
+}
+
+function captureMfeFocusSnapshot(activeElement: Element | null): MfeFocusSnapshot | null {
+  if (!(activeElement instanceof HTMLElement) || !appRoot?.contains(activeElement)) {
+    return null;
+  }
+  const id = activeElement.id.trim();
+  const name = activeElement.getAttribute("name")?.trim() ?? "";
+  const selector = id
+    ? `#${CSS.escape(id)}`
+    : name
+      ? `${activeElement.tagName.toLowerCase()}[name="${CSS.escape(name)}"]`
+      : "";
+  if (!selector) {
+    return null;
+  }
+  const textControl = activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement;
+  return {
+    selector,
+    selectionStart: textControl ? activeElement.selectionStart : null,
+    selectionEnd: textControl ? activeElement.selectionEnd : null,
+  };
+}
+
+function restoreMfeFocusSnapshot(snapshot: MfeFocusSnapshot | null): void {
+  if (!snapshot || !appRoot) {
+    return;
+  }
+  const target = appRoot.querySelector<HTMLElement>(snapshot.selector);
+  if (!target || target === getMfeActiveElement()) {
+    return;
+  }
+  target.focus({ preventScroll: true });
+  if (
+    (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+    && snapshot.selectionStart !== null
+    && snapshot.selectionEnd !== null
+  ) {
+    target.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd);
+  }
 }
 
 function captureMfeManagementScrollState(): MfeManagementScrollState {
@@ -24028,6 +24074,32 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
   });
 }
 
+function restoreMfeMutationState(
+  state: MfeManagementScrollState,
+  focusSnapshot: MfeFocusSnapshot | null,
+): void {
+  restoreMfeFocusSnapshot(focusSnapshot);
+  restoreMfeManagementScrollState(state);
+}
+
+function scheduleMfeMutationStateRestore(
+  state: MfeManagementScrollState,
+  focusSnapshot: MfeFocusSnapshot | null,
+): void {
+  const restoreGeneration = ++renderScrollRestoreGeneration;
+  const restoreIfCurrent = () => {
+    if (restoreGeneration !== renderScrollRestoreGeneration) {
+      return;
+    }
+    restoreMfeMutationState(state, focusSnapshot);
+  };
+  restoreIfCurrent();
+  window.requestAnimationFrame(() => {
+    restoreIfCurrent();
+    window.requestAnimationFrame(restoreIfCurrent);
+  });
+}
+
 function syncElementAttributes(target: Element, source: Element): void {
   for (const attribute of Array.from(target.attributes)) {
     if (!source.hasAttribute(attribute.name)) {
@@ -24079,6 +24151,7 @@ function render(): void {
     appRoot.querySelector(":scope > .app-shell > .page-content > .platform-notifications-page"),
   ) && state.activeView === "notifications";
   const activeElement = getMfeActiveElement();
+  const focusSnapshot = captureMfeFocusSnapshot(activeElement);
   if (
     !updatingNotificationsInPlace
     && activeElement instanceof HTMLElement
@@ -24153,21 +24226,9 @@ function render(): void {
   );
   syncContractDirtyState();
 
-  if (!notificationPageUpdatedInPlace) {
-    const restoreGeneration = ++renderScrollRestoreGeneration;
-    restoreMfeManagementScrollState(scrollState);
-    if (systemStatusHardwareDialogOpen) {
-      applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-    }
-    window.requestAnimationFrame(() => {
-      if (restoreGeneration !== renderScrollRestoreGeneration) {
-        return;
-      }
-      restoreMfeManagementScrollState(scrollState);
-      if (systemStatusHardwareDialogOpen) {
-        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-      }
-    });
+  scheduleMfeMutationStateRestore(scrollState, focusSnapshot);
+  if (systemStatusHardwareDialogOpen && !notificationPageUpdatedInPlace) {
+    applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
   }
 
   if (navMode === "touch") {

@@ -36,9 +36,9 @@ test("notification background renders retain the existing notification page", ()
   const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
   assert.match(renderSource, /notificationPageUpdatedInPlace = updateRenderedPageContent\(content, createContent\(\)\)/);
   assert.doesNotMatch(renderSource, /content\.replaceChildren\s*\(/);
-  assert.match(renderSource, /if \(!notificationPageUpdatedInPlace\)/);
   assert.match(renderSource, /!updatingNotificationsInPlace[\s\S]*?appRoot\.contains\(activeElement\)/);
   assert.doesNotMatch(renderSource, /isElementInsideMfeSurface\(activeElement\)/);
+  assert.match(renderSource, /scheduleMfeMutationStateRestore\(scrollState, focusSnapshot\)/);
 });
 
 test("contract updates do not unmount or clear the MFE", () => {
@@ -73,8 +73,14 @@ test("an interaction position is consumed once and user scrolling cancels deferr
 
   const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
   assert.doesNotMatch(renderSource, /window\.setTimeout/);
-  assert.equal((renderSource.match(/window\.requestAnimationFrame/g) ?? []).length, 1);
-  assert.match(renderSource, /restoreGeneration !== renderScrollRestoreGeneration/);
+  const mutationRestoreSource = sourceSection(
+    mainSource,
+    "function scheduleMfeMutationStateRestore",
+    "function syncElementAttributes",
+  );
+  assert.equal((mutationRestoreSource.match(/window\.requestAnimationFrame/g) ?? []).length, 2);
+  assert.match(mutationRestoreSource, /restoreGeneration !== renderScrollRestoreGeneration/);
+  assert.match(mainSource, /focus\(\{ preventScroll: true \}\)/);
 });
 
 test("every programmatically-created button has an explicit type", () => {
