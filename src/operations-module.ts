@@ -356,9 +356,12 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
       if (!mountRoot) {
         return;
       }
-      unmountInternal();
-      mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
-      await mounted.ready;
+      if (!mounted) {
+        mounted = mountInternalOperationsMfe(mountRoot, getRegistryProps(), ctx.contractRuntime);
+        await mounted.ready;
+        return;
+      }
+      mounted.update(getRegistryProps());
     },
     unmount() {
       unmountInternal();

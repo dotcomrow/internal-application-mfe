@@ -363,6 +363,8 @@ body {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
+  scroll-behavior: auto;
   scroll-padding-bottom: 1rem;
 }`,
 

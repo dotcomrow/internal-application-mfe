@@ -7678,6 +7678,7 @@ function applyPreviewStyles(): void {
 
 export type InternalOperationsAppHandle = {
   ready: Promise<void>;
+  update: (rawProps: MfeManagerProps | Record<string, unknown> | null | undefined) => void;
   unmount: () => void;
 };
 
@@ -23778,16 +23779,29 @@ let interactionScrollCaptureInstalled = false;
 let interactionScrollGestureStart: MfeScrollGestureStart | null = null;
 let interactionScrollRestoreGeneration = 0;
 
-function isElementScrollable(element: HTMLElement): boolean {
-  return element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth;
+function getComposedParentElement(element: Element): HTMLElement | null {
+  if (element.parentElement) {
+    return element.parentElement;
+  }
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
+}
+
+function getMfeActiveElement(): Element | null {
+  const root = appRoot?.getRootNode();
+  let activeElement = root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+  while (activeElement instanceof HTMLElement && activeElement.shadowRoot?.activeElement) {
+    activeElement = activeElement.shadowRoot.activeElement;
+  }
+  return activeElement;
 }
 
 function captureAppRootAncestorScrollState(): Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }> {
   const snapshots: Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }> = [];
   const seen = new Set<HTMLElement>();
-  let current = appRoot?.parentElement ?? null;
+  let current = appRoot ? getComposedParentElement(appRoot) : null;
   while (current) {
-    if (!seen.has(current) && isElementScrollable(current)) {
+    if (!seen.has(current)) {
       seen.add(current);
       snapshots.push({
         element: current,
@@ -23795,19 +23809,19 @@ function captureAppRootAncestorScrollState(): Array<{ element: HTMLElement; scro
         scrollTop: current.scrollTop,
       });
     }
-    current = current.parentElement;
+    current = getComposedParentElement(current);
   }
   return snapshots;
 }
 
 function findNotificationScrollElement(anchor: HTMLElement): HTMLElement {
-  let current: HTMLElement | null = anchor.parentElement;
+  let current: HTMLElement | null = getComposedParentElement(anchor);
   while (current) {
     const overflowY = window.getComputedStyle(current).overflowY;
     if ((overflowY === "auto" || overflowY === "scroll") && current.scrollHeight > current.clientHeight) {
       return current;
     }
-    current = current.parentElement;
+    current = getComposedParentElement(current);
   }
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
@@ -24180,12 +24194,8 @@ function render(): void {
     return;
   }
   const scrollState = getRenderScrollState(captureMfeManagementScrollState());
-  const activeElement = document.activeElement;
-  if (
-    activeElement instanceof HTMLElement &&
-    appRoot.contains(activeElement) &&
-    activeElement.closest(".platform-notifications-page")
-  ) {
+  const activeElement = getMfeActiveElement();
+  if (activeElement instanceof HTMLElement && isElementInsideMfeSurface(activeElement)) {
     activeElement.blur();
   }
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
@@ -24205,54 +24215,54 @@ function render(): void {
     navigation = desktopNavigation;
   }
 
-  const existingPageContent = appRoot.querySelector<HTMLElement>(".page-content");
+  const existingShell = appRoot.querySelector<HTMLElement>(":scope > .app-shell");
+  const existingPageContent = existingShell?.querySelector<HTMLElement>(":scope > .page-content") ?? null;
   const content = existingPageContent ?? createElement("main", (contentContainer) => {
     contentContainer.className = "page-content";
   });
   content.className = "page-content";
   content.replaceChildren(createContent());
 
-  const topbar = createElement("div", (topbarNode) => {
-    topbarNode.className = "app-topbar";
-    if (navMode === "desktop" && desktopNavigation) {
-      topbarNode.append(desktopNavigation);
-    } else {
-      topbarNode.append(
-        createElement("span", (spacer) => {
+  const topbar = existingShell?.querySelector<HTMLElement>(":scope > .app-topbar")
+    ?? createElement("div", (topbarNode) => {
+      topbarNode.className = "app-topbar";
+    });
+  topbar.replaceChildren(
+    navMode === "desktop" && desktopNavigation
+      ? desktopNavigation
+      : createElement("span", (spacer) => {
           spacer.className = "app-topbar__spacer";
           spacer.setAttribute("aria-hidden", "true");
         }),
-      );
-    }
-  });
+  );
 
-  const shell = createElement("div", (shellNode) => {
+  const shell = existingShell ?? createElement("div", (shellNode) => {
     shellNode.className = "app-shell";
-
-    shellNode.append(topbar, content);
-
-    if (navMode === "touch") {
-      shellNode.classList.add("app-shell--touch");
-      shellNode.classList.remove("app-shell--desktop");
-    } else {
-      shellNode.classList.remove("app-shell--touch");
-      shellNode.classList.add("app-shell--desktop");
-    }
   });
+  shell.insertBefore(topbar, shell.firstChild);
+  shell.append(content);
+  if (navMode === "touch") {
+    shell.classList.add("app-shell--touch");
+    shell.classList.remove("app-shell--desktop");
+  } else {
+    shell.classList.remove("app-shell--touch");
+    shell.classList.add("app-shell--desktop");
+  }
   const publishDialog = createPublishToProdDialog();
   const platformAppConfirmDialog = createPlatformAppConfirmationDialog();
   const platformDeploySecretsDialog = createPlatformDeploySecretsDialog();
-  const rootChildren: HTMLElement[] = [shell];
-  if (publishDialog) {
-    rootChildren.push(publishDialog);
+  for (const child of Array.from(appRoot.children)) {
+    if (child !== shell) {
+      child.remove();
+    }
   }
-  if (platformAppConfirmDialog) {
-    rootChildren.push(platformAppConfirmDialog);
+  if (!shell.isConnected) {
+    appRoot.append(shell);
   }
-  if (platformDeploySecretsDialog) {
-    rootChildren.push(platformDeploySecretsDialog);
-  }
-  appRoot.replaceChildren(...rootChildren);
+  appRoot.append(
+    ...[publishDialog, platformAppConfirmDialog, platformDeploySecretsDialog]
+      .filter((dialog): dialog is HTMLElement => dialog !== null),
+  );
   syncContractDirtyState();
 
   restoreMfeManagementScrollState(scrollState);
@@ -24356,6 +24366,19 @@ export function mountInternalOperationsMfe(
   const ready = hydrateContractStorage(contractRuntime, rawProps);
   return {
     ready,
+    update(nextRawProps) {
+      if (activeContractRuntime !== contractRuntime || appRoot !== host) {
+        return;
+      }
+      activeMountRawProps = nextRawProps;
+      setModuleRegistryConfigFromProps(nextRawProps);
+      setAuthGatewayConfigFromProps(nextRawProps);
+      setVmStatsConfigFromProps(nextRawProps);
+      setRuntimeStatusConfigFromProps(nextRawProps);
+      setCloudBillingConfigFromProps(nextRawProps);
+      setPlatformManagementConfigFromProps(nextRawProps);
+      render();
+    },
     unmount() {
       contractRuntime.services.telemetry.event("mfe.internal.operations.unmounted", {
         moduleKey: contractRuntime.module.moduleKey,
