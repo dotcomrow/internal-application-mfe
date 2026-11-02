@@ -29,22 +29,33 @@ test("contract updates do not unmount or clear the MFE", () => {
   assert.match(updateSource, /mounted\.update\(getRegistryProps\(\)\)/);
 });
 
-test("scroll preservation crosses shadow roots and suppresses browser anchoring", () => {
-  const composedParentSource = sourceSection(
-    mainSource,
-    "function getComposedParentElement",
-    "function captureAppRootAncestorScrollState",
-  );
-  assert.match(composedParentSource, /root instanceof ShadowRoot/);
-  assert.match(composedParentSource, /root\.host instanceof HTMLElement/);
+test("scroll preservation remains MFE-local and suppresses browser anchoring", () => {
   const activeElementSource = sourceSection(
     mainSource,
     "function getMfeActiveElement",
-    "function captureAppRootAncestorScrollState",
+    "function captureMfeManagementScrollState",
   );
   assert.match(activeElementSource, /root instanceof ShadowRoot \? root\.activeElement/);
+  assert.doesNotMatch(mainSource, /window\.scrollTo\s*\(/);
+  assert.doesNotMatch(mainSource, /captureNotificationScrollAnchor|notificationAnchor:/);
   assert.match(styleSource, /\.page-content\s*\{[\s\S]*?overflow-anchor:\s*none;/);
   assert.match(styleSource, /\.page-content\s*\{[\s\S]*?scroll-behavior:\s*auto;/);
+});
+
+test("an interaction position is consumed once and user scrolling cancels deferred restoration", () => {
+  const interactionSource = sourceSection(
+    mainSource,
+    "const INTERACTION_SCROLL_RESTORE_WINDOW_MS",
+    "function restoreMfeManagementScrollState",
+  );
+  assert.match(interactionSource, /INTERACTION_SCROLL_RESTORE_WINDOW_MS = 1_000/);
+  assert.match(interactionSource, /function getRenderScrollState[\s\S]*?cancelPendingInteractionScrollState\(\);/);
+  assert.match(interactionSource, /function cancelPendingInteractionScrollOnUserScroll[\s\S]*?cancelScheduledRenderScrollRestore\(\);/);
+
+  const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
+  assert.doesNotMatch(renderSource, /window\.setTimeout/);
+  assert.equal((renderSource.match(/window\.requestAnimationFrame/g) ?? []).length, 1);
+  assert.match(renderSource, /restoreGeneration !== renderScrollRestoreGeneration/);
 });
 
 test("every programmatically-created button has an explicit type", () => {

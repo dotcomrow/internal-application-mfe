@@ -6225,15 +6225,6 @@ function applySystemStatusHardwareDialogScrollTop(scrollTop: number): void {
 
 function restoreSystemStatusHardwareDialogScrollTop(scrollTop: number): void {
   applySystemStatusHardwareDialogScrollTop(scrollTop);
-  window.requestAnimationFrame(() => {
-    applySystemStatusHardwareDialogScrollTop(scrollTop);
-    window.requestAnimationFrame(() => {
-      applySystemStatusHardwareDialogScrollTop(scrollTop);
-    });
-  });
-  window.setTimeout(() => {
-    applySystemStatusHardwareDialogScrollTop(scrollTop);
-  }, 80);
 }
 
 function renderSystemStatusHardwareDialogPreservingScroll(): void {
@@ -23730,20 +23721,7 @@ type MfeManagementScrollState = {
   pageScrollTop: number;
   pageScrollLeft: number;
   detailDialogScrollTop: number;
-  windowScrollX: number;
-  windowScrollY: number;
-  documentScrollTop: number;
-  documentScrollLeft: number;
-  bodyScrollTop: number;
-  bodyScrollLeft: number;
-  ancestorScrollState: Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }>;
   platformDetailsOpenState: Record<string, boolean>;
-  notificationAnchor: {
-    key: string;
-    viewportTop: number;
-    scrollElement: HTMLElement;
-    scrollTop: number;
-  } | null;
 };
 
 type MfeScrollGestureStart = {
@@ -23751,7 +23729,7 @@ type MfeScrollGestureStart = {
   y: number;
 };
 
-const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 10_000;
+const INTERACTION_SCROLL_RESTORE_WINDOW_MS = 1_000;
 const INTERACTION_SCROLL_CANCEL_THRESHOLD_PX = 14;
 const INTERACTION_SCROLL_CONTROL_SELECTOR = [
   "a[href]",
@@ -23777,15 +23755,7 @@ let pendingInteractionScrollState: MfeManagementScrollState | null = null;
 let pendingInteractionScrollStateExpiresAt = 0;
 let interactionScrollCaptureInstalled = false;
 let interactionScrollGestureStart: MfeScrollGestureStart | null = null;
-let interactionScrollRestoreGeneration = 0;
-
-function getComposedParentElement(element: Element): HTMLElement | null {
-  if (element.parentElement) {
-    return element.parentElement;
-  }
-  const root = element.getRootNode();
-  return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
-}
+let renderScrollRestoreGeneration = 0;
 
 function getMfeActiveElement(): Element | null {
   const root = appRoot?.getRootNode();
@@ -23796,69 +23766,12 @@ function getMfeActiveElement(): Element | null {
   return activeElement;
 }
 
-function captureAppRootAncestorScrollState(): Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }> {
-  const snapshots: Array<{ element: HTMLElement; scrollLeft: number; scrollTop: number }> = [];
-  const seen = new Set<HTMLElement>();
-  let current = appRoot ? getComposedParentElement(appRoot) : null;
-  while (current) {
-    if (!seen.has(current)) {
-      seen.add(current);
-      snapshots.push({
-        element: current,
-        scrollLeft: current.scrollLeft,
-        scrollTop: current.scrollTop,
-      });
-    }
-    current = getComposedParentElement(current);
-  }
-  return snapshots;
-}
-
-function findNotificationScrollElement(anchor: HTMLElement): HTMLElement {
-  let current: HTMLElement | null = getComposedParentElement(anchor);
-  while (current) {
-    const overflowY = window.getComputedStyle(current).overflowY;
-    if ((overflowY === "auto" || overflowY === "scroll") && current.scrollHeight > current.clientHeight) {
-      return current;
-    }
-    current = getComposedParentElement(current);
-  }
-  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
-}
-
-function captureNotificationScrollAnchor(preferredTarget?: Element | null): MfeManagementScrollState["notificationAnchor"] {
-  const notificationPage = appRoot?.querySelector<HTMLElement>(".platform-notifications-page");
-  if (!notificationPage) {
-    return null;
-  }
-  const preferredAnchor = preferredTarget?.closest<HTMLElement>("[data-mfe-scroll-anchor]");
-  const anchors = Array.from(notificationPage.querySelectorAll<HTMLElement>("[data-mfe-scroll-anchor]"));
-  const anchor = preferredAnchor && notificationPage.contains(preferredAnchor)
-    ? preferredAnchor
-    : anchors.find((candidate) => {
-      const rect = candidate.getBoundingClientRect();
-      return rect.bottom > 0 && rect.top < window.innerHeight;
-    }) ?? notificationPage;
-  const key = anchor.dataset.mfeScrollAnchor;
-  if (!key) {
-    return null;
-  }
-  const scrollElement = findNotificationScrollElement(anchor);
-  return {
-    key,
-    viewportTop: anchor.getBoundingClientRect().top,
-    scrollElement,
-    scrollTop: scrollElement.scrollTop,
-  };
-}
-
-function captureMfeManagementScrollState(preferredTarget?: Element | null): MfeManagementScrollState {
+function captureMfeManagementScrollState(): MfeManagementScrollState {
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
   const organizationList = appRoot?.querySelector<HTMLElement>(".organization-app-list__items");
   const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
   const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
-  const scrollingElement = document.scrollingElement as HTMLElement | null;
   const platformDetailsOpenState: Record<string, boolean> = {};
   appRoot?.querySelectorAll<HTMLDetailsElement>("details[data-platform-details-key]").forEach((details) => {
     const key = details.dataset.platformDetailsKey;
@@ -23873,15 +23786,7 @@ function captureMfeManagementScrollState(preferredTarget?: Element | null): MfeM
     pageScrollTop: pageContent?.scrollTop ?? 0,
     pageScrollLeft: pageContent?.scrollLeft ?? 0,
     detailDialogScrollTop: detailDialogBody?.scrollTop ?? 0,
-    windowScrollX: window.scrollX,
-    windowScrollY: window.scrollY,
-    documentScrollTop: scrollingElement?.scrollTop ?? 0,
-    documentScrollLeft: scrollingElement?.scrollLeft ?? 0,
-    bodyScrollTop: document.body?.scrollTop ?? 0,
-    bodyScrollLeft: document.body?.scrollLeft ?? 0,
-    ancestorScrollState: captureAppRootAncestorScrollState(),
     platformDetailsOpenState,
-    notificationAnchor: captureNotificationScrollAnchor(preferredTarget),
   };
 }
 
@@ -23956,40 +23861,17 @@ function cancelPendingInteractionScrollState(): void {
   pendingInteractionScrollState = null;
   pendingInteractionScrollStateExpiresAt = 0;
   interactionScrollGestureStart = null;
-  interactionScrollRestoreGeneration += 1;
 }
 
-function scheduleScrollStateRestore(state: MfeManagementScrollState): void {
-  const restoreGeneration = interactionScrollRestoreGeneration;
-  const restoreIfCurrent = () => {
-    if (
-      pendingInteractionScrollState !== state
-      || Date.now() > pendingInteractionScrollStateExpiresAt
-      || restoreGeneration !== interactionScrollRestoreGeneration
-    ) {
-      return;
-    }
-    restoreMfeManagementScrollState(state);
-  };
-  restoreIfCurrent();
-  window.requestAnimationFrame(() => {
-    restoreIfCurrent();
-    window.requestAnimationFrame(() => {
-      restoreIfCurrent();
-    });
-  });
-  for (const delay of [0, 50, 120, 250, 500, 900]) {
-    window.setTimeout(() => {
-      restoreIfCurrent();
-    }, delay);
-  }
+function cancelScheduledRenderScrollRestore(): void {
+  renderScrollRestoreGeneration += 1;
 }
 
 function rememberPreInteractionScrollState(event?: Event): void {
   if (!appRoot) {
     return;
   }
-  if (event && !isMfeScrollPreservingInteractionEvent(event)) {
+  if (event && !isMfeInteractionEvent(event)) {
     return;
   }
   if (
@@ -23997,38 +23879,29 @@ function rememberPreInteractionScrollState(event?: Event): void {
     || event?.type === "mousedown"
     || event?.type === "touchstart"
   ) {
+    cancelScheduledRenderScrollRestore();
     rememberInteractionScrollGestureStart(event);
   }
-  if (
-    pendingInteractionScrollState &&
-    Date.now() <= pendingInteractionScrollStateExpiresAt &&
-    event?.type === "focusin"
-  ) {
-    scheduleScrollStateRestore(pendingInteractionScrollState);
+  if (event && !isMfeScrollPreservingInteractionEvent(event)) {
+    cancelPendingInteractionScrollState();
     return;
   }
-  pendingInteractionScrollState = captureMfeManagementScrollState(event ? getEventElementTarget(event) : null);
+  pendingInteractionScrollState = captureMfeManagementScrollState();
   pendingInteractionScrollStateExpiresAt = Date.now() + INTERACTION_SCROLL_RESTORE_WINDOW_MS;
-  if (event?.type === "focusin" || event?.type === "keydown") {
-    scheduleScrollStateRestore(pendingInteractionScrollState);
-  }
 }
 
 function getRenderScrollState(capturedState: MfeManagementScrollState): MfeManagementScrollState {
-  if (pendingInteractionScrollState && Date.now() <= pendingInteractionScrollStateExpiresAt) {
-    return pendingInteractionScrollState;
-  }
-  pendingInteractionScrollState = null;
-  pendingInteractionScrollStateExpiresAt = 0;
-  return capturedState;
+  const state = pendingInteractionScrollState && Date.now() <= pendingInteractionScrollStateExpiresAt
+    ? pendingInteractionScrollState
+    : capturedState;
+  cancelPendingInteractionScrollState();
+  return state;
 }
 
 const PRE_INTERACTION_SCROLL_EVENTS = [
   "pointerdown",
   "mousedown",
   "touchstart",
-  "keydown",
-  "focusin",
 ] as const;
 
 const POST_INTERACTION_SCROLL_EVENTS = [
@@ -24043,33 +23916,34 @@ const CANCEL_INTERACTION_SCROLL_EVENTS = [
   "wheel",
   "touchmove",
   "pointermove",
+  "keydown",
 ] as const;
 
-function restorePendingInteractionScrollState(event?: Event): void {
-  if (!pendingInteractionScrollState || Date.now() > pendingInteractionScrollStateExpiresAt) {
-    cancelPendingInteractionScrollState();
-    return;
-  }
+function expirePendingInteractionScrollStateAfterEvent(event?: Event): void {
   if (event && !isMfeScrollPreservingInteractionEvent(event)) {
     return;
   }
-  scheduleScrollStateRestore(pendingInteractionScrollState);
+  const pendingState = pendingInteractionScrollState;
+  window.setTimeout(() => {
+    if (pendingInteractionScrollState === pendingState) {
+      cancelPendingInteractionScrollState();
+    }
+  }, 0);
 }
 
 function cancelPendingInteractionScrollOnUserScroll(event: Event): void {
-  if (!pendingInteractionScrollState) {
-    return;
-  }
   if (!isMfeInteractionEvent(event)) {
     return;
   }
   if (
     event.type !== "wheel"
+      && event.type !== "keydown"
       && getInteractionScrollGestureDistance(event) < INTERACTION_SCROLL_CANCEL_THRESHOLD_PX
   ) {
     return;
   }
   cancelPendingInteractionScrollState();
+  cancelScheduledRenderScrollRestore();
 }
 
 function installInteractionScrollCapture(): void {
@@ -24084,7 +23958,7 @@ function installInteractionScrollCapture(): void {
     });
   }
   for (const eventName of POST_INTERACTION_SCROLL_EVENTS) {
-    document.addEventListener(eventName, restorePendingInteractionScrollState, {
+    document.addEventListener(eventName, expirePendingInteractionScrollStateAfterEvent, {
       capture: true,
       passive: true,
     });
@@ -24107,7 +23981,7 @@ function uninstallInteractionScrollCapture(): void {
     });
   }
   for (const eventName of POST_INTERACTION_SCROLL_EVENTS) {
-    document.removeEventListener(eventName, restorePendingInteractionScrollState, {
+    document.removeEventListener(eventName, expirePendingInteractionScrollStateAfterEvent, {
       capture: true,
     });
   }
@@ -24118,6 +23992,7 @@ function uninstallInteractionScrollCapture(): void {
   }
   interactionScrollCaptureInstalled = false;
   cancelPendingInteractionScrollState();
+  cancelScheduledRenderScrollRestore();
 }
 
 function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
@@ -24126,7 +24001,6 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
   const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
   const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
-  const scrollingElement = document.scrollingElement as HTMLElement | null;
 
   if (Number.isFinite(state.listScrollTop) && list) {
     list.scrollTop = Math.max(0, Math.floor(state.listScrollTop));
@@ -24146,47 +24020,12 @@ function restoreMfeManagementScrollState(state: MfeManagementScrollState): void 
   if (Number.isFinite(state.detailDialogScrollTop) && detailDialogBody) {
     detailDialogBody.scrollTop = Math.max(0, Math.floor(state.detailDialogScrollTop));
   }
-  for (const snapshot of state.ancestorScrollState) {
-    snapshot.element.scrollTop = Math.max(0, Math.floor(snapshot.scrollTop));
-    snapshot.element.scrollLeft = Math.max(0, Math.floor(snapshot.scrollLeft));
-  }
-  if (Number.isFinite(state.documentScrollTop) && scrollingElement) {
-    scrollingElement.scrollTop = Math.max(0, Math.floor(state.documentScrollTop));
-  }
-  if (Number.isFinite(state.documentScrollLeft) && scrollingElement) {
-    scrollingElement.scrollLeft = Math.max(0, Math.floor(state.documentScrollLeft));
-  }
-  if (Number.isFinite(state.bodyScrollTop) && document.body) {
-    document.body.scrollTop = Math.max(0, Math.floor(state.bodyScrollTop));
-  }
-  if (Number.isFinite(state.bodyScrollLeft) && document.body) {
-    document.body.scrollLeft = Math.max(0, Math.floor(state.bodyScrollLeft));
-  }
   appRoot?.querySelectorAll<HTMLDetailsElement>("details[data-platform-details-key]").forEach((details) => {
     const key = details.dataset.platformDetailsKey;
     if (key && Object.prototype.hasOwnProperty.call(state.platformDetailsOpenState, key)) {
       details.open = state.platformDetailsOpenState[key];
     }
   });
-  if (Number.isFinite(state.windowScrollX) && Number.isFinite(state.windowScrollY)) {
-    const y = Math.max(0, Math.floor(Math.max(state.windowScrollY, state.documentScrollTop, state.bodyScrollTop)));
-    const x = Math.max(0, Math.floor(Math.max(state.windowScrollX, state.documentScrollLeft, state.bodyScrollLeft)));
-    window.scrollTo(x, y);
-  }
-  if (state.notificationAnchor && state.notificationAnchor.scrollElement.isConnected) {
-    const nextAnchor = appRoot?.querySelector<HTMLElement>(
-      `[data-mfe-scroll-anchor="${CSS.escape(state.notificationAnchor.key)}"]`,
-    );
-    if (nextAnchor) {
-      const delta = nextAnchor.getBoundingClientRect().top - state.notificationAnchor.viewportTop;
-      if (Number.isFinite(delta) && Math.abs(delta) >= 0.5) {
-        state.notificationAnchor.scrollElement.scrollTop = Math.max(
-          0,
-          state.notificationAnchor.scrollTop + delta,
-        );
-      }
-    }
-  }
 }
 
 function render(): void {
@@ -24265,45 +24104,19 @@ function render(): void {
   );
   syncContractDirtyState();
 
+  const restoreGeneration = ++renderScrollRestoreGeneration;
   restoreMfeManagementScrollState(scrollState);
   if (systemStatusHardwareDialogOpen) {
-    restoreSystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
+    applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
   }
   window.requestAnimationFrame(() => {
+    if (restoreGeneration !== renderScrollRestoreGeneration) {
+      return;
+    }
     restoreMfeManagementScrollState(scrollState);
     if (systemStatusHardwareDialogOpen) {
       applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
     }
-    window.requestAnimationFrame(() => {
-      restoreMfeManagementScrollState(scrollState);
-      if (systemStatusHardwareDialogOpen) {
-        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-      }
-    });
-    window.setTimeout(() => {
-      restoreMfeManagementScrollState(scrollState);
-      if (systemStatusHardwareDialogOpen) {
-        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-      }
-    }, 0);
-    window.setTimeout(() => {
-      restoreMfeManagementScrollState(scrollState);
-      if (systemStatusHardwareDialogOpen) {
-        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-      }
-    }, 80);
-    window.setTimeout(() => {
-      restoreMfeManagementScrollState(scrollState);
-      if (systemStatusHardwareDialogOpen) {
-        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-      }
-    }, 180);
-    window.setTimeout(() => {
-      restoreMfeManagementScrollState(scrollState);
-      if (systemStatusHardwareDialogOpen) {
-        applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
-      }
-    }, 360);
   });
 
   if (navMode === "touch") {
