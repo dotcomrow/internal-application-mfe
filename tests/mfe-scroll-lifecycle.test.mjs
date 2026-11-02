@@ -30,7 +30,7 @@ test("notification background renders retain the existing notification page", ()
   );
   assert.match(updateSource, /currentPage\.classList\.contains\("platform-notifications-page"\)/);
   assert.match(updateSource, /nextPage\.classList\.contains\("platform-notifications-page"\)/);
-  assert.match(updateSource, /replaceDirectChildrenWithoutCollapse\(currentPage, nextPage\)/);
+  assert.match(updateSource, /replaceDirectChildrenWithoutCollapse\(currentPage, nextPage, preservedChildren\)/);
   assert.match(updateSource, /return true;/);
 
   const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
@@ -39,6 +39,39 @@ test("notification background renders retain the existing notification page", ()
   assert.match(renderSource, /!updatingNotificationsInPlace[\s\S]*?appRoot\.contains\(activeElement\)/);
   assert.doesNotMatch(renderSource, /isElementInsideMfeSurface\(activeElement\)/);
   assert.match(renderSource, /scheduleMfeMutationStateRestore\(scrollState, focusSnapshot\)/);
+});
+
+test("notification dropdowns remain mounted while data loads and selections change", () => {
+  const targetPanelSource = sourceSection(
+    mainSource,
+    "function createPlatformNotificationTargetPanel",
+    "function createPlatformNotificationTestPanel",
+  );
+  assert.match(targetPanelSource, /select\.disabled = apps\.length === 0/);
+  assert.match(targetPanelSource, /option\.textContent = "No apps loaded"/);
+  assert.match(targetPanelSource, /data\.notificationTargetStatus|dataset\.notificationTargetStatus/);
+
+  const synchronizationSource = sourceSection(
+    mainSource,
+    "function syncNotificationTargetSelect",
+    "function updateRenderedPageContent",
+  );
+  assert.match(synchronizationSource, /syncNotificationSelectOptions\(currentSelect, nextSelect\)/);
+  assert.match(synchronizationSource, /getNotificationSelectOptionSignature/);
+  assert.match(synchronizationSource, /currentSelect\.value = nextValue/);
+  assert.match(synchronizationSource, /syncNotificationTargetPanel/);
+  assert.match(synchronizationSource, /function syncNotificationTestPanel/);
+  assert.match(synchronizationSource, /current: currentForm, next: nextForm/);
+
+  const updateSource = sourceSection(
+    mainSource,
+    "function updateRenderedPageContent",
+    "function render(): void",
+  );
+  assert.match(updateSource, /current: currentTargetPanel/);
+  assert.match(updateSource, /next: nextTargetPanel/);
+  assert.match(updateSource, /current: currentTestPanel/);
+  assert.match(updateSource, /next: nextTestPanel/);
 });
 
 test("contract updates do not unmount or clear the MFE", () => {

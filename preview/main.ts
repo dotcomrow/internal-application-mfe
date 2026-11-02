@@ -16570,6 +16570,7 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
     panel.dataset.mfeScrollAnchor = "notifications-target";
     panel.append(
       createElement("div", (header) => {
+        header.dataset.notificationTargetHeader = "true";
         header.className = "section-title-wrap section-title-wrap--inline";
         header.append(
           createElement("div", (copy) => {
@@ -16600,28 +16601,20 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
       }),
     );
 
-    if (apps.length === 0) {
-      panel.append(
-        createElement("p", (p) => {
-          p.className = "section-muted";
-          p.textContent = platformManagementLoading
+    panel.append(
+      createElement("p", (status) => {
+        status.dataset.notificationTargetStatus = "true";
+        status.className = "section-muted organization-notification-test__lookup-message";
+        status.hidden = apps.length > 0 && organizationOptions.length > 0;
+        status.textContent = apps.length === 0
+          ? platformManagementLoading
             ? "Loading apps..."
-            : "No platform apps are available for notification testing.";
-        }),
-      );
-      return panel;
-    }
-
-    if (organizationOptions.length === 0) {
-      panel.append(
-        createElement("p", (p) => {
-          p.className = "section-muted organization-notification-test__lookup-message";
-          p.textContent = platformManagementLoading
+            : "No platform apps are available for notification testing."
+          : platformManagementLoading
             ? "Loading organizations..."
             : "No organizations were returned by the platform registry. Reload this view before searching subscriptions.";
-        }),
-      );
-    }
+      }),
+    );
 
     panel.append(
       createElement("div", (controls) => {
@@ -16662,7 +16655,16 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
             label.append(
               createElement("select", (select) => {
                 select.name = "notification_app_id";
+                select.disabled = apps.length === 0;
                 select.value = targetApp?.id || "";
+                if (apps.length === 0) {
+                  select.append(
+                    createElement("option", (option) => {
+                      option.value = "";
+                      option.textContent = "No apps loaded";
+                    }),
+                  );
+                }
                 for (const app of apps) {
                   select.append(
                     createElement("option", (option) => {
@@ -16688,10 +16690,12 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
       }),
     );
 
-    if (scope) {
-      panel.append(
-        createElement("div", (meta) => {
-          meta.className = "platform-notifications-target__meta";
+    panel.append(
+      createElement("div", (meta) => {
+        meta.dataset.notificationTargetMeta = "true";
+        meta.className = "platform-notifications-target__meta";
+        meta.hidden = !scope;
+        if (scope) {
           meta.append(
             createElement("span", (item) => {
               item.textContent = scope.organizationId
@@ -16702,9 +16706,9 @@ function createPlatformNotificationTargetPanel(apps: PlatformApp[], targetApp: P
               item.textContent = `App ${scope.appId}`;
             }),
           );
-        }),
-      );
-    }
+        }
+      }),
+    );
   });
 }
 
@@ -17078,17 +17082,22 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             getSelectedPlatformOrganization()?.id ||
             "";
         }
+        const getCurrentNotificationTestProvider = () => getPlatformNotificationTestProvider(
+          normalizePlatformNotificationTestProviderKey(
+            form.elements.namedItem("provider_key") instanceof HTMLSelectElement
+              ? (form.elements.namedItem("provider_key") as HTMLSelectElement).value
+              : platformNotificationTestProviderKey,
+          ),
+        );
         const canSubmitCurrentNotificationTestForm = () => {
-          if (!app || isBusy) {
+          if (
+            !getPlatformNotificationTestTargetApp()
+            || platformNotificationTestStatus === "checking"
+            || platformNotificationTestStatus === "sending"
+          ) {
             return false;
           }
-          const currentProvider = getPlatformNotificationTestProvider(
-            normalizePlatformNotificationTestProviderKey(
-              form.elements.namedItem("provider_key") instanceof HTMLSelectElement
-                ? (form.elements.namedItem("provider_key") as HTMLSelectElement).value
-                : platformNotificationTestProviderKey,
-            ),
-          );
+          const currentProvider = getCurrentNotificationTestProvider();
           const currentTargetType = normalizePlatformNotificationTargetTypeForProvider(
             form.elements.namedItem("target_type") instanceof HTMLSelectElement
               ? (form.elements.namedItem("target_type") as HTMLSelectElement).value
@@ -17228,13 +17237,20 @@ function createPlatformNotificationTestPanel(): HTMLElement {
             : platformNotificationTestTemplateId;
           templateSelect.disabled = !usesTemplateSelector || isBusy || platformNotificationTemplatesStatus === "loading" || !testTemplateOptions.length;
           templateSelect.addEventListener("change", () => {
+            const currentProvider = getCurrentNotificationTestProvider();
+            const currentApp = getPlatformNotificationTestTargetApp();
+            const currentScope = getPlatformNotificationAppScope(currentApp);
+            const currentTargetType = normalizePlatformNotificationTargetTypeForProvider(
+              targetSelect instanceof HTMLSelectElement ? targetSelect.value : platformNotificationTestTargetType,
+              currentProvider,
+            );
             platformNotificationTestTemplateId = templateSelect.value;
             seedPlatformNotificationTestParametersForTemplate(
-              findPlatformNotificationTestTemplate(platformNotificationTestTemplateId, testProvider),
-              app,
-              testProvider,
-              platformNotificationTestTargetType,
-              scope,
+              findPlatformNotificationTestTemplate(platformNotificationTestTemplateId, currentProvider),
+              currentApp,
+              currentProvider,
+              currentTargetType,
+              currentScope,
             );
             render();
           });
@@ -17269,24 +17285,26 @@ function createPlatformNotificationTestPanel(): HTMLElement {
         const basicContentField = form.querySelector<HTMLElement>("[data-notification-basic-content]");
         const presentationField = form.querySelector<HTMLElement>("[data-notification-presentation]");
         const syncTargetFields = () => {
+          const currentProvider = getCurrentNotificationTestProvider();
           const targetType = targetSelect instanceof HTMLSelectElement
-            ? normalizePlatformNotificationTargetTypeForProvider(targetSelect.value, testProvider)
+            ? normalizePlatformNotificationTargetTypeForProvider(targetSelect.value, currentProvider)
             : platformNotificationTestTargetType;
           if (currentTargetField) currentTargetField.hidden = targetType !== "current_browser";
-          if (lookupTargetField) lookupTargetField.hidden = testProvider.channel !== "browser_push" || targetType !== "browser_subscription";
-          if (emailTargetField) emailTargetField.hidden = testProvider.channel !== "email" && targetType !== "user";
+          if (lookupTargetField) lookupTargetField.hidden = currentProvider.channel !== "browser_push" || targetType !== "browser_subscription";
+          if (emailTargetField) emailTargetField.hidden = currentProvider.channel !== "email" && targetType !== "user";
           if (emailTargetLabel) {
             emailTargetLabel.textContent = targetType === "user" ? "User email address" : "Recipient email address";
           }
-          if (basicContentField) basicContentField.hidden = usesTemplateSelector;
-          if (presentationField) presentationField.hidden = testProvider.channel !== "browser_push";
+          if (basicContentField) basicContentField.hidden = isPlatformNotificationTemplateProvider(currentProvider);
+          if (presentationField) presentationField.hidden = currentProvider.channel !== "browser_push";
         };
         syncTargetFields();
         if (targetSelect instanceof HTMLSelectElement) {
           targetSelect.addEventListener("change", () => {
+            const currentProvider = getCurrentNotificationTestProvider();
             platformNotificationTestTargetType = normalizePlatformNotificationTargetTypeForProvider(
               targetSelect.value,
-              testProvider,
+              currentProvider,
             );
             if (platformNotificationTestTargetType === "current_browser") {
               platformNotificationTestBrowserSubscriptionId = "";
@@ -24111,21 +24129,188 @@ function syncElementAttributes(target: Element, source: Element): void {
   }
 }
 
-function replaceDirectChildrenWithoutCollapse(target: HTMLElement, source: HTMLElement): void {
+function replaceDirectChildrenWithoutCollapse(
+  target: HTMLElement,
+  source: HTMLElement,
+  preservedChildren: Array<{ current: Node; next: Node }> = [],
+): void {
   syncElementAttributes(target, source);
-  const currentChildren = Array.from(target.childNodes);
   const nextChildren = Array.from(source.childNodes);
-  const sharedLength = Math.min(currentChildren.length, nextChildren.length);
+  const preservedCurrentChildren = new Set(preservedChildren.map((entry) => entry.current));
+  let cursor = target.firstChild;
 
-  for (let index = 0; index < sharedLength; index += 1) {
-    currentChildren[index]?.replaceWith(nextChildren[index] as Node);
+  for (const nextChild of nextChildren) {
+    const desiredChild = preservedChildren.find((entry) => entry.next === nextChild)?.current ?? nextChild;
+    if (cursor === desiredChild) {
+      cursor = cursor.nextSibling;
+      continue;
+    }
+    if (preservedCurrentChildren.has(desiredChild)) {
+      if (cursor) {
+        target.insertBefore(desiredChild, cursor);
+        cursor.remove();
+        cursor = desiredChild.nextSibling;
+      } else {
+        target.append(desiredChild);
+        cursor = null;
+      }
+      continue;
+    }
+    if (cursor && preservedCurrentChildren.has(cursor)) {
+      target.insertBefore(desiredChild, cursor);
+      continue;
+    }
+    if (cursor) {
+      const replacedChild = cursor;
+      cursor = cursor.nextSibling;
+      replacedChild.replaceWith(desiredChild);
+    } else {
+      target.append(desiredChild);
+    }
   }
-  if (nextChildren.length > sharedLength) {
-    target.append(...nextChildren.slice(sharedLength));
+  while (cursor) {
+    const childToRemove = cursor;
+    cursor = cursor.nextSibling;
+    if (!preservedCurrentChildren.has(childToRemove)) {
+      childToRemove.remove();
+    }
   }
-  for (let index = sharedLength; index < currentChildren.length; index += 1) {
-    currentChildren[index]?.remove();
+}
+
+function syncNotificationTargetSelect(currentPanel: HTMLElement, nextPanel: HTMLElement, name: string): void {
+  const currentSelect = currentPanel.querySelector<HTMLSelectElement>(`select[name="${CSS.escape(name)}"]`);
+  const nextSelect = nextPanel.querySelector<HTMLSelectElement>(`select[name="${CSS.escape(name)}"]`);
+  if (!currentSelect || !nextSelect) {
+    return;
   }
+  const nextValue = nextSelect.value;
+  syncElementAttributes(currentSelect, nextSelect);
+  syncNotificationSelectOptions(currentSelect, nextSelect);
+  currentSelect.value = nextValue;
+}
+
+function getNotificationSelectOptionSignature(select: HTMLSelectElement): string {
+  return Array.from(select.options)
+    .map((option) => JSON.stringify({
+      value: option.value,
+      text: option.text,
+      disabled: option.disabled,
+      organizationId: option.dataset.organizationId || "",
+    }))
+    .join("|");
+}
+
+function syncNotificationSelectOptions(currentSelect: HTMLSelectElement, nextSelect: HTMLSelectElement): void {
+  if (getNotificationSelectOptionSignature(currentSelect) !== getNotificationSelectOptionSignature(nextSelect)) {
+    currentSelect.replaceChildren(...Array.from(nextSelect.childNodes));
+  }
+}
+
+function syncNotificationTargetPanel(currentPanel: HTMLElement, nextPanel: HTMLElement): void {
+  syncElementAttributes(currentPanel, nextPanel);
+  const currentHeader = currentPanel.querySelector<HTMLElement>("[data-notification-target-header]");
+  const nextHeader = nextPanel.querySelector<HTMLElement>("[data-notification-target-header]");
+  if (currentHeader && nextHeader) {
+    replaceDirectChildrenWithoutCollapse(currentHeader, nextHeader);
+  }
+  const currentStatus = currentPanel.querySelector<HTMLElement>("[data-notification-target-status]");
+  const nextStatus = nextPanel.querySelector<HTMLElement>("[data-notification-target-status]");
+  if (currentStatus && nextStatus) {
+    syncElementAttributes(currentStatus, nextStatus);
+    currentStatus.textContent = nextStatus.textContent;
+  }
+  syncNotificationTargetSelect(currentPanel, nextPanel, "notification_organization_id");
+  syncNotificationTargetSelect(currentPanel, nextPanel, "notification_app_id");
+  const currentMeta = currentPanel.querySelector<HTMLElement>("[data-notification-target-meta]");
+  const nextMeta = nextPanel.querySelector<HTMLElement>("[data-notification-target-meta]");
+  if (currentMeta && nextMeta) {
+    syncElementAttributes(currentMeta, nextMeta);
+    currentMeta.replaceChildren(...Array.from(nextMeta.childNodes));
+  }
+}
+
+function syncNotificationFormControl(currentForm: HTMLFormElement, nextControl: Element): void {
+  const name = nextControl.getAttribute("name")?.trim() ?? "";
+  if (!name) {
+    return;
+  }
+  const currentControl = currentForm.elements.namedItem(name);
+  if (!(currentControl instanceof HTMLElement) || currentControl.tagName !== nextControl.tagName) {
+    return;
+  }
+  syncElementAttributes(currentControl, nextControl);
+  if (currentControl instanceof HTMLSelectElement && nextControl instanceof HTMLSelectElement) {
+    const nextValue = nextControl.value;
+    syncNotificationSelectOptions(currentControl, nextControl);
+    currentControl.value = nextValue;
+    return;
+  }
+  if (currentControl instanceof HTMLInputElement && nextControl instanceof HTMLInputElement) {
+    currentControl.checked = nextControl.checked;
+    currentControl.value = nextControl.value;
+    return;
+  }
+  if (currentControl instanceof HTMLTextAreaElement && nextControl instanceof HTMLTextAreaElement) {
+    currentControl.value = nextControl.value;
+  }
+}
+
+function syncNotificationTestPanel(currentPanel: HTMLElement, nextPanel: HTMLElement): void {
+  syncElementAttributes(currentPanel, nextPanel);
+  const currentForm = currentPanel.querySelector<HTMLFormElement>("form");
+  const nextForm = nextPanel.querySelector<HTMLFormElement>("form");
+  if (!currentForm || !nextForm) {
+    return;
+  }
+  for (const nextControl of Array.from(nextForm.querySelectorAll("select[name], input[name], textarea[name]"))) {
+    syncNotificationFormControl(currentForm, nextControl);
+  }
+  const stateSelectors = [
+    "[data-notification-target-type-control]",
+    "[data-notification-target-current]",
+    "[data-notification-target-lookup]",
+    "[data-notification-target-email]",
+    "[data-notification-template-panel]",
+    "[data-notification-basic-content]",
+    "[data-notification-presentation]",
+  ];
+  for (const selector of stateSelectors) {
+    const currentElement = currentForm.querySelector<HTMLElement>(selector);
+    const nextElement = nextForm.querySelector<HTMLElement>(selector);
+    if (currentElement && nextElement) {
+      currentElement.hidden = nextElement.hidden;
+    }
+  }
+  const buttonSelectors = [
+    "[data-notification-template-reload]",
+    "[data-notification-subscription-search]",
+    "[data-notification-test-refresh]",
+    "[data-notification-presentation-preset]",
+    "[data-notification-presentation-apply-json]",
+    "[data-notification-presentation-clear]",
+    'button[type="submit"]',
+  ];
+  for (const selector of buttonSelectors) {
+    const currentButtons = Array.from(currentForm.querySelectorAll<HTMLButtonElement>(selector));
+    const nextButtons = Array.from(nextForm.querySelectorAll<HTMLButtonElement>(selector));
+    for (let index = 0; index < Math.min(currentButtons.length, nextButtons.length); index += 1) {
+      currentButtons[index].disabled = nextButtons[index].disabled;
+      currentButtons[index].textContent = nextButtons[index].textContent;
+    }
+  }
+  const textSelectors = [
+    "[data-notification-template-label]",
+    "[data-notification-template-status]",
+    "[data-notification-target-email-label]",
+  ];
+  for (const selector of textSelectors) {
+    const currentElement = currentForm.querySelector<HTMLElement>(selector);
+    const nextElement = nextForm.querySelector<HTMLElement>(selector);
+    if (currentElement && nextElement) {
+      currentElement.textContent = nextElement.textContent;
+    }
+  }
+  replaceDirectChildrenWithoutCollapse(currentPanel, nextPanel, [{ current: currentForm, next: nextForm }]);
 }
 
 function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement): boolean {
@@ -24135,7 +24320,23 @@ function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement):
     && currentPage.classList.contains("platform-notifications-page")
     && nextPage.classList.contains("platform-notifications-page")
   ) {
-    replaceDirectChildrenWithoutCollapse(currentPage, nextPage);
+    const currentTargetPanel = currentPage.querySelector<HTMLElement>(":scope > .platform-notifications-target");
+    const nextTargetPanel = nextPage.querySelector<HTMLElement>(":scope > .platform-notifications-target");
+    const preservedChildren: Array<{ current: Node; next: Node }> = [];
+    if (currentTargetPanel && nextTargetPanel) {
+      syncNotificationTargetPanel(currentTargetPanel, nextTargetPanel);
+      preservedChildren.push({
+        current: currentTargetPanel,
+        next: nextTargetPanel,
+      });
+    }
+    const currentTestPanel = currentPage.querySelector<HTMLElement>(":scope > .organization-notification-test");
+    const nextTestPanel = nextPage.querySelector<HTMLElement>(":scope > .organization-notification-test");
+    if (currentTestPanel && nextTestPanel) {
+      syncNotificationTestPanel(currentTestPanel, nextTestPanel);
+      preservedChildren.push({ current: currentTestPanel, next: nextTestPanel });
+    }
+    replaceDirectChildrenWithoutCollapse(currentPage, nextPage, preservedChildren);
     return true;
   }
   content.replaceChildren(nextPage);
