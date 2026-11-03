@@ -370,8 +370,6 @@ body {
 .page-content > [data-mfe-page-root] {
   min-width: 0;
   max-width: 100%;
-  overflow-x: clip;
-  overflow-y: visible;
   overflow-anchor: none;
 }`,
 

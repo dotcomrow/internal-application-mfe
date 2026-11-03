@@ -92,10 +92,10 @@ test("scroll preservation remains MFE-local and suppresses browser anchoring", (
   assert.doesNotMatch(mainSource, /captureNotificationScrollAnchor|notificationAnchor:/);
   assert.match(styleSource, /\.page-content\s*\{[\s\S]*?overflow-anchor:\s*none;/);
   assert.match(styleSource, /\.page-content\s*\{[\s\S]*?scroll-behavior:\s*auto;/);
-  assert.match(
-    styleSource,
-    /\.page-content > \[data-mfe-page-root\]\s*\{[\s\S]*?overflow-x:\s*clip;[\s\S]*?overflow-y:\s*visible;[\s\S]*?overflow-anchor:\s*none;/,
-  );
+  const pageRootStyle = styleSource.match(/\.page-content > \[data-mfe-page-root\]\s*\{([^}]*)\}/);
+  assert.ok(pageRootStyle, "Missing shared MFE page-root styles");
+  assert.match(pageRootStyle[1], /overflow-anchor:\s*none;/);
+  assert.doesNotMatch(pageRootStyle[1], /overflow(?:-x|-y)?\s*:/);
   assert.doesNotMatch(
     styleSource,
     /\.(?:platform-notifications-page|platform-notification-templates-page|preferences-page)\s*\{[^}]*overflow-x:\s*hidden;/,
