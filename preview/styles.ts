@@ -366,6 +366,13 @@ body {
   overflow-anchor: none;
   scroll-behavior: auto;
   scroll-padding-bottom: 1rem;
+}
+.page-content > [data-mfe-page-root] {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+  overflow-anchor: none;
 }`,
 
 cards: `.section-card {
@@ -2149,7 +2156,6 @@ button:disabled {
   gap: 0.75rem;
   min-height: 0;
   max-width: 100%;
-  overflow-x: hidden;
 }
 .platform-notification-templates-page {
   display: grid;
@@ -2157,7 +2163,6 @@ button:disabled {
   gap: 0.75rem;
   min-height: 0;
   max-width: 100%;
-  overflow-x: hidden;
 }
 .preferences-page {
   display: grid;
@@ -2165,7 +2170,6 @@ button:disabled {
   gap: 0.75rem;
   min-height: 0;
   max-width: 100%;
-  overflow-x: hidden;
 }
 .preferences-summary {
   align-items: stretch;

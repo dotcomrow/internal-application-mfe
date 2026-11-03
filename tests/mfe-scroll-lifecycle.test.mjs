@@ -92,6 +92,57 @@ test("scroll preservation remains MFE-local and suppresses browser anchoring", (
   assert.doesNotMatch(mainSource, /captureNotificationScrollAnchor|notificationAnchor:/);
   assert.match(styleSource, /\.page-content\s*\{[\s\S]*?overflow-anchor:\s*none;/);
   assert.match(styleSource, /\.page-content\s*\{[\s\S]*?scroll-behavior:\s*auto;/);
+  assert.match(
+    styleSource,
+    /\.page-content > \[data-mfe-page-root\]\s*\{[\s\S]*?overflow-x:\s*clip;[\s\S]*?overflow-y:\s*visible;[\s\S]*?overflow-anchor:\s*none;/,
+  );
+  assert.doesNotMatch(
+    styleSource,
+    /\.(?:platform-notifications-page|platform-notification-templates-page|preferences-page)\s*\{[^}]*overflow-x:\s*hidden;/,
+  );
+  assert.doesNotMatch(mainSource, /scrollIntoView\s*\(/);
+  assert.doesNotMatch(mainSource, /(?:window|document|document\.documentElement|document\.body)\.scrollTo\s*\(/);
+
+  const contentSource = sourceSection(mainSource, "function createContent(): HTMLElement", "function createPublishToProdDialog");
+  const viewIds = [
+    "overview",
+    "system-status",
+    "runtime-status",
+    "billing",
+    "auth-gateways",
+    "mfe-management",
+    "organization",
+    "deployments",
+    "notifications",
+    "templates",
+    "sync-lab",
+    "operations-lab",
+    "realtime-lab",
+    "preferences",
+  ];
+  for (const viewId of viewIds) {
+    assert.match(contentSource, new RegExp(`case "${viewId}":`));
+  }
+  assert.match(contentSource, /content\.dataset\.mfePageRoot = state\.activeView/);
+  assert.equal((contentSource.match(/content = create[A-Za-z]+Page\(\)/g) ?? []).length, viewIds.length + 1);
+
+  const captureSource = sourceSection(
+    mainSource,
+    "function captureMfeManagementScrollState",
+    "function isElementInsideMfeSurface",
+  );
+  assert.match(captureSource, /\.page-content > \[data-mfe-page-root\]/);
+  assert.match(captureSource, /activePageScrollTop:\s*activePage\?\.scrollTop \?\? 0/);
+  assert.match(captureSource, /activePageScrollLeft:\s*activePage\?\.scrollLeft \?\? 0/);
+
+  const restoreSource = sourceSection(
+    mainSource,
+    "function restoreMfeManagementScrollState",
+    "function restoreMfeMutationState",
+  );
+  assert.match(restoreSource, /\.page-content > \[data-mfe-page-root\]/);
+  assert.match(restoreSource, /activePage\.scrollTop = Math\.max\(0, Math\.floor\(state\.activePageScrollTop\)\)/);
+  assert.match(restoreSource, /activePage\.scrollLeft = Math\.max\(0, Math\.floor\(state\.activePageScrollLeft\)\)/);
 });
 
 test("an interaction position is consumed once and user scrolling cancels deferred restoration", () => {

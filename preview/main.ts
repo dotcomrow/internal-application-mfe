@@ -23333,38 +23333,56 @@ function createMfeManagementPage(): HTMLElement {
 }
 
 function createContent(): HTMLElement {
+  let content: HTMLElement;
   switch (state.activeView) {
     case "system-status":
-      return createSystemStatusPage();
+      content = createSystemStatusPage();
+      break;
     case "runtime-status":
-      return createRuntimeStatusPage();
+      content = createRuntimeStatusPage();
+      break;
     case "billing":
-      return createCloudBillingPage();
+      content = createCloudBillingPage();
+      break;
     case "auth-gateways":
-      return createAuthGatewayPage();
+      content = createAuthGatewayPage();
+      break;
     case "mfe-management":
-      return createMfeManagementPage();
+      content = createMfeManagementPage();
+      break;
     case "organization":
-      return createPlatformOrganizationPage();
+      content = createPlatformOrganizationPage();
+      break;
     case "deployments":
-      return createPlatformManagementPage();
+      content = createPlatformManagementPage();
+      break;
     case "notifications":
-      return createPlatformNotificationsPage();
+      content = createPlatformNotificationsPage();
+      break;
     case "templates":
-      return createPlatformNotificationTemplatesPage();
+      content = createPlatformNotificationTemplatesPage();
+      break;
     case "sync-lab":
-      return createSyncLabPage();
+      content = createSyncLabPage();
+      break;
     case "operations-lab":
-      return createOperationsLabPage();
+      content = createOperationsLabPage();
+      break;
     case "realtime-lab":
-      return createRealtimeLabPage();
+      content = createRealtimeLabPage();
+      break;
     case "preferences":
-      return createPreferencesPage();
+      content = createPreferencesPage();
+      break;
     case "overview":
-      return createOverviewPage();
+      content = createOverviewPage();
+      break;
     default:
-      return createOverviewPage();
+      content = createOverviewPage();
+      break;
   }
+  content.dataset.mfePageRoot = state.activeView;
+  return content;
 }
 
 function createPublishToProdDialog(): HTMLElement | null {
@@ -23733,6 +23751,8 @@ function createPlatformDeploySecretsDialog(): HTMLElement | null {
 }
 
 type MfeManagementScrollState = {
+  activePageScrollTop: number;
+  activePageScrollLeft: number;
   listScrollTop: number;
   organizationListScrollTop: number;
   organizationWorkspaceScrollTop: number;
@@ -23831,6 +23851,9 @@ function restoreMfeFocusSnapshot(snapshot: MfeFocusSnapshot | null): void {
 }
 
 function captureMfeManagementScrollState(): MfeManagementScrollState {
+  const activePage = appRoot?.querySelector<HTMLElement>(
+    ":scope > .app-shell > .page-content > [data-mfe-page-root]",
+  );
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
   const organizationList = appRoot?.querySelector<HTMLElement>(".organization-app-list__items");
   const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
@@ -23844,6 +23867,8 @@ function captureMfeManagementScrollState(): MfeManagementScrollState {
     }
   });
   return {
+    activePageScrollTop: activePage?.scrollTop ?? 0,
+    activePageScrollLeft: activePage?.scrollLeft ?? 0,
     listScrollTop: list?.scrollTop ?? 0,
     organizationListScrollTop: organizationList?.scrollTop ?? 0,
     organizationWorkspaceScrollTop: organizationWorkspace?.scrollTop ?? 0,
@@ -24060,12 +24085,21 @@ function uninstallInteractionScrollCapture(): void {
 }
 
 function restoreMfeManagementScrollState(state: MfeManagementScrollState): void {
+  const activePage = appRoot?.querySelector<HTMLElement>(
+    ":scope > .app-shell > .page-content > [data-mfe-page-root]",
+  );
   const list = appRoot?.querySelector<HTMLElement>(".module-browser-list__items");
   const organizationList = appRoot?.querySelector<HTMLElement>(".organization-app-list__items");
   const organizationWorkspace = appRoot?.querySelector<HTMLElement>(".organization-workspace-panel");
   const pageContent = appRoot?.querySelector<HTMLElement>(".page-content");
   const detailDialogBody = appRoot?.querySelector<HTMLElement>(".module-detail-dialog__body");
 
+  if (Number.isFinite(state.activePageScrollTop) && activePage) {
+    activePage.scrollTop = Math.max(0, Math.floor(state.activePageScrollTop));
+  }
+  if (Number.isFinite(state.activePageScrollLeft) && activePage) {
+    activePage.scrollLeft = Math.max(0, Math.floor(state.activePageScrollLeft));
+  }
   if (Number.isFinite(state.listScrollTop) && list) {
     list.scrollTop = Math.max(0, Math.floor(state.listScrollTop));
   }
