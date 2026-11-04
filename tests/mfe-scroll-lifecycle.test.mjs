@@ -145,7 +145,7 @@ test("scroll preservation remains MFE-local and suppresses browser anchoring", (
   assert.match(restoreSource, /activePage\.scrollLeft = Math\.max\(0, Math\.floor\(state\.activePageScrollLeft\)\)/);
 });
 
-test("an interaction position is consumed once and user scrolling cancels deferred restoration", () => {
+test("deferred restoration is limited to focused controls and cancelled by user scrolling", () => {
   const interactionSource = sourceSection(
     mainSource,
     "const INTERACTION_SCROLL_RESTORE_WINDOW_MS",
@@ -163,6 +163,7 @@ test("an interaction position is consumed once and user scrolling cancels deferr
     "function syncElementAttributes",
   );
   assert.equal((mutationRestoreSource.match(/window\.requestAnimationFrame/g) ?? []).length, 2);
+  assert.match(mutationRestoreSource, /restoreIfCurrent\(\);[\s\S]*?if \(!focusSnapshot\) \{\s*return;/);
   assert.match(mutationRestoreSource, /restoreGeneration !== renderScrollRestoreGeneration/);
   assert.match(mainSource, /focus\(\{ preventScroll: true \}\)/);
 });

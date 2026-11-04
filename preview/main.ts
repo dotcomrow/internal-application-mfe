@@ -24146,6 +24146,11 @@ function scheduleMfeMutationStateRestore(
     restoreMfeMutationState(state, focusSnapshot);
   };
   restoreIfCurrent();
+  // Without a focused control there is nothing to repair on a later frame. A
+  // delayed write here can overwrite scrolling that starts while data loads.
+  if (!focusSnapshot) {
+    return;
+  }
   window.requestAnimationFrame(() => {
     restoreIfCurrent();
     window.requestAnimationFrame(restoreIfCurrent);
