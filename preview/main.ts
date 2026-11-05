@@ -8898,6 +8898,7 @@ const PLATFORM_APP_DIRECTUS_FIELDS = [
   "template_ref",
   "template_commit_sha",
   "last_deployed_at",
+  "deployed_source_version",
   "last_error",
   "config_json",
   "date_created",
