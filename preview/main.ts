@@ -12363,17 +12363,52 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
       savedApp = normalizePlatformApp({ ...payload, ...savedRaw, id: asString(savedRaw.id, id) });
       operationType = "create";
       editingPlatformAppId = savedApp.id;
-      setToast(deployAfterSave ? `Created app ${appKey}; queueing deployment...` : `Created app ${appKey}.`, "success");
+      setToast(`Created app ${appKey}; registering authentication routes...`, "success");
     }
 
+    await ensurePlatformAppAuthGatewayRegistrations(savedApp);
+
     if (deployAfterSave) {
+      setToast(`Authentication routes registered for ${appKey}; queueing deployment...`, "success");
       await queuePlatformAppOperation(savedApp, operationType);
     } else {
+      setToast(`Saved app ${appKey} and registered its authentication routes.`, "success");
       await loadPlatformManagement(true);
     }
   } catch (error) {
     setToast(formatPlatformManagementError(error, "Failed to save platform app."), "error");
   }
+}
+
+async function ensurePlatformAppAuthGatewayRegistrations(app: PlatformApp): Promise<void> {
+  if (!isAuthGatewayConfigured()) {
+    throw new Error("Auth gateway backend is not configured; unable to register application redirect URLs.");
+  }
+
+  const registrations: RegistryAuthGatewayAppUpsertPayload[] = [
+    {
+      slug: app.app_auth_slug_production || app.app_key,
+      display_name: `${app.display_name || app.app_key} Production`,
+      base_url: app.production_url,
+      base_urls: [app.production_url],
+      enabled: true,
+    },
+    {
+      slug: app.app_auth_slug_preview || `${app.app_key}-preview`,
+      display_name: `${app.display_name || app.app_key} Preview`,
+      base_url: app.preview_url,
+      base_urls: [app.preview_url],
+      enabled: true,
+    },
+  ];
+
+  for (const registration of registrations) {
+    if (!registration.slug || !registration.base_url) {
+      throw new Error("Both production and preview auth slugs and URLs are required before an app can be registered.");
+    }
+  }
+
+  await Promise.all(registrations.map((registration) => upsertAuthGatewayApp(registration)));
 }
 
 async function queuePlatformAppOperation(app: PlatformApp, operationType: PlatformOperationType): Promise<void> {
