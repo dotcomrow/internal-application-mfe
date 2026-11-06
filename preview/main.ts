@@ -253,6 +253,23 @@ interface RegistryAuthGatewayAppUpsertResponse {
   app: RegistryAuthGatewayApp;
 }
 
+interface RegistryAuthGatewayOwnedAppsDeletePayload {
+  module_key: string;
+  apps: Array<{
+    slug: string;
+    base_url: string;
+  }>;
+}
+
+interface RegistryAuthGatewayOwnedAppsDeleteResponse {
+  ok: boolean;
+  result: {
+    module_key: string;
+    requested_slugs: string[];
+    deleted: number;
+  };
+}
+
 interface VmSystemProfile {
   id: string;
   name: string;
@@ -740,6 +757,7 @@ interface AuthGatewayBackendConfig {
   appsPath: string;
   appPath: string;
   upsertPath: string;
+  deleteOwnedPath: string;
 }
 
 interface PlatformManagementConfig {
@@ -1147,6 +1165,7 @@ const DEFAULT_AUTH_GATEWAY_BASE_URL = "https://login.suncoast.systems";
 const DEFAULT_AUTH_APPS_PATH = "/api/auth/apps";
 const DEFAULT_AUTH_APP_PATH = "/api/auth/apps/{slug}";
 const DEFAULT_AUTH_UPSERT_PATH = "/v1/auth/apps/upsert";
+const DEFAULT_AUTH_DELETE_OWNED_PATH = "/v1/auth/apps/delete-owned";
 const DEFAULT_CLOUD_BILLING_BASE_URL = "/cloud-billing";
 const DEFAULT_CLOUD_BILLING_SUMMARY_PATH = "/billing/summary";
 const DEFAULT_CLOUD_BILLING_REQUEST_TIMEOUT_MS = 45_000;
@@ -2698,11 +2717,13 @@ function parseAuthGatewayManagerState(raw: string | null): AuthGatewayBackendCon
     const rawAppsPath = asString(parsed.appsPath, DEFAULT_AUTH_APPS_PATH);
     const rawAppPath = asString(parsed.appPath, DEFAULT_AUTH_APP_PATH);
     const rawUpsertPath = asString(parsed.upsertPath, DEFAULT_AUTH_UPSERT_PATH);
+    const rawDeleteOwnedPath = asString(parsed.deleteOwnedPath, DEFAULT_AUTH_DELETE_OWNED_PATH);
     return {
       baseUrl: sanitizeConfiguredBaseUrl(asString(parsed.baseUrl)) || DEFAULT_AUTH_GATEWAY_BASE_URL,
       appsPath: normalizeBasePath(rawAppsPath, DEFAULT_AUTH_APPS_PATH),
       appPath: normalizeBasePath(rawAppPath, DEFAULT_AUTH_APP_PATH),
       upsertPath: normalizeBasePath(rawUpsertPath, DEFAULT_AUTH_UPSERT_PATH),
+      deleteOwnedPath: normalizeBasePath(rawDeleteOwnedPath, DEFAULT_AUTH_DELETE_OWNED_PATH),
     };
   } catch {
     return null;
@@ -3202,6 +3223,7 @@ const defaultAuthGatewayConfig: AuthGatewayBackendConfig = {
   appsPath: DEFAULT_AUTH_APPS_PATH,
   appPath: DEFAULT_AUTH_APP_PATH,
   upsertPath: DEFAULT_AUTH_UPSERT_PATH,
+  deleteOwnedPath: DEFAULT_AUTH_DELETE_OWNED_PATH,
 };
 
 const defaultVmStatsConfig: VmStatsServiceConfig = parseVmStatsConfigFromSource({}, DEFAULT_VM_STATS_CONFIG);
@@ -6987,6 +7009,7 @@ function persistAuthGatewayConfig(): void {
       appsPath: authGatewayConfig.appsPath,
       appPath: authGatewayConfig.appPath,
       upsertPath: authGatewayConfig.upsertPath,
+      deleteOwnedPath: authGatewayConfig.deleteOwnedPath,
     }),
   );
 }
@@ -7729,12 +7752,14 @@ type MfeManagerProps = {
     appsPath?: string;
     appPath?: string;
     upsertPath?: string;
+    deleteOwnedPath?: string;
   };
   auth_gateway?: {
     baseUrl?: string;
     appsPath?: string;
     appPath?: string;
     upsertPath?: string;
+    deleteOwnedPath?: string;
   };
   vmStats?: {
     baseUrl?: string;
@@ -7918,6 +7943,14 @@ function setAuthGatewayConfigFromProps(rawProps: unknown): void {
   const sourceUpsertPath = asString((source as { upsertPath?: unknown }).upsertPath);
   if (sourceUpsertPath) {
     setAuthGatewayConfigValue("upsertPath", normalizeAuthGatewayBackendPath(sourceUpsertPath, authGatewayConfig.upsertPath));
+  }
+
+  const sourceDeleteOwnedPath = asString((source as { deleteOwnedPath?: unknown }).deleteOwnedPath);
+  if (sourceDeleteOwnedPath) {
+    setAuthGatewayConfigValue(
+      "deleteOwnedPath",
+      normalizeAuthGatewayBackendPath(sourceDeleteOwnedPath, authGatewayConfig.deleteOwnedPath),
+    );
   }
 
   persistAuthGatewayConfig();
@@ -12392,6 +12425,7 @@ async function ensurePlatformAppAuthGatewayRegistrations(app: PlatformApp): Prom
       base_url: app.production_url,
       base_urls: [app.production_url],
       enabled: true,
+      module_key: app.id,
     },
     {
       slug: app.app_auth_slug_preview || `${app.app_key}-preview`,
@@ -12399,6 +12433,7 @@ async function ensurePlatformAppAuthGatewayRegistrations(app: PlatformApp): Prom
       base_url: app.preview_url,
       base_urls: [app.preview_url],
       enabled: true,
+      module_key: app.id,
     },
   ];
 
@@ -12408,7 +12443,68 @@ async function ensurePlatformAppAuthGatewayRegistrations(app: PlatformApp): Prom
     }
   }
 
+  if (registrations[0].slug === registrations[1].slug) {
+    throw new Error("Production and preview auth slugs must be different.");
+  }
+
   await Promise.all(registrations.map((registration) => upsertAuthGatewayApp(registration)));
+}
+
+async function deleteOwnedPlatformAppAuthGatewayRegistrations(app: PlatformApp): Promise<void> {
+  if (!isAuthGatewayConfigured()) {
+    throw new Error("Auth gateway backend is not configured; refusing to delete the app without removing its owned authentication routes.");
+  }
+
+  const payload: RegistryAuthGatewayOwnedAppsDeletePayload = {
+    module_key: app.id,
+    apps: [
+      {
+        slug: app.app_auth_slug_production || app.app_key,
+        base_url: app.production_url,
+      },
+      {
+        slug: app.app_auth_slug_preview || `${app.app_key}-preview`,
+        base_url: app.preview_url,
+      },
+    ],
+  };
+
+  if (payload.apps.some((entry) => !entry.slug || !entry.base_url)) {
+    throw new Error("Both production and preview auth slugs and URLs are required before owned authentication routes can be removed.");
+  }
+  if (payload.apps[0].slug === payload.apps[1].slug) {
+    throw new Error("Refusing to remove authentication routes because the production and preview auth slugs are identical.");
+  }
+
+  const deleteOwned = () => requestAuthGatewayJson<RegistryAuthGatewayOwnedAppsDeleteResponse>(
+    authGatewayConfig.deleteOwnedPath,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+
+  let response: RegistryAuthGatewayOwnedAppsDeleteResponse;
+  try {
+    response = await deleteOwned();
+  } catch (error) {
+    if (getHttpStatusFromError(error) !== 409) {
+      throw error;
+    }
+    // Registrations created before app UUID ownership was added have a null
+    // module_key. The registry permits claiming only an exact legacy URL match;
+    // any different owner or URL remains a hard 409 and prevents deletion.
+    await ensurePlatformAppAuthGatewayRegistrations(app);
+    response = await deleteOwned();
+  }
+
+  if (!response.ok || !response.result || response.result.module_key !== app.id) {
+    throw new Error("Owned auth app deletion failed: missing or mismatched deletion response.");
+  }
 }
 
 async function queuePlatformAppOperation(app: PlatformApp, operationType: PlatformOperationType): Promise<void> {
@@ -12724,6 +12820,12 @@ function setPlatformDeploySecretsDialogFeedback(
 
 async function deletePlatformApp(app: PlatformApp): Promise<void> {
   if (!canDeletePlatformAppRecord(app)) {
+    try {
+      await ensurePlatformAppAuthGatewayRegistrations(app);
+    } catch (error) {
+      setToast(formatPlatformManagementError(error, "Refusing to delete app because its authentication routes could not be ownership-verified."), "error");
+      return;
+    }
     await queuePlatformAppOperation(app, "delete");
     return;
   }
@@ -12732,6 +12834,7 @@ async function deletePlatformApp(app: PlatformApp): Promise<void> {
   platformOperationInFlightKey = inFlightKey;
   render();
   try {
+    await deleteOwnedPlatformAppAuthGatewayRegistrations(app);
     await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.deleteApp, {
       path: { id: app.id },
     });
@@ -14263,7 +14366,7 @@ function getPlatformDeploymentTone(status: PlatformDeploymentStatus): "success" 
 }
 
 function canDeletePlatformAppRecord(app: PlatformApp): boolean {
-  return app.deployment_status === "not_deployed" || app.deployment_status === "destroyed";
+  return app.deployment_status === "destroyed";
 }
 
 async function removeCompletedDeletedPlatformApps(): Promise<void> {
@@ -14281,6 +14384,7 @@ async function removeCompletedDeletedPlatformApps(): Promise<void> {
 
   for (const app of appsToRemove) {
     try {
+      await deleteOwnedPlatformAppAuthGatewayRegistrations(app);
       await requestPlatformAction<PlatformDirectusItemResponse>(PLATFORM_DIRECTUS_ACTIONS.deleteApp, {
         path: { id: app.id },
       });
@@ -23517,9 +23621,31 @@ function createPlatformAppConfirmationDialog(): HTMLElement | null {
   const warning = action === "update"
     ? "This will run the deployment workflow and update managed production and preview resources for this app."
     : willDestroyResources
-      ? "This will destroy managed resources first, then remove the app from Applications after the destroy operation completes."
-      : "This will remove the app record from Applications.";
+      ? "This will destroy only this app's managed production and preview resources first. After a successful destroy it removes the app-owned auth registrations, Keycloak redirect configuration, Directus cache flows, operation records, and app record. Pages and private page blocks are removed only when this is the final deployment for the logical app; shared CMS resources are preserved."
+      : "This removes only the app-owned auth registrations, Keycloak redirect configuration, Directus cache flows, operation records, and app record. Pages and private page blocks are removed only when this is the final deployment for the logical app; shared CMS resources are preserved.";
   const confirmText = action === "update" ? "Update app" : "Delete app";
+  let deleteConfirmationButton: HTMLButtonElement | null = null;
+  const deleteConfirmationField = action === "delete"
+    ? createElement("label", (label) => {
+      label.className = "field";
+      label.append(
+        createElement("span", (caption) => {
+          caption.textContent = `Type ${appLabel} to confirm the exact deletion target.`;
+        }),
+        createElement("input", (input) => {
+          input.type = "text";
+          input.autocomplete = "off";
+          input.spellcheck = false;
+          input.placeholder = appLabel;
+          input.addEventListener("input", () => {
+            if (deleteConfirmationButton) {
+              deleteConfirmationButton.disabled = Boolean(platformOperationInFlightKey) || input.value.trim() !== appLabel;
+            }
+          });
+        }),
+      );
+    })
+    : null;
 
   return createElement("div", (backdrop) => {
     backdrop.className = "publish-modal-backdrop";
@@ -23552,6 +23678,7 @@ function createPlatformAppConfirmationDialog(): HTMLElement | null {
             paragraph.className = "publish-modal__warning";
             paragraph.textContent = warning;
           }),
+          ...(deleteConfirmationField ? [deleteConfirmationField] : []),
           createElement("div", (actions) => {
             actions.className = "publish-modal__actions";
             actions.append(
@@ -23563,9 +23690,10 @@ function createPlatformAppConfirmationDialog(): HTMLElement | null {
                 button.addEventListener("click", closePlatformAppConfirmationDialog);
               }),
               createElement("button", (button) => {
+                deleteConfirmationButton = action === "delete" ? button : null;
                 button.type = "button";
                 button.className = action === "delete" ? "danger" : "publish-modal__confirm";
-                button.disabled = Boolean(platformOperationInFlightKey);
+                button.disabled = Boolean(platformOperationInFlightKey) || action === "delete";
                 button.textContent = confirmText;
                 button.addEventListener("click", () => {
                   void confirmPlatformAppConfirmationDialog();
