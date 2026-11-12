@@ -648,7 +648,7 @@ type VmStatsSectionDefinition = {
 
 interface VmMonitoringService {
   listSystems(): Promise<VmSystemProfile[]>;
-  fetchLatestStats(systemId: string, onPartialUpdate?: (snapshot: VmSystemStats) => void): Promise<VmSystemStats>;
+  fetchLatestStats(systemId: string, sections?: string): Promise<VmSystemStats>;
 }
 
 interface VmStatsServiceConfig {
@@ -1221,6 +1221,7 @@ const VM_STATS_HARDWARE_RETRY_DELAY_MS = 650;
 const VM_STATS_GRAPHQL_MUTATION_FIELD = "vmStatsAction";
 const VM_STATS_LOGS_SECTION = "logs";
 const SYSTEM_STATUS_SUMMARY_SECTIONS = "quick,storage";
+const SYSTEM_STATUS_INITIAL_DETAIL_SECTIONS = ["quick", "storage", "sessions"];
 const SYSTEM_STATUS_SUMMARY_REFRESH_MS = 30_000;
 const SYSTEM_STATUS_HARDWARE_DIALOG_BODY_SELECTOR = ".system-status__hardware-dialog-body";
 const SHELL_GRAPHQL_ENDPOINT_FALLBACK = "/graphql";
@@ -3348,18 +3349,26 @@ let systemStatusLogRange: VmStatsLogRange = "today";
 let systemStatusLogDialogServiceId: string | null = null;
 let systemStatusLogFileDialogPath: string | null = null;
 let systemStatusLogsLoadingServiceId: string | null = null;
+let systemStatusLogsLoadSequence = 0;
 let systemStatusLogFileLoadingPath: string | null = null;
+let systemStatusLogFileLoadSequence = 0;
 let systemStatusLogsError: string | null = null;
 let systemStatusLogFileError: string | null = null;
 let systemStatusHardwareDialogOpen = false;
 let systemStatusHardwareLoading = false;
+let systemStatusHardwareLoadingSystemId: string | null = null;
+let systemStatusHardwareLoadSequence = 0;
 let systemStatusHardwareError: string | null = null;
 let systemStatusHardwareExpandedNodeId: string | null = null;
 let systemStatusHardwareDialogScrollTop = 0;
 let systemStatusSummaryLoading = false;
 let systemStatusSummaryRefreshHandle: number | null = null;
 let systemStatusLoading = false;
+let systemStatusLoadingSystemId: string | null = null;
+let systemStatusSnapshotLoadSequence = 0;
 let systemStatusDetailSectionLoading: string | null = null;
+let systemStatusDetailSectionLoadingSystemId: string | null = null;
+let systemStatusDetailSectionLoadSequence = 0;
 let systemStatusError: string | null = null;
 let systemStatusBySystem: Record<string, VmSystemStats> = {};
 let runtimeStatusSummary: RuntimeCanarySummary | null = null;
@@ -5705,7 +5714,6 @@ async function fetchVmStatsSnapshotViaGraphQLSingleWithRetry(
 async function fetchVmStatsViaGraphQL(
   systemId: string,
   sections?: string,
-  onPartialUpdate?: (snapshot: VmSystemStats) => void,
 ): Promise<VmSystemStats> {
   const headers = await buildVmStatsHeaders(true);
   const endpoint = resolveVmStatsGraphQLEndpoint();
@@ -5733,19 +5741,6 @@ async function fetchVmStatsViaGraphQL(
       section: request.key,
       snapshot: partialSnapshots.get(request.key) as VmStatsSnapshot,
     }));
-  const publishPartialSnapshot = (): void => {
-    if (!onPartialUpdate || partialSnapshots.size === 0) {
-      return;
-    }
-    const parts = buildOrderedSnapshotParts();
-    onPartialUpdate(
-      withVmStatsLoadedSections(
-        normalizeVmStatsSnapshot(mergeVmStatsSectionSnapshots(systemId, parts), systemId),
-        parts.map((part) => part.section),
-      ),
-    );
-  };
-
   const settled = await Promise.all(
     sectionRequests
       .map(async (request) => {
@@ -5760,7 +5755,6 @@ async function fetchVmStatsViaGraphQL(
           ),
         };
         partialSnapshots.set(request.key, value.snapshot);
-        publishPartialSnapshot();
         return {
           status: "fulfilled" as const,
           value,
@@ -5998,10 +5992,10 @@ async function listVmStatsSystems(): Promise<VmSystemProfile[]> {
 
 async function loadLatestVmStats(
   systemId: string,
-  onPartialUpdate?: (snapshot: VmSystemStats) => void,
+  sections?: string,
 ): Promise<VmSystemStats> {
   try {
-    return await fetchVmStatsViaGraphQL(systemId, undefined, onPartialUpdate);
+    return await fetchVmStatsViaGraphQL(systemId, sections);
   } catch (error) {
     const message = error instanceof Error ? error.message : "GraphQL-only vm stats snapshot request failed.";
     if (isVmStatsGraphqlActionUnavailableMessage(message) || vmStatsGraphqlActionUnavailable) {
@@ -6015,9 +6009,9 @@ const vmMonitoringService: VmMonitoringService = {
   async listSystems() {
     return listVmStatsSystems();
   },
-  async fetchLatestStats(systemId: string, onPartialUpdate?: (snapshot: VmSystemStats) => void) {
+  async fetchLatestStats(systemId: string, sections?: string) {
     try {
-      return await loadLatestVmStats(systemId, onPartialUpdate);
+      return await loadLatestVmStats(systemId, sections);
     } catch (error) {
       const message = error instanceof Error ? error.message : "VM stats error.";
       systemStatusError = `VM stats error: ${message}`;
@@ -6101,6 +6095,26 @@ function getSystemStatusServices(): VmSystemService[] {
   return selectedSnapshot?.services ?? [];
 }
 
+function renderSystemStatusView(): boolean {
+  if (state.activeView !== "system-status") {
+    return false;
+  }
+  render();
+  return true;
+}
+
+function getVmSystemStatsFingerprint(snapshot: VmSystemStats | null | undefined): string {
+  return snapshot ? JSON.stringify(snapshot) : "";
+}
+
+function setSystemStatusSnapshotIfChanged(systemId: string, snapshot: VmSystemStats): boolean {
+  if (getVmSystemStatsFingerprint(systemStatusBySystem[systemId]) === getVmSystemStatsFingerprint(snapshot)) {
+    return false;
+  }
+  systemStatusBySystem[systemId] = snapshot;
+  return true;
+}
+
 function syncSystemStatusSelectedService(snapshot: VmSystemStats | null): void {
   if (!snapshot || snapshot.services.length === 0) {
     systemStatusSelectedServiceId = null;
@@ -6118,7 +6132,7 @@ function setSystemStatusSelectedService(serviceId: string): void {
     return;
   }
   systemStatusSelectedServiceId = serviceId;
-  render();
+  renderSystemStatusView();
 }
 
 function setSystemStatusDetailTab(tab: SystemStatusDetailTab): void {
@@ -6127,7 +6141,7 @@ function setSystemStatusDetailTab(tab: SystemStatusDetailTab): void {
     return;
   }
   systemStatusDetailTab = tab;
-  render();
+  renderSystemStatusView();
   void loadSystemStatusDetailTabData(tab);
 }
 
@@ -6152,7 +6166,7 @@ function setSystemStatusServiceStateFilter(value: VmStatsServiceStateFilter): vo
   systemStatusServiceStateFilter = value;
   systemStatusSelectedServiceId = null;
   systemStatusLogsError = null;
-  render();
+  renderSystemStatusView();
   void loadSystemStatusDetailTabData("services", true);
 }
 
@@ -6163,7 +6177,7 @@ function setSystemStatusLogRange(value: VmStatsLogRange): void {
   systemStatusLogRange = value;
   systemStatusLogsError = null;
   systemStatusLogFileError = null;
-  render();
+  renderSystemStatusView();
   if (systemStatusDetailTab === "logs") {
     void loadSystemStatusDetailTabData("logs", true);
   }
@@ -6193,7 +6207,7 @@ function openSystemStatusHardwareDialog(): void {
   }
   systemStatusHardwareDialogOpen = true;
   systemStatusHardwareError = null;
-  render();
+  renderSystemStatusView();
   const systemId = systemStatusSelectedId;
   const currentHardware = systemId ? systemStatusBySystem[systemId]?.hardware : null;
   if (!isVmHardwareRawLoaded(currentHardware)) {
@@ -6205,12 +6219,12 @@ function closeSystemStatusHardwareDialog(): void {
   systemStatusHardwareDialogOpen = false;
   systemStatusHardwareExpandedNodeId = null;
   systemStatusHardwareDialogScrollTop = 0;
-  render();
+  renderSystemStatusView();
 }
 
 function ensureSystemStatusHardwareSummaryLoaded(): void {
   const systemId = systemStatusSelectedId;
-  if (!systemId || systemStatusHardwareLoading) {
+  if (!systemId || (systemStatusHardwareLoading && systemStatusHardwareLoadingSystemId === systemId)) {
     return;
   }
   if (normalizeVmHardwareInfo(systemStatusBySystem[systemId]?.hardware)) {
@@ -6251,7 +6265,9 @@ function restoreSystemStatusHardwareDialogScrollTop(scrollTop: number): void {
 
 function renderSystemStatusHardwareDialogPreservingScroll(): void {
   const scrollTop = captureSystemStatusHardwareDialogScrollTop();
-  render();
+  if (!renderSystemStatusView()) {
+    return;
+  }
   restoreSystemStatusHardwareDialogScrollTop(scrollTop);
 }
 
@@ -6265,7 +6281,7 @@ function openSystemStatusLogDialog(serviceId: string): void {
   systemStatusLogDialogServiceId = serviceId;
   systemStatusLogFileDialogPath = null;
   systemStatusLogsError = null;
-  render();
+  renderSystemStatusView();
   void loadSystemStatusServiceLogs(serviceId);
 }
 
@@ -6273,21 +6289,38 @@ function openSystemStatusLogFileDialog(filePath: string): void {
   systemStatusLogFileDialogPath = filePath;
   systemStatusLogDialogServiceId = null;
   systemStatusLogFileError = null;
-  render();
+  renderSystemStatusView();
   void loadSystemStatusLogFile(filePath);
 }
 
 function closeSystemStatusLogDialog(): void {
   systemStatusLogDialogServiceId = null;
-  render();
+  renderSystemStatusView();
 }
 
 function closeSystemStatusLogFileDialog(): void {
   systemStatusLogFileDialogPath = null;
-  render();
+  renderSystemStatusView();
+}
+
+function invalidateSystemStatusSelectionLoads(): void {
+  systemStatusSnapshotLoadSequence += 1;
+  systemStatusLoading = false;
+  systemStatusLoadingSystemId = null;
+  systemStatusHardwareLoadSequence += 1;
+  systemStatusHardwareLoading = false;
+  systemStatusHardwareLoadingSystemId = null;
+  systemStatusDetailSectionLoadSequence += 1;
+  systemStatusDetailSectionLoading = null;
+  systemStatusDetailSectionLoadingSystemId = null;
+  systemStatusLogsLoadSequence += 1;
+  systemStatusLogsLoadingServiceId = null;
+  systemStatusLogFileLoadSequence += 1;
+  systemStatusLogFileLoadingPath = null;
 }
 
 function closeSystemStatusDetails(): void {
+  invalidateSystemStatusSelectionLoads();
   systemStatusDetailsOpen = false;
   systemStatusLogDialogServiceId = null;
   systemStatusLogFileDialogPath = null;
@@ -6299,7 +6332,7 @@ function closeSystemStatusDetails(): void {
   systemStatusHardwareError = null;
   systemStatusHardwareExpandedNodeId = null;
   systemStatusHardwareDialogScrollTop = 0;
-  render();
+  renderSystemStatusView();
   ensureSystemStatusSummaryRefresh();
   void loadSystemStatusSummaries();
 }
@@ -6325,10 +6358,11 @@ function setActiveSystemStatusId(systemId: string): void {
     return;
   }
 
+  invalidateSystemStatusSelectionLoads();
   systemStatusSelectedId = systemId;
   systemStatusSelectedServiceId = null;
   syncSystemStatusSelectedService(systemStatusBySystem[systemId] ?? null);
-  render();
+  renderSystemStatusView();
   ensureSystemStatusHardwareSummaryLoaded();
   void loadSystemStatusSnapshot(systemId);
 }
@@ -6412,6 +6446,21 @@ function getSystemStatusDetailTabSections(tab: SystemStatusDetailTab): string[] 
     return [VM_STATS_LOGS_SECTION];
   }
   return [];
+}
+
+function getSystemStatusInitialSnapshotSections(): string {
+  const configuredSections = splitVmStatsSections(
+    normalizeVmStatsSections(vmStatsConfig.sections, DEFAULT_VM_STATS_QUERY_SECTIONS),
+  );
+  const configuredSet = new Set(configuredSections.map((section) => section.toLowerCase()));
+  const desiredSections = dedupePreserveOrder([
+    ...SYSTEM_STATUS_INITIAL_DETAIL_SECTIONS,
+    ...getSystemStatusDetailTabSections(systemStatusDetailTab),
+  ]);
+  const selectedSections = configuredSet.has("all")
+    ? desiredSections
+    : desiredSections.filter((section) => configuredSet.has(section.toLowerCase()));
+  return (selectedSections.length > 0 ? selectedSections : configuredSections.slice(0, 1)).join(",");
 }
 
 function hasSystemStatusSectionData(snapshot: VmSystemStats | undefined, section: string): boolean {
@@ -6543,7 +6592,13 @@ function mergeSystemStatusDetailSections(
 
 async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab, forceReload = false): Promise<void> {
   const systemId = systemStatusSelectedId;
-  if (!systemId || systemStatusDetailSectionLoading) {
+  if (
+    !systemId
+    || (
+      systemStatusDetailSectionLoading === tab
+      && systemStatusDetailSectionLoadingSystemId === systemId
+    )
+  ) {
     return;
   }
   const current = systemStatusBySystem[systemId];
@@ -6553,36 +6608,49 @@ async function loadSystemStatusDetailTabData(tab: SystemStatusDetailTab, forceRe
     return;
   }
 
+  const loadSequence = ++systemStatusDetailSectionLoadSequence;
   systemStatusDetailSectionLoading = tab;
+  systemStatusDetailSectionLoadingSystemId = systemId;
   systemStatusError = null;
-  render();
+  renderSystemStatusView();
 
   try {
     const update = await fetchVmStatsViaGraphQL(systemId, missingSections.join(","));
-    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
+    if (loadSequence !== systemStatusDetailSectionLoadSequence || systemStatusSelectedId !== systemId) {
+      return;
+    }
+    const merged = mergeSystemStatusDetailSections(
       systemStatusBySystem[systemId],
       update,
       missingSections,
       forceReload,
     );
+    setSystemStatusSnapshotIfChanged(systemId, merged);
     if (systemStatusSelectedId === systemId) {
       syncSystemStatusSelectedService(systemStatusBySystem[systemId]);
     }
   } catch (error) {
-    systemStatusError = error instanceof Error ? error.message : `Failed to load ${tab} data.`;
+    if (loadSequence === systemStatusDetailSectionLoadSequence) {
+      systemStatusError = error instanceof Error ? error.message : `Failed to load ${tab} data.`;
+    }
   } finally {
-    systemStatusDetailSectionLoading = null;
-    render();
+    if (loadSequence === systemStatusDetailSectionLoadSequence) {
+      systemStatusDetailSectionLoading = null;
+      systemStatusDetailSectionLoadingSystemId = null;
+      renderSystemStatusView();
+    }
   }
 }
 
 async function loadSystemStatusHardwareDetails(includeRaw = false): Promise<void> {
   const systemId = systemStatusSelectedId;
-  if (!systemId || systemStatusHardwareLoading) {
+  if (!systemId || (systemStatusHardwareLoading && systemStatusHardwareLoadingSystemId === systemId)) {
     return;
   }
 
+  const loadSequence = ++systemStatusHardwareLoadSequence;
   systemStatusHardwareLoading = true;
+  systemStatusHardwareLoadingSystemId = systemId;
   systemStatusHardwareError = null;
   renderSystemStatusHardwareDialogPreservingScroll();
 
@@ -6596,22 +6664,31 @@ async function loadSystemStatusHardwareDetails(includeRaw = false): Promise<void
       endpoint,
       { hardware_raw: includeRaw },
     );
+    if (loadSequence !== systemStatusHardwareLoadSequence || systemStatusSelectedId !== systemId) {
+      return;
+    }
     const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
-    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
+    const merged = mergeSystemStatusDetailSections(
       systemStatusBySystem[systemId],
       normalized,
       ["hardware"],
       true,
     );
+    setSystemStatusSnapshotIfChanged(systemId, merged);
   } catch (error) {
-    systemStatusHardwareError = error instanceof Error ? error.message : "Failed to load hardware inventory.";
+    if (loadSequence === systemStatusHardwareLoadSequence) {
+      systemStatusHardwareError = error instanceof Error ? error.message : "Failed to load hardware inventory.";
+    }
   } finally {
-    systemStatusHardwareLoading = false;
-    renderSystemStatusHardwareDialogPreservingScroll();
+    if (loadSequence === systemStatusHardwareLoadSequence) {
+      systemStatusHardwareLoading = false;
+      systemStatusHardwareLoadingSystemId = null;
+      renderSystemStatusHardwareDialogPreservingScroll();
+    }
   }
 }
 
-async function loadSystemStatusSummary(systemId: string): Promise<void> {
+async function loadSystemStatusSummary(systemId: string): Promise<boolean> {
   const headers = await buildVmStatsHeaders(true);
   const endpoint = resolveVmStatsGraphQLEndpoint();
   const snapshot = await fetchVmStatsSnapshotViaGraphQLSingle(
@@ -6625,7 +6702,8 @@ async function loadSystemStatusSummary(systemId: string): Promise<void> {
     normalizeVmStatsSnapshot(snapshot, systemId),
     splitVmStatsSections(SYSTEM_STATUS_SUMMARY_SECTIONS),
   );
-  systemStatusBySystem[systemId] = mergeSystemStatusSummary(systemStatusBySystem[systemId], summary);
+  const merged = mergeSystemStatusSummary(systemStatusBySystem[systemId], summary);
+  return setSystemStatusSnapshotIfChanged(systemId, merged);
 }
 
 async function loadSystemStatusSummaries(): Promise<void> {
@@ -6639,13 +6717,19 @@ async function loadSystemStatusSummaries(): Promise<void> {
     return;
   }
   systemStatusSummaryLoading = true;
+  let changed = false;
+  const previousError = systemStatusError;
   try {
-    await Promise.all(targetSystems.map((system) => loadSystemStatusSummary(system.id)));
+    const results = await Promise.all(targetSystems.map((system) => loadSystemStatusSummary(system.id)));
+    changed = results.some(Boolean);
+    systemStatusError = null;
   } catch (error) {
     systemStatusError = error instanceof Error ? error.message : "Failed to load system summaries.";
   } finally {
     systemStatusSummaryLoading = false;
-    render();
+    if (changed || systemStatusError !== previousError) {
+      renderSystemStatusView();
+    }
   }
 }
 
@@ -6655,7 +6739,7 @@ async function loadSystemStatusCatalog(): Promise<void> {
   }
   systemStatusSystemsLoading = true;
   systemStatusError = null;
-  render();
+  renderSystemStatusView();
 
   try {
     monitoredSystems = await vmMonitoringService.listSystems();
@@ -6669,7 +6753,7 @@ async function loadSystemStatusCatalog(): Promise<void> {
     systemStatusError = error instanceof Error ? error.message : "Failed to load monitored systems.";
   } finally {
     systemStatusSystemsLoading = false;
-    render();
+    renderSystemStatusView();
   }
 }
 
@@ -6679,9 +6763,10 @@ async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
     return;
   }
 
+  const loadSequence = ++systemStatusLogsLoadSequence;
   systemStatusLogsLoadingServiceId = serviceId;
   systemStatusLogsError = null;
-  render();
+  renderSystemStatusView();
 
   try {
     const headers = await buildVmStatsHeaders(true);
@@ -6716,7 +6801,10 @@ async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
       }
     }
 
-    systemStatusBySystem[systemId] = withVmStatsLoadedSections(
+    if (loadSequence !== systemStatusLogsLoadSequence || systemStatusSelectedId !== systemId) {
+      return;
+    }
+    const merged = withVmStatsLoadedSections(
       {
         ...currentSnapshot,
         serviceLogs: {
@@ -6726,11 +6814,16 @@ async function loadSystemStatusServiceLogs(serviceId: string): Promise<void> {
       },
       dedupePreserveOrder([...getVmStatsLoadedSections(currentSnapshot), VM_STATS_LOGS_SECTION]),
     );
+    setSystemStatusSnapshotIfChanged(systemId, merged);
   } catch (error) {
-    systemStatusLogsError = error instanceof Error ? error.message : "Failed to load service logs.";
+    if (loadSequence === systemStatusLogsLoadSequence) {
+      systemStatusLogsError = error instanceof Error ? error.message : "Failed to load service logs.";
+    }
   } finally {
-    systemStatusLogsLoadingServiceId = null;
-    render();
+    if (loadSequence === systemStatusLogsLoadSequence) {
+      systemStatusLogsLoadingServiceId = null;
+      renderSystemStatusView();
+    }
   }
 }
 
@@ -6740,9 +6833,10 @@ async function loadSystemStatusLogFile(filePath: string): Promise<void> {
     return;
   }
 
+  const loadSequence = ++systemStatusLogFileLoadSequence;
   systemStatusLogFileLoadingPath = filePath;
   systemStatusLogFileError = null;
-  render();
+  renderSystemStatusView();
 
   try {
     const headers = await buildVmStatsHeaders(true);
@@ -6754,42 +6848,51 @@ async function loadSystemStatusLogFile(filePath: string): Promise<void> {
       endpoint,
       { file: filePath, lines: 300, range: systemStatusLogRange },
     );
+    if (loadSequence !== systemStatusLogFileLoadSequence || systemStatusSelectedId !== systemId) {
+      return;
+    }
     const normalized = normalizeVmStatsSnapshot(snapshot, systemId);
-    systemStatusBySystem[systemId] = mergeSystemStatusDetailSections(
+    const merged = mergeSystemStatusDetailSections(
       systemStatusBySystem[systemId],
       normalized,
       [VM_STATS_LOGS_SECTION],
     );
+    setSystemStatusSnapshotIfChanged(systemId, merged);
   } catch (error) {
-    systemStatusLogFileError = error instanceof Error ? error.message : "Failed to load log file.";
+    if (loadSequence === systemStatusLogFileLoadSequence) {
+      systemStatusLogFileError = error instanceof Error ? error.message : "Failed to load log file.";
+    }
   } finally {
-    systemStatusLogFileLoadingPath = null;
-    render();
+    if (loadSequence === systemStatusLogFileLoadSequence) {
+      systemStatusLogFileLoadingPath = null;
+      renderSystemStatusView();
+    }
   }
 }
 
 async function loadSystemStatusSnapshot(systemId: string | null): Promise<void> {
-  if (!systemId || systemStatusLoading) {
+  if (!systemId || (systemStatusLoading && systemStatusLoadingSystemId === systemId)) {
     return;
   }
+  const loadSequence = ++systemStatusSnapshotLoadSequence;
   systemStatusLoading = true;
+  systemStatusLoadingSystemId = systemId;
   systemStatusError = null;
-  render();
+  renderSystemStatusView();
 
   try {
-    const applySnapshot = (snapshot: VmSystemStats): void => {
-      const currentSnapshot = systemStatusBySystem[systemId];
-      const mergeSections = getVmStatsMergeSections(snapshot);
-      systemStatusBySystem[systemId] = currentSnapshot && mergeSections.length > 0 && !mergeSections.includes("all")
-        ? mergeSystemStatusDetailSections(currentSnapshot, snapshot, mergeSections)
-        : snapshot;
-      if (systemStatusSelectedId === systemId) {
-        syncSystemStatusSelectedService(systemStatusBySystem[systemId]);
-      }
-      render();
-    };
-    const snapshot = await vmMonitoringService.fetchLatestStats(systemId, applySnapshot);
-    applySnapshot(snapshot);
+    const sections = getSystemStatusInitialSnapshotSections();
+    const snapshot = await vmMonitoringService.fetchLatestStats(systemId, sections);
+    if (loadSequence !== systemStatusSnapshotLoadSequence || systemStatusSelectedId !== systemId) {
+      return;
+    }
+    const currentSnapshot = systemStatusBySystem[systemId];
+    const mergeSections = getVmStatsMergeSections(snapshot);
+    const merged = currentSnapshot && mergeSections.length > 0 && !mergeSections.includes("all")
+      ? mergeSystemStatusDetailSections(currentSnapshot, snapshot, mergeSections)
+      : snapshot;
+    setSystemStatusSnapshotIfChanged(systemId, merged);
+    syncSystemStatusSelectedService(systemStatusBySystem[systemId]);
     const appliedSnapshot = systemStatusBySystem[systemId];
     const configuredSections = normalizeVmStatsSections(vmStatsConfig.sections, DEFAULT_VM_STATS_QUERY_SECTIONS);
     if (
@@ -6801,10 +6904,15 @@ async function loadSystemStatusSnapshot(systemId: string | null): Promise<void> 
       void loadSystemStatusHardwareDetails(false);
     }
   } catch (error) {
-    systemStatusError = error instanceof Error ? error.message : "Failed to load system status.";
+    if (loadSequence === systemStatusSnapshotLoadSequence) {
+      systemStatusError = error instanceof Error ? error.message : "Failed to load system status.";
+    }
   } finally {
-    systemStatusLoading = false;
-    render();
+    if (loadSequence === systemStatusSnapshotLoadSequence) {
+      systemStatusLoading = false;
+      systemStatusLoadingSystemId = null;
+      renderSystemStatusView();
+    }
   }
 }
 
@@ -7409,9 +7517,14 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   cachedShellNavigationMode = null;
   activeContractDeviceUnsubscribe = runtime.services.device.subscribe((snapshot) => {
     if (activeContractRuntime !== runtime) return;
+    const previousMode = activeContractDeviceSnapshot
+      ? navigationModeFromDeviceSnapshot(activeContractDeviceSnapshot)
+      : null;
     activeContractDeviceSnapshot = snapshot;
     cachedShellNavigationMode = null;
-    render();
+    if (previousMode !== navigationModeFromDeviceSnapshot(snapshot)) {
+      render();
+    }
   });
   if (!contractDeviceActiveReported) {
     contractDeviceActiveReported = true;
@@ -13773,6 +13886,35 @@ function resetState(): void {
   render();
 }
 
+let desktopFunctionSelectorDismissController: AbortController | null = null;
+
+function clearDesktopFunctionSelectorDismissCapture(): void {
+  desktopFunctionSelectorDismissController?.abort();
+  desktopFunctionSelectorDismissController = null;
+}
+
+function installDesktopFunctionSelectorDismissCapture(wrapper: HTMLDetailsElement): void {
+  clearDesktopFunctionSelectorDismissCapture();
+  const controller = new AbortController();
+  desktopFunctionSelectorDismissController = controller;
+  const closeWhenOutside = (event: Event) => {
+    const target = getEventElementTarget(event);
+    if (wrapper.isConnected && target && wrapper.contains(target)) {
+      return;
+    }
+    clearDesktopFunctionSelectorDismissCapture();
+    wrapper.removeAttribute("open");
+  };
+  document.addEventListener("pointerdown", closeWhenOutside, {
+    capture: true,
+    signal: controller.signal,
+  });
+  document.addEventListener("focusin", closeWhenOutside, {
+    capture: true,
+    signal: controller.signal,
+  });
+}
+
 function createNav(mode: FunctionNavigationMode): HTMLElement {
   if (mode === "desktop") {
     const activeItem = NAV_ITEMS.find((item) => item.id === state.activeView) ?? NAV_ITEMS[0];
@@ -13781,10 +13923,28 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
       nav.append(
         createElement("details", (wrapper) => {
           wrapper.className = "function-selector";
+          wrapper.addEventListener("toggle", () => {
+            if (wrapper.open) {
+              const activeElement = getMfeActiveElement();
+              if (activeElement instanceof HTMLElement && !wrapper.contains(activeElement)) {
+                activeElement.blur();
+              }
+              installDesktopFunctionSelectorDismissCapture(wrapper);
+            } else {
+              clearDesktopFunctionSelectorDismissCapture();
+            }
+          });
           wrapper.append(
             createElement("summary", (summary) => {
               summary.className = "function-selector__summary";
               summary.setAttribute("aria-label", "Select function");
+              // A mouse-opened summary does not need focus. Keeping focus on this
+              // top-bar control can make the browser reveal it after a later page
+              // mutation, which moves the content back to the top. Keyboard
+              // activation still keeps the native details/summary focus behavior.
+              summary.addEventListener("mousedown", (event) => {
+                event.preventDefault();
+              });
               summary.append(
                 createElement("span", (label) => {
                   label.className = "function-selector__label";
@@ -20628,9 +20788,11 @@ function createSystemStatusPage(): HTMLElement {
   if (!inDetailMode) {
     return createElement("section", (section) => {
       section.className = "section-card system-status-page system-status-page--list";
+      section.dataset.systemStatusMode = "list";
       section.append(
         createElement("div", (hero) => {
           hero.className = "system-status__hero";
+          hero.dataset.systemStatusRegion = "hero";
           hero.append(
             createElement("div", (copy) => {
               copy.className = "system-status__hero-copy";
@@ -20670,6 +20832,7 @@ function createSystemStatusPage(): HTMLElement {
         }),
         createElement("section", (listPanel) => {
           listPanel.className = "system-status__panel system-status__panel--list";
+          listPanel.dataset.systemStatusRegion = "systems";
           listPanel.append(
             createElement("div", (panelHead) => {
               panelHead.className = "system-status__panel-head";
@@ -20781,9 +20944,12 @@ function createSystemStatusPage(): HTMLElement {
 
   return createElement("section", (section) => {
     section.className = "section-card system-status-page system-status-page--detail";
+    section.dataset.systemStatusMode = "detail";
+    section.dataset.systemStatusSystemId = selectedSystem?.id ?? "";
     section.append(
       createElement("div", (hero) => {
         hero.className = "system-status__hero";
+        hero.dataset.systemStatusRegion = "hero";
         hero.append(
           createElement("button", (button) => {
             button.type = "button";
@@ -20845,6 +21011,7 @@ function createSystemStatusPage(): HTMLElement {
       }),
       createElement("div", (summary) => {
         summary.className = "system-status__summary-strip";
+        summary.dataset.systemStatusRegion = "summary";
         summary.append(
           createSystemStatusKpi(
             "CPU",
@@ -20883,6 +21050,7 @@ function createSystemStatusPage(): HTMLElement {
       }),
       createElement("article", (detailCard) => {
         detailCard.className = "system-status__detail-card system-status__detail-card--open";
+        detailCard.dataset.systemStatusRegion = "detail";
 
         if (systemStatusSystemsLoading) {
           detailCard.append(createInlineNotice("Loading monitor catalog..."));
@@ -20977,14 +21145,17 @@ function createSystemStatusPage(): HTMLElement {
 
     const logDialog = createLogDialog();
     if (logDialog) {
+      logDialog.dataset.systemStatusRegion = "service-log-dialog";
       section.append(logDialog);
     }
     const logFileDialog = createLogFileDialog();
     if (logFileDialog) {
+      logFileDialog.dataset.systemStatusRegion = "log-file-dialog";
       section.append(logFileDialog);
     }
     const hardwareDialog = createHardwareDialog();
     if (hardwareDialog) {
+      hardwareDialog.dataset.systemStatusRegion = "hardware-dialog";
       section.append(hardwareDialog);
     }
   });
@@ -24535,8 +24706,41 @@ function syncNotificationTestPanel(currentPanel: HTMLElement, nextPanel: HTMLEle
   replaceDirectChildrenWithoutCollapse(currentPanel, nextPanel, [{ current: currentForm, next: nextForm }]);
 }
 
-function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement): boolean {
+function syncSystemStatusPage(currentPage: HTMLElement, nextPage: HTMLElement): boolean {
+  if (
+    currentPage.dataset.systemStatusMode !== nextPage.dataset.systemStatusMode
+    || currentPage.dataset.systemStatusSystemId !== nextPage.dataset.systemStatusSystemId
+  ) {
+    return false;
+  }
+  const currentRegions = new Map(
+    Array.from(currentPage.querySelectorAll<HTMLElement>(":scope > [data-system-status-region]"))
+      .map((region) => [region.dataset.systemStatusRegion ?? "", region]),
+  );
+  const preservedChildren: Array<{ current: Node; next: Node }> = [];
+  for (const nextRegion of Array.from(nextPage.querySelectorAll<HTMLElement>(":scope > [data-system-status-region]"))) {
+    const key = nextRegion.dataset.systemStatusRegion ?? "";
+    const currentRegion = currentRegions.get(key);
+    if (key && currentRegion && currentRegion.outerHTML === nextRegion.outerHTML) {
+      preservedChildren.push({ current: currentRegion, next: nextRegion });
+    }
+  }
+  replaceDirectChildrenWithoutCollapse(currentPage, nextPage, preservedChildren);
+  return true;
+}
+
+type RenderedPageUpdateKind = "notification" | "system-status" | "replaced";
+
+function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement): RenderedPageUpdateKind {
   const currentPage = content.firstElementChild;
+  if (
+    currentPage instanceof HTMLElement
+    && currentPage.classList.contains("system-status-page")
+    && nextPage.classList.contains("system-status-page")
+    && syncSystemStatusPage(currentPage, nextPage)
+  ) {
+    return "system-status";
+  }
   if (
     currentPage instanceof HTMLElement
     && currentPage.classList.contains("platform-notifications-page")
@@ -24559,10 +24763,10 @@ function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement):
       preservedChildren.push({ current: currentTestPanel, next: nextTestPanel });
     }
     replaceDirectChildrenWithoutCollapse(currentPage, nextPage, preservedChildren);
-    return true;
+    return "notification";
   }
   content.replaceChildren(nextPage);
-  return false;
+  return "replaced";
 }
 
 function render(): void {
@@ -24570,22 +24774,26 @@ function render(): void {
     return;
   }
   const scrollState = getRenderScrollState(captureMfeManagementScrollState());
-  const updatingNotificationsInPlace = Boolean(
-    appRoot.querySelector(":scope > .app-shell > .page-content > .platform-notifications-page"),
-  ) && state.activeView === "notifications";
+  const updatingPersistentPageInPlace = Boolean(
+    appRoot.querySelector(
+      ":scope > .app-shell > .page-content > :is(.platform-notifications-page, .system-status-page)",
+    ),
+  ) && (state.activeView === "notifications" || state.activeView === "system-status");
   const activeElement = getMfeActiveElement();
   const focusSnapshot = captureMfeFocusSnapshot(activeElement);
   if (
-    !updatingNotificationsInPlace
+    !updatingPersistentPageInPlace
     && activeElement instanceof HTMLElement
     && appRoot.contains(activeElement)
-    && !activeElement.closest(".function-nav--desktop")
   ) {
     activeElement.blur();
   }
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
   const existingShell = appRoot.querySelector<HTMLElement>(":scope > .app-shell");
   const navMode = getFunctionNavigationMode();
+  if (navMode !== "desktop") {
+    clearDesktopFunctionSelectorDismissCapture();
+  }
   const touchNavigation = navMode === "touch"
     ? (document.getElementById(TOUCH_NAV_PORTAL_ID) as HTMLElement | null)
     : null;
@@ -24609,7 +24817,7 @@ function render(): void {
     contentContainer.className = "page-content";
   });
   content.className = "page-content";
-  const notificationPageUpdatedInPlace = updateRenderedPageContent(content, createContent());
+  const pageUpdateKind = updateRenderedPageContent(content, createContent());
 
   const topbar = existingShell?.querySelector<HTMLElement>(":scope > .app-topbar")
     ?? createElement("div", (topbarNode) => {
@@ -24661,7 +24869,7 @@ function render(): void {
   syncContractDirtyState();
 
   scheduleMfeMutationStateRestore(scrollState, focusSnapshot);
-  if (systemStatusHardwareDialogOpen && !notificationPageUpdatedInPlace) {
+  if (systemStatusHardwareDialogOpen && pageUpdateKind !== "notification") {
     applySystemStatusHardwareDialogScrollTop(hardwareDialogScrollTop);
   }
 
@@ -24672,6 +24880,17 @@ function render(): void {
     return;
   }
   removeTouchNavigationPortal();
+}
+
+function haveEquivalentModuleProps(current: unknown, next: unknown): boolean {
+  if (Object.is(current, next)) {
+    return true;
+  }
+  try {
+    return JSON.stringify(current ?? null) === JSON.stringify(next ?? null);
+  } catch {
+    return false;
+  }
 }
 
 export function mountInternalOperationsMfe(
@@ -24729,6 +24948,9 @@ export function mountInternalOperationsMfe(
       if (activeContractRuntime !== contractRuntime || appRoot !== host) {
         return;
       }
+      if (haveEquivalentModuleProps(activeMountRawProps, nextRawProps)) {
+        return;
+      }
       activeMountRawProps = nextRawProps;
       setModuleRegistryConfigFromProps(nextRawProps);
       setAuthGatewayConfigFromProps(nextRawProps);
@@ -24766,11 +24988,13 @@ export function mountInternalOperationsMfe(
       runtimeStatusActionInFlightKey = null;
       cloudBillingLoading = false;
       platformManagementRefreshing = false;
+      invalidateSystemStatusSelectionLoads();
       stopPlatformManagementStatusPoll();
       stopPreferenceBrowserSubscriptionsRefresh();
       window.removeEventListener("focus", refreshPreferenceBrowserSubscriptionsFromLifecycle);
       window.removeEventListener("online", refreshPreferenceBrowserSubscriptionsFromLifecycle);
       document.removeEventListener("visibilitychange", handlePreferenceBrowserSubscriptionsVisibilityChange);
+        clearDesktopFunctionSelectorDismissCapture();
         removeTouchNavigationPortal();
         uninstallInteractionScrollCapture();
         if (appRoot) {

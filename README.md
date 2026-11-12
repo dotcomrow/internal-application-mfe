@@ -32,6 +32,9 @@ Build output:
 - `dist/module.definition.json`
 - `dist/module.contract.json`
 
+Rendering and asynchronous data-loading conventions are documented in
+[`RENDERING_ARCHITECTURE.md`](./RENDERING_ARCHITECTURE.md). New views and MFEs should use its request-generation, change-detection, view-invalidation, and keyed-region patterns instead of rebuilding a page for every network response.
+
 ## Shell Contract Integration
 
 The published bundle is contract-only. Its supported public integration surface is:

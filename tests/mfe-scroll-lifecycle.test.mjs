@@ -31,12 +31,13 @@ test("notification background renders retain the existing notification page", ()
   assert.match(updateSource, /currentPage\.classList\.contains\("platform-notifications-page"\)/);
   assert.match(updateSource, /nextPage\.classList\.contains\("platform-notifications-page"\)/);
   assert.match(updateSource, /replaceDirectChildrenWithoutCollapse\(currentPage, nextPage, preservedChildren\)/);
-  assert.match(updateSource, /return true;/);
+  assert.match(updateSource, /return "notification";/);
 
   const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
-  assert.match(renderSource, /notificationPageUpdatedInPlace = updateRenderedPageContent\(content, createContent\(\)\)/);
+  assert.match(renderSource, /pageUpdateKind = updateRenderedPageContent\(content, createContent\(\)\)/);
   assert.doesNotMatch(renderSource, /content\.replaceChildren\s*\(/);
-  assert.match(renderSource, /!updatingNotificationsInPlace[\s\S]*?appRoot\.contains\(activeElement\)/);
+  assert.match(renderSource, /!updatingPersistentPageInPlace[\s\S]*?appRoot\.contains\(activeElement\)/);
+  assert.match(renderSource, /:is\(\.platform-notifications-page, \.system-status-page\)/);
   assert.doesNotMatch(renderSource, /isElementInsideMfeSurface\(activeElement\)/);
   assert.match(renderSource, /scheduleMfeMutationStateRestore\(scrollState, focusSnapshot\)/);
 });
@@ -74,13 +75,58 @@ test("notification dropdowns remain mounted while data loads and selections chan
   assert.match(updateSource, /next: nextTestPanel/);
 });
 
-test("desktop function dropdown remains mounted across asynchronous renders", () => {
+test("system status GraphQL completion is batched and stale responses are ignored", () => {
+  const graphqlSource = sourceSection(
+    mainSource,
+    "async function fetchVmStatsViaGraphQL",
+    "async function listVmStatsSystemsViaGraphQL",
+  );
+  assert.doesNotMatch(graphqlSource, /onPartialUpdate|publishPartialSnapshot/);
+  assert.match(graphqlSource, /const settled = await Promise\.all/);
+  assert.match(graphqlSource, /return withVmStatsLoadedSections/);
+
+  const snapshotSource = sourceSection(
+    mainSource,
+    "async function loadSystemStatusSnapshot",
+    "function normalizeRuntimeStatusSummary",
+  );
+  assert.match(snapshotSource, /const loadSequence = \+\+systemStatusSnapshotLoadSequence/);
+  assert.match(snapshotSource, /getSystemStatusInitialSnapshotSections\(\)/);
+  assert.match(snapshotSource, /loadSequence !== systemStatusSnapshotLoadSequence/);
+  assert.match(snapshotSource, /systemStatusSelectedId !== systemId/);
+  assert.equal((snapshotSource.match(/renderSystemStatusView\(\)/g) ?? []).length, 2);
+  assert.doesNotMatch(snapshotSource, /applySnapshot|onPartialUpdate/);
+});
+
+test("system status same-view updates preserve unchanged render regions", () => {
+  const pageSource = sourceSection(mainSource, "function createSystemStatusPage", "function createAuthGatewayPage");
+  assert.match(pageSource, /dataset\.systemStatusMode = "list"/);
+  assert.match(pageSource, /dataset\.systemStatusMode = "detail"/);
+  assert.match(pageSource, /dataset\.systemStatusRegion = "hero"/);
+  assert.match(pageSource, /dataset\.systemStatusRegion = "summary"/);
+  assert.match(pageSource, /dataset\.systemStatusRegion = "detail"/);
+
+  const updateSource = sourceSection(mainSource, "function syncSystemStatusPage", "function render(): void");
+  assert.match(updateSource, /currentRegion\.outerHTML === nextRegion\.outerHTML/);
+  assert.match(updateSource, /preservedChildren\.push/);
+  assert.match(updateSource, /syncSystemStatusPage\(currentPage, nextPage\)/);
+  assert.match(updateSource, /return "system-status"/);
+});
+
+test("desktop function dropdown remains mounted without pulling scroll to the top", () => {
   const navigationSource = sourceSection(
     mainSource,
-    "function createNav",
+    "let desktopFunctionSelectorDismissController",
     "function removeTouchNavigationPortal",
   );
   assert.match(navigationSource, /button\.dataset\.viewId = item\.id/);
+  assert.match(navigationSource, /summary\.addEventListener\("mousedown", \(event\) => \{\s*event\.preventDefault\(\)/);
+  assert.match(navigationSource, /document\.addEventListener\("pointerdown", closeWhenOutside/);
+  assert.match(navigationSource, /document\.addEventListener\("focusin", closeWhenOutside/);
+  assert.match(navigationSource, /wrapper\.contains\(target\)/);
+  assert.match(navigationSource, /wrapper\.removeAttribute\("open"\)/);
+  assert.match(navigationSource, /wrapper\.addEventListener\("toggle"/);
+  assert.match(navigationSource, /!wrapper\.contains\(activeElement\)[\s\S]*?activeElement\.blur\(\)/);
 
   const synchronizationSource = sourceSection(
     mainSource,
@@ -92,7 +138,8 @@ test("desktop function dropdown remains mounted across asynchronous renders", ()
   assert.doesNotMatch(synchronizationSource, /removeAttribute\("open"\)/);
 
   const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
-  assert.match(renderSource, /!activeElement\.closest\("\.function-nav--desktop"\)/);
+  assert.doesNotMatch(renderSource, /!activeElement\.closest\("\.function-nav--desktop"\)/);
+  assert.match(renderSource, /appRoot\.contains\(activeElement\)[\s\S]*?activeElement\.blur\(\)/);
   assert.match(renderSource, /desktopNavigation = existingShell\?\.querySelector<HTMLElement>\([\s\S]*?\) \?\? createNav\("desktop"\)/);
   assert.match(renderSource, /syncDesktopNavigationActiveState\(desktopNavigation\)/);
   assert.match(renderSource, /topbar\.firstElementChild !== desktopNavigation/);
@@ -104,6 +151,14 @@ test("contract updates do not unmount or clear the MFE", () => {
   assert.doesNotMatch(updateSource, /unmountInternal\s*\(/);
   assert.doesNotMatch(updateSource, /innerHTML|replaceChildren/);
   assert.match(updateSource, /mounted\.update\(getRegistryProps\(\)\)/);
+
+  const renderUpdateSource = sourceSection(
+    mainSource,
+    "function haveEquivalentModuleProps",
+    "    unmount() {",
+  );
+  assert.match(renderUpdateSource, /haveEquivalentModuleProps\(activeMountRawProps, nextRawProps\)/);
+  assert.match(renderUpdateSource, /return;/);
 });
 
 test("scroll preservation remains MFE-local and suppresses browser anchoring", () => {
