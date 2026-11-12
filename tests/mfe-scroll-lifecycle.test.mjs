@@ -113,6 +113,18 @@ test("system status same-view updates preserve unchanged render regions", () => 
   assert.match(updateSource, /return "system-status"/);
 });
 
+test("browser subscription preferences refresh from shell events instead of a timer", () => {
+  assert.doesNotMatch(mainSource, /PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS/);
+  assert.doesNotMatch(mainSource, /ensurePreferenceBrowserSubscriptionsRefresh/);
+  const bridgeSource = sourceSection(
+    mainSource,
+    "function installContractExperienceBridge",
+    "function uninstallContractExperienceBridge",
+  );
+  assert.match(bridgeSource, /runtime\.services\.notifications\.subscribe/);
+  assert.match(bridgeSource, /loadPreferenceBrowserSubscriptions\(true, true\)/);
+});
+
 test("desktop function dropdown remains mounted without pulling scroll to the top", () => {
   const navigationSource = sourceSection(
     mainSource,

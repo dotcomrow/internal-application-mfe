@@ -3254,8 +3254,6 @@ let preferenceBrowserSubscriptionsStatus: "idle" | "loading" | "ready" | "error"
 let preferenceBrowserSubscriptionsMessage = "";
 let preferenceBrowserSubscriptions: PlatformNotificationBrowserSubscriptionSearchResult[] = [];
 let preferenceBrowserSubscriptionsLoading = false;
-let preferenceBrowserSubscriptionsRefreshHandle: number | null = null;
-const PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS = 10_000;
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
 type PlatformNotificationTestTargetType = NotificationTestTargetType;
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
@@ -7374,6 +7372,7 @@ let activeContractNetworkSnapshot: NetworkSnapshot | null = null;
 let activeContractDeviceUnsubscribe: (() => void) | null = null;
 let activeContractNetworkUnsubscribe: (() => void) | null = null;
 let activeContractNavigationUnsubscribe: (() => void) | null = null;
+let activeContractNotificationUnsubscribe: (() => void) | null = null;
 let contractDeviceActiveReported = false;
 let contractNetworkActiveReported = false;
 let contractNavigationActiveReported = false;
@@ -7646,6 +7645,12 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   void startContractOperationsWatch();
   void refreshContractOperationReceipts(false);
 
+  requireContractCapability(runtime, "notifications");
+  activeContractNotificationUnsubscribe = runtime.services.notifications.subscribe(() => {
+    if (activeContractRuntime !== runtime || state.activeView !== "preferences") return;
+    void loadPreferenceBrowserSubscriptions(true, true);
+  });
+
   requireContractCapability(runtime, "realtime");
   runtime.services.telemetry.event("mfe.internal.operations.contract_realtime_policy_active", {
     capabilityAvailable: true,
@@ -7663,6 +7668,7 @@ function uninstallContractExperienceBridge(): void {
   activeContractDeviceUnsubscribe?.();
   activeContractNetworkUnsubscribe?.();
   activeContractNavigationUnsubscribe?.();
+  activeContractNotificationUnsubscribe?.();
   activeContractSyncUnsubscribe?.();
   void activeContractOperationsWatch?.close("module-unmount");
   activeContractOperationsWatch = null;
@@ -7670,6 +7676,7 @@ function uninstallContractExperienceBridge(): void {
   activeContractDeviceUnsubscribe = null;
   activeContractNetworkUnsubscribe = null;
   activeContractNavigationUnsubscribe = null;
+  activeContractNotificationUnsubscribe = null;
   activeContractSyncUnsubscribe = null;
   activeContractRealtimeSubscription = null;
   activeContractDeviceSnapshot = null;
@@ -8485,9 +8492,6 @@ function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void
   if (view !== "deployments") {
     stopPlatformManagementStatusPoll();
   }
-  if (view !== "preferences") {
-    stopPreferenceBrowserSubscriptionsRefresh();
-  }
   state.activeView = view;
   editingAuthAccountId = null;
   saveState();
@@ -8503,7 +8507,7 @@ function maybeLoadDataForActiveView(view: ViewId): void {
     void loadPreferenceBrowserSubscriptions(
       preferenceBrowserSubscriptionsStatus !== "idle",
       preferenceBrowserSubscriptionsStatus !== "idle",
-    ).finally(ensurePreferenceBrowserSubscriptionsRefresh);
+    );
     return;
   }
 
@@ -18762,31 +18766,6 @@ function preferenceBrowserSubscriptionsFingerprint(
   });
 }
 
-function stopPreferenceBrowserSubscriptionsRefresh(): void {
-  if (preferenceBrowserSubscriptionsRefreshHandle === null) {
-    return;
-  }
-  window.clearTimeout(preferenceBrowserSubscriptionsRefreshHandle);
-  preferenceBrowserSubscriptionsRefreshHandle = null;
-}
-
-function ensurePreferenceBrowserSubscriptionsRefresh(): void {
-  if (
-    preferenceBrowserSubscriptionsRefreshHandle !== null
-    || state.activeView !== "preferences"
-    || !activeContractRuntime
-  ) {
-    return;
-  }
-  preferenceBrowserSubscriptionsRefreshHandle = window.setTimeout(() => {
-    preferenceBrowserSubscriptionsRefreshHandle = null;
-    if (state.activeView !== "preferences" || !activeContractRuntime) {
-      return;
-    }
-    void loadPreferenceBrowserSubscriptions(true, true).finally(ensurePreferenceBrowserSubscriptionsRefresh);
-  }, PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS);
-}
-
 function refreshPreferenceBrowserSubscriptionsFromLifecycle(): void {
   if (
     state.activeView !== "preferences"
@@ -18795,8 +18774,7 @@ function refreshPreferenceBrowserSubscriptionsFromLifecycle(): void {
   ) {
     return;
   }
-  stopPreferenceBrowserSubscriptionsRefresh();
-  void loadPreferenceBrowserSubscriptions(true, true).finally(ensurePreferenceBrowserSubscriptionsRefresh);
+  void loadPreferenceBrowserSubscriptions(true, true);
 }
 
 function handlePreferenceBrowserSubscriptionsVisibilityChange(): void {
@@ -24990,7 +24968,6 @@ export function mountInternalOperationsMfe(
       platformManagementRefreshing = false;
       invalidateSystemStatusSelectionLoads();
       stopPlatformManagementStatusPoll();
-      stopPreferenceBrowserSubscriptionsRefresh();
       window.removeEventListener("focus", refreshPreferenceBrowserSubscriptionsFromLifecycle);
       window.removeEventListener("online", refreshPreferenceBrowserSubscriptionsFromLifecycle);
       document.removeEventListener("visibilitychange", handlePreferenceBrowserSubscriptionsVisibilityChange);

@@ -79,14 +79,22 @@ Build the next representation, compare regions, and retain the current node when
 
 Do not use a global scroll-restoration hook to compensate for unnecessary DOM replacement. Fix the owner that is replacing the DOM.
 
-## Polling rules
+## Realtime and polling rules
 
+- Use one authoritative snapshot followed by a shell-owned WebSocket
+  subscription for ongoing state, status, progress, and messages.
+- Reconcile a new authoritative snapshot after reconnect before applying later
+  deltas.
+- Poll only as a bounded fallback while realtime is unavailable; stop the
+  fallback as soon as the socket is open.
 - Stop polling when its owning view is inactive.
 - Do not start another request while the same resource request is active.
 - Ignore stale results after navigation or selection changes.
 - Render only if normalized state or a visible loading/error state changed.
 - Keep summary polling separate from on-demand detail loading.
 - Prefer one combined publication after parallel calls settle.
+- Keep mutations, searches, pagination, and user-requested details as
+  request/response operations rather than forcing them through a socket.
 
 ## Shell update rules
 
