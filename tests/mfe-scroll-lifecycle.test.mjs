@@ -74,6 +74,31 @@ test("notification dropdowns remain mounted while data loads and selections chan
   assert.match(updateSource, /next: nextTestPanel/);
 });
 
+test("desktop function dropdown remains mounted across asynchronous renders", () => {
+  const navigationSource = sourceSection(
+    mainSource,
+    "function createNav",
+    "function removeTouchNavigationPortal",
+  );
+  assert.match(navigationSource, /button\.dataset\.viewId = item\.id/);
+
+  const synchronizationSource = sourceSection(
+    mainSource,
+    "function syncDesktopNavigationActiveState",
+    "function createCountBadge",
+  );
+  assert.match(synchronizationSource, /activeLabel\.textContent = activeItem\.label/);
+  assert.match(synchronizationSource, /button\.classList\.toggle\("function-selector__option--active", active\)/);
+  assert.doesNotMatch(synchronizationSource, /removeAttribute\("open"\)/);
+
+  const renderSource = sourceSection(mainSource, "function render(): void", "export function mountInternalOperationsMfe");
+  assert.match(renderSource, /!activeElement\.closest\("\.function-nav--desktop"\)/);
+  assert.match(renderSource, /desktopNavigation = existingShell\?\.querySelector<HTMLElement>\([\s\S]*?\) \?\? createNav\("desktop"\)/);
+  assert.match(renderSource, /syncDesktopNavigationActiveState\(desktopNavigation\)/);
+  assert.match(renderSource, /topbar\.firstElementChild !== desktopNavigation/);
+  assert.doesNotMatch(renderSource, /desktopNavigation = createNav\("desktop"\)/);
+});
+
 test("contract updates do not unmount or clear the MFE", () => {
   const updateSource = sourceSection(moduleSource, "    async update(input)", "    unmount() {");
   assert.doesNotMatch(updateSource, /unmountInternal\s*\(/);

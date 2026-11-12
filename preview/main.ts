@@ -13809,6 +13809,7 @@ function createNav(mode: FunctionNavigationMode): HTMLElement {
                   createElement("button", (button) => {
                     button.type = "button";
                     button.className = `function-selector__option${item.id === state.activeView ? " function-selector__option--active" : ""}`;
+                    button.dataset.viewId = item.id;
                     button.setAttribute("role", "menuitem");
                     if (item.id === state.activeView) {
                       button.setAttribute("aria-current", "page");
@@ -13885,6 +13886,24 @@ function syncTouchNavigationActiveState(navigation: HTMLElement): void {
       button.setAttribute("data-active", "true");
     } else {
       button.removeAttribute("data-active");
+    }
+  }
+}
+
+function syncDesktopNavigationActiveState(navigation: HTMLElement): void {
+  const activeItem = NAV_ITEMS.find((item) => item.id === state.activeView) ?? NAV_ITEMS[0];
+  const activeLabel = navigation.querySelector<HTMLElement>(".function-selector__value");
+  if (activeLabel) {
+    activeLabel.textContent = activeItem.label;
+  }
+  const buttons = navigation.querySelectorAll<HTMLButtonElement>(".function-selector__option");
+  for (const button of buttons) {
+    const active = button.dataset.viewId === state.activeView;
+    button.classList.toggle("function-selector__option--active", active);
+    if (active) {
+      button.setAttribute("aria-current", "page");
+    } else {
+      button.removeAttribute("aria-current");
     }
   }
 }
@@ -24560,10 +24579,12 @@ function render(): void {
     !updatingNotificationsInPlace
     && activeElement instanceof HTMLElement
     && appRoot.contains(activeElement)
+    && !activeElement.closest(".function-nav--desktop")
   ) {
     activeElement.blur();
   }
   const hardwareDialogScrollTop = systemStatusHardwareDialogOpen ? captureSystemStatusHardwareDialogScrollTop() : 0;
+  const existingShell = appRoot.querySelector<HTMLElement>(":scope > .app-shell");
   const navMode = getFunctionNavigationMode();
   const touchNavigation = navMode === "touch"
     ? (document.getElementById(TOUCH_NAV_PORTAL_ID) as HTMLElement | null)
@@ -24576,11 +24597,13 @@ function render(): void {
   if (navMode === "touch" && !touchNavigation) {
     navigation = createNav("touch");
   } else if (navMode === "desktop") {
-    desktopNavigation = createNav("desktop");
+    desktopNavigation = existingShell?.querySelector<HTMLElement>(
+      ":scope > .app-topbar > .function-nav--desktop",
+    ) ?? createNav("desktop");
+    syncDesktopNavigationActiveState(desktopNavigation);
     navigation = desktopNavigation;
   }
 
-  const existingShell = appRoot.querySelector<HTMLElement>(":scope > .app-shell");
   const existingPageContent = existingShell?.querySelector<HTMLElement>(":scope > .page-content") ?? null;
   const content = existingPageContent ?? createElement("main", (contentContainer) => {
     contentContainer.className = "page-content";
@@ -24592,14 +24615,21 @@ function render(): void {
     ?? createElement("div", (topbarNode) => {
       topbarNode.className = "app-topbar";
     });
-  topbar.replaceChildren(
-    navMode === "desktop" && desktopNavigation
-      ? desktopNavigation
-      : createElement("span", (spacer) => {
-          spacer.className = "app-topbar__spacer";
-          spacer.setAttribute("aria-hidden", "true");
-        }),
-  );
+  if (navMode === "desktop" && desktopNavigation) {
+    if (topbar.childElementCount !== 1 || topbar.firstElementChild !== desktopNavigation) {
+      topbar.replaceChildren(desktopNavigation);
+    }
+  } else if (
+    topbar.childElementCount !== 1
+    || !topbar.firstElementChild?.classList.contains("app-topbar__spacer")
+  ) {
+    topbar.replaceChildren(
+      createElement("span", (spacer) => {
+        spacer.className = "app-topbar__spacer";
+        spacer.setAttribute("aria-hidden", "true");
+      }),
+    );
+  }
 
   const shell = existingShell ?? createElement("div", (shellNode) => {
     shellNode.className = "app-shell";
