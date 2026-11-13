@@ -9146,19 +9146,25 @@ async function requestContractPlatformGraphql<TData>(
   const runtime = requireContractRuntime();
   requireContractCapability(runtime, "graphql");
 
-  const result = await runtime.services.graphql.execute<JsonValue, JsonObject>({
+  const request = {
     target: "platform-graphql",
     document: query,
+    operationName: "PlatformManagementAction",
     variables: variables as JsonObject,
     timeoutMs: platformManagementConfig.requestTimeoutMs,
     cacheMode: "bypass",
-  });
+    transport: "websocket",
+  } as Parameters<typeof runtime.services.graphql.execute<JsonValue, JsonObject>>[0] & {
+    transport: "websocket";
+  };
+  const result = await runtime.services.graphql.execute<JsonValue, JsonObject>(request);
   if (result.ok) {
     if (!contractPlatformGraphqlActiveReported) {
       contractPlatformGraphqlActiveReported = true;
       runtime.services.telemetry.event("mfe.internal.operations.contract_graphql_active", {
         target: "platform-graphql",
         credentialOwner: "shell",
+        transport: "websocket",
       });
     }
     return result.value as unknown as GraphQLEnvelope<TData>;
@@ -9752,7 +9758,7 @@ async function loadPlatformManagement(force = false): Promise<void> {
   if (force) {
     editingPlatformAppId = null;
   }
-  setToast("Loading organization apps through Hasura...", "info");
+  setToast("Loading organization apps through the live WebSocket...", "info");
   render();
 
   try {

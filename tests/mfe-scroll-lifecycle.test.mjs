@@ -125,6 +125,24 @@ test("browser subscription preferences refresh from shell events instead of a ti
   assert.match(bridgeSource, /loadPreferenceBrowserSubscriptions\(true, true\)/);
 });
 
+test("platform app reloads request data through the shell-owned WebSocket", () => {
+  const graphqlSource = sourceSection(
+    mainSource,
+    "async function requestContractPlatformGraphql",
+    "function unwrapPlatformGraphqlData",
+  );
+  assert.match(graphqlSource, /operationName:\s*"PlatformManagementAction"/);
+  assert.match(graphqlSource, /transport:\s*"websocket"/);
+  assert.doesNotMatch(graphqlSource, /transport:\s*"http"/);
+
+  const loadSource = sourceSection(
+    mainSource,
+    "async function loadPlatformManagement",
+    "function sortPlatformNotificationTemplates",
+  );
+  assert.match(loadSource, /Loading organization apps through the live WebSocket/);
+});
+
 test("operation watch startup does not duplicate its initial realtime snapshot", () => {
   const bridgeSource = sourceSection(
     mainSource,
