@@ -77,12 +77,12 @@ if (realtimeSubscriptions.length !== 1) {
   throw new Error("Realtime capability must declare exactly one probe subscription.");
 }
 const realtimeProbe = realtimeSubscriptions[0];
-if (realtimeProbe.target !== "shell"
-  || realtimeProbe.transport !== "sse"
-  || realtimeProbe.endpointPath !== "/api/realtime/events"
+if (realtimeProbe.target !== "platform-graphql"
+  || realtimeProbe.transport !== "graphql-ws"
+  || realtimeProbe.endpointPath !== "/graphql"
   || realtimeProbe.channels.length !== 1
-  || realtimeProbe.channels[0] !== "internal.realtime.probe") {
-  throw new Error("Realtime probe must be restricted to the shell SSE probe channel.");
+  || realtimeProbe.channels[0] !== "InternalRealtimeProbe") {
+  throw new Error("Realtime probe must be restricted to the shared platform GraphQL WebSocket.");
 }
 
 const operationsCapability = contractManifest.capabilities.find((capability) => capability.name === "operations");

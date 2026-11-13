@@ -143,6 +143,18 @@ test("platform app reloads request data through the shell-owned WebSocket", () =
   assert.match(loadSource, /Loading organization apps through the live WebSocket/);
 });
 
+test("realtime probe joins the shared GraphQL WebSocket instead of opening SSE", () => {
+  const realtimeSource = sourceSection(
+    mainSource,
+    "async function startContractRealtimeProbe",
+    "async function stopContractRealtimeProbe",
+  );
+  assert.match(realtimeSource, /target:\s*"platform-graphql"/);
+  assert.match(realtimeSource, /transport:\s*"graphql-ws"/);
+  assert.match(realtimeSource, /operationName:\s*"InternalRealtimeProbe"/);
+  assert.doesNotMatch(realtimeSource, /transport:\s*"sse"/);
+});
+
 test("operation watch startup does not duplicate its initial realtime snapshot", () => {
   const bridgeSource = sourceSection(
     mainSource,

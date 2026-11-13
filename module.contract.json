@@ -358,7 +358,6 @@
         "maxOutstandingOperations": 25,
         "maxPayloadBytes": 262144,
         "maxResultBytes": 524288,
-        "pollFallbackMs": 1000,
         "maxWatchItems": 100
       }
     },
@@ -369,10 +368,10 @@
       "configuration": {
         "subscriptions": [
           {
-            "target": "shell",
-            "transport": "sse",
-            "channels": ["internal.realtime.probe"],
-            "endpointPath": "/api/realtime/events"
+            "target": "platform-graphql",
+            "transport": "graphql-ws",
+            "channels": ["InternalRealtimeProbe"],
+            "endpointPath": "/graphql"
           }
         ],
         "maxSubscriptions": 2,

@@ -7653,9 +7653,9 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   requireContractCapability(runtime, "realtime");
   runtime.services.telemetry.event("mfe.internal.operations.contract_realtime_policy_active", {
     capabilityAvailable: true,
-    target: "shell",
-    transport: "sse",
-    channel: "internal.realtime.probe",
+    target: "platform-graphql",
+    transport: "graphql-ws",
+    channel: "InternalRealtimeProbe",
   });
 
 }
@@ -19696,9 +19696,17 @@ async function startContractRealtimeProbe(): Promise<void> {
   contractRealtimeMessage = "Opening the shell-owned realtime connection...";
   render();
   const result = await runtime.services.realtime.subscribe<JsonObject>({
-    target: "shell",
-    transport: "sse",
-    channel: "internal.realtime.probe",
+    target: "platform-graphql",
+    transport: "graphql-ws",
+    channel: "InternalRealtimeProbe",
+    operationName: "InternalRealtimeProbe",
+    document: `
+      subscription InternalRealtimeProbe {
+        graphql_client_async_messages(order_by: {updated_at: desc}, limit: 1) {
+          request_id status operation_type updated_at
+        }
+      }
+    `,
     onData(payload) {
       contractRealtimeMessages = [payload, ...contractRealtimeMessages].slice(0, 20);
       contractRealtimeMessage = `Received ${contractRealtimeMessages.length} live event${contractRealtimeMessages.length === 1 ? "" : "s"} in this session.`;
@@ -19724,8 +19732,8 @@ async function startContractRealtimeProbe(): Promise<void> {
     activeContractRealtimeSubscription = result.value;
     contractRealtimeState = result.value.getState();
     runtime.services.telemetry.event("mfe.internal.operations.contract_realtime_probe_started", {
-      transport: "sse",
-      channel: "internal.realtime.probe",
+      transport: "graphql-ws",
+      channel: "InternalRealtimeProbe",
     });
   }
   if (state.activeView === "realtime-lab") render();
@@ -19743,6 +19751,15 @@ async function stopContractRealtimeProbe(): Promise<void> {
 function realtimePayloadDetail(payload: JsonValue): string {
   const record = asRecord(payload);
   if (!record) return typeof payload === "string" ? payload : JSON.stringify(payload);
+  const rows = Array.isArray(record.graphql_client_async_messages)
+    ? record.graphql_client_async_messages
+    : [];
+  if (rows.length > 0) {
+    const latest = asRecord(rows[0]) ?? {};
+    return [asString(latest.operation_type), asString(latest.status), asString(latest.updated_at)]
+      .filter(Boolean)
+      .join(" · ");
+  }
   return [asString(record.kind) || "message", asString(record.serverTime)].filter(Boolean).join(" · ");
 }
 
@@ -19785,7 +19802,7 @@ function createRealtimeLabPage(): HTMLElement {
           createElement("h3", (heading) => { heading.textContent = "Live event probe"; }),
           createElement("p", (copy) => {
             copy.className = "section-muted";
-            copy.textContent = "The shell permits only the declared shell target, SSE transport, and internal.realtime.probe channel, with bounded reconnect and payload limits.";
+            copy.textContent = "The manifest permits only the declared platform GraphQL subscription. It is multiplexed through the shell-owned shared WebSocket with bounded reconnect and payload limits.";
           }),
           createElement("div", (actions) => {
             actions.className = "inline-actions form-actions";
