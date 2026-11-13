@@ -125,6 +125,22 @@ test("browser subscription preferences refresh from shell events instead of a ti
   assert.match(bridgeSource, /loadPreferenceBrowserSubscriptions\(true, true\)/);
 });
 
+test("operation watch startup does not duplicate its initial realtime snapshot", () => {
+  const bridgeSource = sourceSection(
+    mainSource,
+    "function installContractExperienceBridge",
+    "function uninstallContractExperienceBridge",
+  );
+  assert.match(bridgeSource, /void startContractOperationsWatch\(\)/);
+  assert.doesNotMatch(bridgeSource, /refreshContractOperationReceipts/);
+  const watchSource = sourceSection(
+    mainSource,
+    "async function startContractOperationsWatch",
+    "async function refreshContractOperationReceipts",
+  );
+  assert.match(watchSource, /limit: 25/);
+});
+
 test("desktop function dropdown remains mounted without pulling scroll to the top", () => {
   const navigationSource = sourceSection(
     mainSource,

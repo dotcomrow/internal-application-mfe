@@ -7643,7 +7643,6 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
     ],
   });
   void startContractOperationsWatch();
-  void refreshContractOperationReceipts(false);
 
   requireContractCapability(runtime, "notifications");
   activeContractNotificationUnsubscribe = runtime.services.notifications.subscribe(() => {
@@ -19359,7 +19358,7 @@ async function startContractOperationsWatch(): Promise<void> {
     operationTypes: [...OPERATION_PROBE_TYPES],
     includeTerminal: true,
     emitInitial: true,
-    limit: 100,
+    limit: 25,
     signal: runtime.signal,
   });
   if (!result.ok) {
