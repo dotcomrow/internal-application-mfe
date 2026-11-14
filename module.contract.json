@@ -45,6 +45,12 @@
           "platform-deploy",
           "platform-notifications"
         ],
+      "targetBindings": {
+        "vm-statistics": {
+          "baseUrl": "/vm-stats",
+          "credentialMode": "session-then-platform-graphql"
+        }
+      },
         "credentialOwner": "shell"
       }
     },
