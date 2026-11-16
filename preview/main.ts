@@ -931,11 +931,24 @@ interface PlatformDeployQueueResponse {
   message?: string;
 }
 
-type PlatformAppConfirmationAction = "update" | "delete";
+interface PlatformCancelOperationResponse {
+  ok: boolean;
+  operation_id: string;
+  app_id?: string | null;
+  operation_type: PlatformOperationType;
+  status: PlatformOperationStatus;
+  active: boolean;
+  canceled: boolean;
+  idempotent: boolean;
+  message?: string;
+}
+
+type PlatformAppConfirmationAction = "update" | "delete" | "cancel";
 
 interface PlatformAppConfirmationDialogState {
   action: PlatformAppConfirmationAction;
   appId: string;
+  operationId?: string;
   onConfirm?: () => Promise<void> | void;
 }
 
@@ -1273,6 +1286,7 @@ const PLATFORM_DIRECTUS_ACTIONS = {
 const PLATFORM_DEPLOY_ACTIONS = {
   loadSecrets: "gravitee_platform_deploy_api_getplatformdeploysecrets",
   saveSecrets: "gravitee_platform_deploy_api_saveplatformdeploysecrets",
+  cancelOperation: "gravitee_platform_deploy_api_canceloperation",
 } as const;
 const PLATFORM_NOTIFICATION_ACTIONS = {
   searchBrowserSubscriptions: "gravitee_platform_notification_api_searchbrowsersubscriptions",
@@ -12711,6 +12725,44 @@ async function queuePlatformAppOperation(app: PlatformApp, operationType: Platfo
   }
 }
 
+async function cancelPlatformAppOperation(app: PlatformApp, operation: PlatformAppOperation): Promise<void> {
+  if (platformOperationInFlightKey) {
+    return;
+  }
+  if (!isPlatformOperationActive(operation)) {
+    setToast(`Operation ${operation.id} is already ${getPlatformOperationEffectiveStatus(operation)}.`, "info");
+    await loadPlatformManagement(true);
+    return;
+  }
+
+  platformOperationInFlightKey = `cancel:${operation.id}:${app.id}`;
+  render();
+  try {
+    const result = await requestPlatformAction<PlatformCancelOperationResponse>(
+      PLATFORM_DEPLOY_ACTIONS.cancelOperation,
+      {
+        path: { id: operation.id },
+        body: {
+          reason: `Canceled from the internal application for ${app.keycloak_realm}/${app.app_key}.`,
+        },
+      },
+    );
+    if (!result.ok) {
+      throw new Error(result.message || `Operation ${operation.id} could not be canceled.`);
+    }
+    const message = result.idempotent
+      ? `Operation ${operation.id} is already ${result.status}.`
+      : `Canceled ${operation.operation_type} for ${app.keycloak_realm}/${app.app_key}. You can start a new update after the status refreshes.`;
+    setToast(message, result.canceled ? "success" : "info");
+    await loadPlatformManagement(true);
+  } catch (error) {
+    setToast(formatPlatformManagementError(error, "Failed to cancel platform operation."), "error");
+  } finally {
+    platformOperationInFlightKey = null;
+    render();
+  }
+}
+
 async function savePlatformDeploySecretsFromForm(form: HTMLFormElement): Promise<void> {
   if (platformDeploySecretsLoading || platformDeploySecretsSaving) {
     return;
@@ -12861,11 +12913,12 @@ function openPlatformAppConfirmationDialog(
   app: PlatformApp,
   action: PlatformAppConfirmationAction,
   onConfirm?: () => Promise<void> | void,
+  operationId?: string,
 ): void {
   if (platformOperationInFlightKey) {
     return;
   }
-  platformAppConfirmationDialog = { action, appId: app.id, onConfirm };
+  platformAppConfirmationDialog = { action, appId: app.id, operationId, onConfirm };
   render();
 }
 
@@ -12899,6 +12952,16 @@ async function confirmPlatformAppConfirmationDialog(): Promise<void> {
 
   if (dialogState.action === "update") {
     await queuePlatformAppOperation(app, "update");
+    return;
+  }
+  if (dialogState.action === "cancel") {
+    const operation = platformAppOperations.find((entry) => entry.id === dialogState.operationId);
+    if (!operation || operation.app_id !== app.id) {
+      setToast("The selected active operation is no longer available.", "error");
+      await loadPlatformManagement(true);
+      return;
+    }
+    await cancelPlatformAppOperation(app, operation);
     return;
   }
   await deletePlatformApp(app);
@@ -15735,6 +15798,24 @@ function createPlatformManagementActivityPanel(operations: PlatformAppOperation[
                         createPlatformChip(effectiveStatus, getPlatformOperationStatusTone(effectiveStatus)),
                         createPlatformChip(`${steps.length} step${steps.length === 1 ? "" : "s"}`, steps.length > 0 ? "success" : "pending"),
                       );
+                      if (app && isPlatformOperationActive(operation)) {
+                        chips.append(
+                          createElement("button", (button) => {
+                            button.type = "button";
+                            button.className = "danger";
+                            button.disabled = Boolean(platformOperationInFlightKey);
+                            button.textContent = platformOperationInFlightKey?.startsWith(`cancel:${operation.id}:`)
+                              ? "Canceling..."
+                              : operation.operation_type === "update" || operation.operation_type === "redeploy"
+                                ? "Cancel update"
+                                : "Cancel operation";
+                            button.title = "Stop this operation and release the deployment lock.";
+                            button.addEventListener("click", () => {
+                              openPlatformAppConfirmationDialog(app, "cancel", undefined, operation.id);
+                            });
+                          }),
+                        );
+                      }
                     }),
                   );
                 }),
@@ -18125,6 +18206,7 @@ function createPlatformManagementPage(): HTMLElement {
     const deployOperation: PlatformOperationType =
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "update";
     const isLockedForDeployment = isPlatformAppLockedForDeployment(app);
+    const activeOperation = getActivePlatformOperationForApp(app.id);
     const deploymentLockLabel = getPlatformAppDeploymentLockLabel(app);
     const canDestroyResources = app.deployment_status !== "not_deployed" && app.deployment_status !== "destroyed";
 
@@ -18229,6 +18311,21 @@ function createPlatformManagementPage(): HTMLElement {
                 void queuePlatformAppOperation(app, deployOperation);
               });
             }),
+            ...(activeOperation
+              ? [createElement("button", (button) => {
+                button.type = "button";
+                button.className = "danger";
+                button.disabled = Boolean(platformOperationInFlightKey);
+                button.textContent = platformOperationInFlightKey?.startsWith(`cancel:${activeOperation.id}:`)
+                  ? "Canceling..."
+                  : activeOperation.operation_type === "update" || activeOperation.operation_type === "redeploy"
+                    ? "Cancel update"
+                    : "Cancel operation";
+                button.addEventListener("click", () => {
+                  openPlatformAppConfirmationDialog(app, "cancel", undefined, activeOperation.id);
+                });
+              })]
+              : []),
             createElement("button", (button) => {
               button.type = "button";
               button.className = "danger";
@@ -18279,6 +18376,7 @@ function createPlatformManagementPage(): HTMLElement {
     const deployOperation: PlatformOperationType =
       app.deployment_status === "not_deployed" || app.deployment_status === "destroyed" ? "create" : "update";
     const isLockedForDeployment = isPlatformAppLockedForDeployment(app);
+    const activeOperation = getActivePlatformOperationForApp(app.id);
     const deploymentLockLabel = getPlatformAppDeploymentLockLabel(app);
 
     return createElement("article", (panel) => {
@@ -18360,6 +18458,21 @@ function createPlatformManagementPage(): HTMLElement {
                 void queuePlatformAppOperation(app, deployOperation);
               });
             }),
+            ...(activeOperation
+              ? [createElement("button", (button) => {
+                button.type = "button";
+                button.className = "danger";
+                button.disabled = Boolean(platformOperationInFlightKey);
+                button.textContent = platformOperationInFlightKey?.startsWith(`cancel:${activeOperation.id}:`)
+                  ? "Canceling..."
+                  : activeOperation.operation_type === "update" || activeOperation.operation_type === "redeploy"
+                    ? "Cancel update"
+                    : "Cancel operation";
+                button.addEventListener("click", () => {
+                  openPlatformAppConfirmationDialog(app, "cancel", undefined, activeOperation.id);
+                });
+              })]
+              : []),
             createElement("button", (button) => {
               button.type = "button";
               button.className = "danger";
@@ -23801,19 +23914,30 @@ function createPlatformAppConfirmationDialog(): HTMLElement | null {
 
   const action = platformAppConfirmationDialog.action;
   const appLabel = `${app.keycloak_realm}/${app.app_key}`;
+  const operation = action === "cancel"
+    ? platformAppOperations.find((entry) => entry.id === platformAppConfirmationDialog?.operationId) ?? null
+    : null;
   const willDestroyResources = action === "delete" && !canDeletePlatformAppRecord(app);
   const messageId = "platform-app-confirmation-description";
   const titleId = "platform-app-confirmation-title";
-  const title = action === "update" ? "Confirm app update" : "Confirm app deletion";
+  const title = action === "update"
+    ? "Confirm app update"
+    : action === "cancel"
+      ? "Cancel active update"
+      : "Confirm app deletion";
   const message = action === "update"
     ? `Confirm queueing a deployment update for ${appLabel}.`
+    : action === "cancel"
+      ? `Confirm canceling ${operation?.operation_type || "the active operation"} ${operation?.id || ""} for ${appLabel}.`
     : `Confirm deleting ${appLabel}.`;
   const warning = action === "update"
     ? "This will run the deployment workflow and update managed production and preview resources for this app."
+    : action === "cancel"
+      ? "This immediately releases the deployment lock. The runner will stop between stages, cancel an active Terraform Cloud run, or terminate a local Terraform command. Review the app and infrastructure state before starting the replacement update."
     : willDestroyResources
       ? "This will destroy only this app's managed production and preview resources first. After a successful destroy it removes the app-owned auth registrations, Keycloak redirect configuration, Directus cache flows, operation records, and app record. Pages and private page blocks are removed only when this is the final deployment for the logical app; shared CMS resources are preserved."
       : "This removes only the app-owned auth registrations, Keycloak redirect configuration, Directus cache flows, operation records, and app record. Pages and private page blocks are removed only when this is the final deployment for the logical app; shared CMS resources are preserved.";
-  const confirmText = action === "update" ? "Update app" : "Delete app";
+  const confirmText = action === "update" ? "Update app" : action === "cancel" ? "Cancel update" : "Delete app";
   let deleteConfirmationButton: HTMLButtonElement | null = null;
   const deleteConfirmationField = action === "delete"
     ? createElement("label", (label) => {
@@ -23882,7 +24006,7 @@ function createPlatformAppConfirmationDialog(): HTMLElement | null {
               createElement("button", (button) => {
                 deleteConfirmationButton = action === "delete" ? button : null;
                 button.type = "button";
-                button.className = action === "delete" ? "danger" : "publish-modal__confirm";
+                button.className = action === "delete" || action === "cancel" ? "danger" : "publish-modal__confirm";
                 button.disabled = Boolean(platformOperationInFlightKey) || action === "delete";
                 button.textContent = confirmText;
                 button.addEventListener("click", () => {

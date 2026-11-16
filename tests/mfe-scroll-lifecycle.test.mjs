@@ -143,6 +143,25 @@ test("platform app reloads request data through the shell-owned WebSocket", () =
   assert.match(loadSource, /Loading organization apps through the live WebSocket/);
 });
 
+test("active platform updates expose the supported cancel action", () => {
+  assert.match(mainSource, /cancelOperation:\s*"gravitee_platform_deploy_api_canceloperation"/);
+  const cancelSource = sourceSection(
+    mainSource,
+    "async function cancelPlatformAppOperation",
+    "async function savePlatformDeploySecretsFromForm",
+  );
+  assert.match(cancelSource, /path:\s*\{ id: operation\.id \}/);
+  assert.match(cancelSource, /await loadPlatformManagement\(true\)/);
+
+  const confirmationSource = sourceSection(
+    mainSource,
+    "function createPlatformAppConfirmationDialog",
+    "function createPlatformDeploySecretsDialog",
+  );
+  assert.match(confirmationSource, /Cancel active update/);
+  assert.match(confirmationSource, /releases the deployment lock/);
+});
+
 test("realtime probe joins the shared GraphQL WebSocket instead of opening SSE", () => {
   const realtimeSource = sourceSection(
     mainSource,
