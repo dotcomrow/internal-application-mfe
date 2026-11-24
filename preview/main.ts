@@ -10274,7 +10274,7 @@ function readPlatformNotificationUserHint(): PlatformBrowserNotificationContext[
   const email = getStringFromRecords(records, ["email", "user_email", "mail"]);
   const preferredUsername = getStringFromRecords(records, ["preferred_username", "preferredUsername", "username"]);
   return {
-    user_id: getStringFromRecords(records, ["x-hasura-user-id", "sub", "subject", "user_id", "userId", "id"]),
+    user_id: getStringFromRecords(records, ["suncoast_identity_id", "x-hasura-user-id", "sub", "subject", "user_id", "userId", "id"]),
     email: email || (preferredUsername.includes("@") ? preferredUsername : ""),
     phone: getStringFromRecords(records, ["phone_number", "phoneNumber", "phone", "mobile", "mobile_phone", "mobilePhone"]),
     display_name: getStringFromRecords(records, ["name", "display_name", "displayName"]) || preferredUsername,
