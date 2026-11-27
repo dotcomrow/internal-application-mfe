@@ -15,7 +15,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_BLOCKS = {
   --app-shadow: 0 8px 30px rgb(15 23 42 / 0.08);
   --app-touch-nav-height: calc(4.55rem + env(safe-area-inset-bottom));
   --app-touch-nav-clearance: calc(5.85rem + env(safe-area-inset-bottom));
-  --app-page-bottom-clearance: calc(var(--app-touch-nav-height) + 0.9rem);
+  --app-page-bottom-clearance: var(--app-touch-nav-height);
   --app-mobile-top-chrome-clearance: calc(4.25rem + env(safe-area-inset-top));
   --app-mobile-dialog-margin: 0.75rem;
 }

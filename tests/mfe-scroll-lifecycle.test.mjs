@@ -223,6 +223,21 @@ test("desktop function dropdown remains mounted without pulling scroll to the to
   assert.doesNotMatch(renderSource, /desktopNavigation = createNav\("desktop"\)/);
 });
 
+test("mobile content clears exactly the visible bottom navigator", () => {
+  assert.match(
+    styleSource,
+    /--app-page-bottom-clearance:\s*var\(--app-touch-nav-height\);/,
+  );
+  assert.doesNotMatch(
+    styleSource,
+    /--app-page-bottom-clearance:\s*calc\(var\(--app-touch-nav-height\)\s*\+/,
+  );
+  assert.match(
+    styleSource,
+    /\.function-nav--touch\s*\{[\s\S]*?border-top:\s*1px solid var\(--app-border\);/,
+  );
+});
+
 test("contract updates do not unmount or clear the MFE", () => {
   const updateSource = sourceSection(moduleSource, "    async update(input)", "    unmount() {");
   assert.doesNotMatch(updateSource, /unmountInternal\s*\(/);
