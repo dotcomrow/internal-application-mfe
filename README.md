@@ -50,7 +50,8 @@ All manifest capabilities are required. Mounting fails before rendering when any
 - `runtime.services.auth` is the only identity source. Snapshots are token-free, and authorization-sensitive backend operations remain server-authorized.
 - `runtime.services.http` owns module-registry, auth-gateway, and VM-statistics requests through named targets. Module publish/promote remains synchronous because the registry requires an end-user Google/Keycloak identity; user bearer tokens are never copied into Kafka messages.
 - `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification reads through `platform-graphql`.
-- `runtime.services.storage` is the only persistence path for preferences and view configuration; there are no `localStorage` reads or dual-writes.
+- `runtime.services.preferences` stores account-scoped preferences under `applications.internal`; the legacy shell-storage record is migrated on first use.
+- `runtime.services.storage` persists device-local view and application configuration; there are no `localStorage` reads or dual-writes.
 - `runtime.services.notifications` owns the service worker, browser-push registration, subscription persistence, and keep-alive.
 - `runtime.services.toasts` owns transient in-application feedback, offline status, stacking, timing, actions, accessibility, and lifecycle cleanup. The MFE does not render a local toast or update banner.
 - `runtime.services.device`, `navigation`, `network`, `cache`, `updates`, `sync`, `operations`, and `realtime` own their respective lifecycle behavior. The PWA Sync function exercises durable read and idempotent-write replay, retry exhaustion, conflicts, cancellation, deduplication, and a harmless foreground-only destructive simulation. Cross-service administrative commands use the operations service instead of the offline replay queue.

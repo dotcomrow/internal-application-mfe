@@ -168,6 +168,7 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
           const updatesCapability = runtime.capabilities.find((capability) => capability.name === "updates");
           const syncCapability = runtime.capabilities.find((capability) => capability.name === "sync");
           const operationsCapability = runtime.capabilities.find((capability) => capability.name === "operations");
+          const preferencesCapability = runtime.capabilities.find((capability) => capability.name === "preferences");
           let authStatus = authCapability && authCapability.available !== false ? "unknown" : "unavailable";
           let authRoleCount = 0;
           let authPermissionCount = 0;
@@ -216,6 +217,8 @@ export function createContractModuleDefinition(): ModuleDefinitionV1 {
               storageSource: "runtime.services.storage",
               storageAvailable: Boolean(storageCapability && storageCapability.available !== false),
               storageMigrationMode: "contract-only",
+              preferencesSource: "runtime.services.preferences:applications.internal",
+              preferencesAvailable: Boolean(preferencesCapability && preferencesCapability.available !== false),
               cacheSource: "runtime.services.cache",
               cacheAvailable: Boolean(cacheCapability && cacheCapability.available !== false),
               authenticatedCachePolicy: "network-only",

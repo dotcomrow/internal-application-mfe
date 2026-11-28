@@ -6,13 +6,13 @@
   "license": "UNLICENSED",
   "type": "module",
   "dependencies": {
-    "@dotcomrow/shell-contract": "0.8.0"
+    "@dotcomrow/shell-contract": "0.9.0"
   },
   "scripts": {
     "clean": "rm -rf dist",
     "clean:dev": "rm -rf dev-dist",
     "typecheck": "tsc --noEmit",
-    "test": "esbuild tests/notification-request-preferences.test.ts --bundle --platform=node --format=esm --outfile=/tmp/internal-notification-request-preferences.test.mjs && node --test /tmp/internal-notification-request-preferences.test.mjs tests/mfe-scroll-lifecycle.test.mjs",
+    "test": "esbuild tests/notification-request-preferences.test.ts --bundle --platform=node --format=esm --outfile=/tmp/internal-notification-request-preferences.test.mjs && esbuild tests/scoped-preferences.test.ts --bundle --platform=node --format=esm --outfile=/tmp/internal-scoped-preferences.test.mjs && esbuild tests/decoupled-preferences.test.ts --bundle --platform=node --format=esm --outfile=/tmp/internal-decoupled-preferences.test.mjs && node --test /tmp/internal-notification-request-preferences.test.mjs /tmp/internal-scoped-preferences.test.mjs /tmp/internal-decoupled-preferences.test.mjs tests/mfe-scroll-lifecycle.test.mjs",
     "validate:contract": "node scripts/validate-contract.mjs",
     "validate:bundle": "node scripts/validate-contract-bundle.mjs",
     "build:bundle": "node scripts/build.mjs",

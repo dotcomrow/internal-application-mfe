@@ -6,6 +6,8 @@ import {
   notificationTestRequestPreferences,
   type NotificationTestTargetType,
 } from "./notification-request-preferences";
+import { createScopedPreferences } from "../src/scoped-preferences";
+import { persistPreferencesIndependently } from "../src/decoupled-preferences";
 import type {
   AuthSnapshot,
   ContractErrorCode,
@@ -2752,6 +2754,10 @@ function readStorageState(key: string): string | null {
 
 function writeStorageState(key: string, value: string): void {
   contractStorageMutationGeneration += 1;
+  if (key === USER_PREFERENCES_STATE_KEY) {
+    scheduleContractPreferencesWrite(value);
+    return;
+  }
   scheduleContractStorageWrite(key, value);
 }
 
@@ -2796,6 +2802,52 @@ function scheduleContractStorageWrite(stateKey: string, value: string): void {
       contractStorageWriteChains.delete(contractKey);
     }
   });
+}
+
+function scheduleContractPreferencesWrite(value: string): Promise<void> {
+  const runtime = activeContractRuntime;
+  if (
+    !runtime
+    || !contractStorageHydrated
+    || !contractCapabilityAvailable(runtime, "preferences")
+  ) {
+    return Promise.reject(new Error("Preferences are not ready to be saved."));
+  }
+
+  const preferences = parseUserPreferencesState(value);
+  if (!preferences) {
+    return Promise.reject(new Error("Preferences could not be serialized."));
+  }
+  const scoped = createScopedPreferences(runtime.services.preferences, ["applications", "internal"]);
+  const previous = contractPreferencesWriteChain ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(async () => {
+      if (activeContractRuntime !== runtime || !contractStorageHydrated) {
+        throw new Error("The preferences save was interrupted while the app was reloading.");
+      }
+      await scoped.write(preferences as unknown as JsonObject);
+      const legacyKey = CONTRACT_STORAGE_KEY_BY_STATE_KEY.get(USER_PREFERENCES_STATE_KEY);
+      if (legacyKey) {
+        const removed = await runtime.services.storage.delete(legacyKey);
+        if (!removed.ok) runtime.services.telemetry.error(removed.error, {
+          capability: "storage",
+          action: "delete-migrated-internal-preferences",
+          key: legacyKey,
+        });
+      }
+    });
+  contractPreferencesWriteChain = next;
+  void next.catch((error) => {
+      runtime.services.telemetry.error(error, {
+        capability: "preferences",
+        action: "set",
+        scope: "applications.internal",
+      });
+    }).finally(() => {
+    if (contractPreferencesWriteChain === next) contractPreferencesWriteChain = null;
+  });
+  return next;
 }
 
 function applyContractStoredValue(stateKey: string, value: string): void {
@@ -2848,7 +2900,13 @@ function persistAllContractBackedState(): void {
   persistRuntimeStatusConfig();
   persistCloudBillingConfig();
   persistPlatformManagementConfig();
-  persistUserPreferences();
+}
+
+function contractPreferenceIdentityKey(snapshot: AuthSnapshot | null): string {
+  if (!snapshot) {
+    return "unavailable";
+  }
+  return `${snapshot.status}:${snapshot.subject ?? ""}`;
 }
 
 async function hydrateContractStorage(
@@ -2859,9 +2917,16 @@ async function hydrateContractStorage(
   contractStorageHydrated = false;
   const mutationGeneration = contractStorageMutationGeneration;
   requireContractCapability(runtime, "storage");
+  requireContractCapability(runtime, "preferences");
 
-  const entries = [...CONTRACT_STORAGE_KEY_BY_STATE_KEY.entries()];
-  const reads = await Promise.all(entries.map(async ([stateKey, contractKey]) => {
+  const entries = [...CONTRACT_STORAGE_KEY_BY_STATE_KEY.entries()].filter(
+    ([stateKey]) => stateKey !== USER_PREFERENCES_STATE_KEY,
+  );
+  const preferenceIdentityKey = contractPreferenceIdentityKey(activeContractAuthSnapshot);
+  const shouldHydratePreferences = contractPreferencesHydratedIdentityKey !== preferenceIdentityKey;
+  const trackedRecordCount = entries.length + (shouldHydratePreferences ? 1 : 0);
+  const [reads, remotePreferences] = await Promise.all([
+    Promise.all(entries.map(async ([stateKey, contractKey]) => {
     try {
       const result = await runtime.services.storage.get<string>(contractKey);
       if (!result.ok) {
@@ -2886,7 +2951,11 @@ async function hydrateContractStorage(
       });
       throw error;
     }
-  }));
+    })),
+    shouldHydratePreferences
+      ? createScopedPreferences(runtime.services.preferences, ["applications", "internal"]).read()
+      : Promise.resolve(undefined),
+  ]);
 
   if (sequence !== contractStorageHydrationSequence || activeContractRuntime !== runtime) return;
   const localStateChangedDuringRead = mutationGeneration !== contractStorageMutationGeneration;
@@ -2895,6 +2964,19 @@ async function hydrateContractStorage(
     for (const record of reads) {
       if (record.found) {
         applyContractStoredValue(record.stateKey, record.value);
+        restoredRecords += 1;
+      }
+    }
+    if (shouldHydratePreferences) {
+      userPreferences = remotePreferences
+        ? normalizeUserPreferences(remotePreferences)
+        : {
+            notifications: { ...DEFAULT_USER_PREFERENCES.notifications },
+            sorting: { ...DEFAULT_USER_PREFERENCES.sorting },
+            updatedAt: "",
+          };
+      contractPreferencesHydratedIdentityKey = preferenceIdentityKey;
+      if (remotePreferences) {
         restoredRecords += 1;
       }
     }
@@ -2917,7 +2999,7 @@ async function hydrateContractStorage(
     contractStorageActiveReported = true;
     runtime.services.telemetry.event("mfe.internal.operations.contract_storage_active", {
       restoredRecords,
-      initializedRecords: entries.length - restoredRecords,
+      initializedRecords: trackedRecordCount - restoredRecords,
       preservedLocalMutation: localStateChangedDuringRead,
       storageMode: "contract-only",
     });
@@ -7395,6 +7477,8 @@ let networkStatusToastSequence = 0;
 let contractStorageHydrated = false;
 let contractStorageHydrationSequence = 0;
 let contractStorageMutationGeneration = 0;
+let contractPreferencesWriteChain: Promise<void> | null = null;
+let contractPreferencesHydratedIdentityKey: string | null = null;
 let contractStorageActiveReported = false;
 let contractCacheActiveReported = false;
 let contractSyncPolicyReported = false;
@@ -7643,7 +7727,7 @@ function installContractExperienceBridge(runtime: ShellRuntimeV1): void {
   runtime.services.telemetry.event("mfe.internal.operations.contract_operations_policy_active", {
     capabilityAvailable: true,
     handler: "platform-test-worker",
-    protocol: "1.5.0",
+    protocol: "1.7.0",
     observation: "filtered-multi-operation-watch",
     history: "cursor-paginated",
     operationTypes: [
@@ -8157,17 +8241,15 @@ function persistPlatformManagementConfig(): void {
   );
 }
 
-function persistUserPreferences(): void {
-  writeStorageState(
-    USER_PREFERENCES_STATE_KEY,
-    JSON.stringify({
-      ...userPreferences,
-      notifications: {
-        ...userPreferences.notifications,
-        browserPushDeviceTarget: userPreferences.notifications.browserPushDeviceTarget,
-      },
-    }),
-  );
+function persistUserPreferences(): Promise<void> {
+  contractStorageMutationGeneration += 1;
+  return scheduleContractPreferencesWrite(JSON.stringify({
+    ...userPreferences,
+    notifications: {
+      ...userPreferences.notifications,
+      browserPushDeviceTarget: userPreferences.notifications.browserPushDeviceTarget,
+    },
+  }));
 }
 
 function getConfiguredNotificationPreferenceProviders(): PlatformNotificationPreferenceProvider[] {
@@ -18793,19 +18875,7 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
   const browserPushDeviceTarget = isUserNotificationDeviceTarget(browserPushDeviceTargetRaw)
     ? browserPushDeviceTargetRaw
     : DEFAULT_USER_PREFERENCES.notifications.browserPushDeviceTarget;
-  let routingResult: PlatformNotificationBrowserSubscriptionRoutingResult;
-  try {
-    routingResult = await saveNotificationDeviceRouting(browserPushDeviceTarget);
-  } catch (error) {
-    preferenceBrowserSubscriptionsStatus = "error";
-    preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(
-      error,
-      "Unable to save notification device routing.",
-    );
-    setToast(preferenceBrowserSubscriptionsMessage, "error");
-    render();
-    return;
-  }
+  const previousBrowserPushDeviceTarget = userPreferences.notifications.browserPushDeviceTarget;
   userPreferences = {
     notifications: {
       primaryProviderKey,
@@ -18819,16 +18889,45 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
     },
     updatedAt: nowStamp(),
   };
-  persistUserPreferences();
-  preferenceBrowserSubscriptionsStatus = "idle";
   platformNotificationTestProviderKey = normalizePlatformNotificationTestProviderKey(primaryProviderKey);
   platformNotificationTestTargetType = normalizePlatformNotificationTargetTypeForProvider(
     platformNotificationTestTargetType,
     getPlatformNotificationTestProvider(platformNotificationTestProviderKey),
   );
+
+  const routingChanged = previousBrowserPushDeviceTarget !== browserPushDeviceTarget;
+  const routingOutcome = await persistPreferencesIndependently(
+    () => persistUserPreferences(),
+    routingChanged ? () => saveNotificationDeviceRouting(browserPushDeviceTarget) : undefined,
+  ).catch((error) => {
+    setToast(formatPlatformManagementError(error, "Unable to save preferences."), "error");
+    render();
+    return null;
+  });
+
+  if (!routingOutcome) {
+    return;
+  }
+
+  if (routingOutcome.status === "failed") {
+    preferenceBrowserSubscriptionsStatus = "error";
+    preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(
+      routingOutcome.error,
+      "Unable to save notification device routing.",
+    );
+    setToast(`Preferences saved, but ${preferenceBrowserSubscriptionsMessage}`, "error");
+    render();
+    return;
+  }
+
+  preferenceBrowserSubscriptionsStatus = "idle";
+  if (routingOutcome.status === "skipped") {
+    setToast("Preferences saved.", "success");
+    return;
+  }
   setToast(
     browserPushDeviceTarget === "all_devices"
-      ? `Preferences saved. All ${routingResult.selected_device_count} eligible devices will receive notifications.`
+      ? `Preferences saved. All ${routingOutcome.value.selected_device_count} eligible devices will receive notifications.`
       : "Preferences and notification devices saved.",
     "success",
   );
@@ -18836,22 +18935,12 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
 }
 
 async function resetUserPreferences(): Promise<void> {
-  try {
-    await saveNotificationDeviceRouting("");
-  } catch (error) {
-    const message = formatPlatformManagementError(error, "Unable to reset notification device routing.");
-    preferenceBrowserSubscriptionsStatus = "error";
-    preferenceBrowserSubscriptionsMessage = message;
-    setToast(message, "error");
-    render();
-    return;
-  }
+  const previousBrowserPushDeviceTarget = userPreferences.notifications.browserPushDeviceTarget;
   userPreferences = {
     notifications: { ...DEFAULT_USER_PREFERENCES.notifications },
     sorting: { ...DEFAULT_USER_PREFERENCES.sorting },
     updatedAt: nowStamp(),
   };
-  persistUserPreferences();
   platformNotificationTestProviderKey = normalizePlatformNotificationTestProviderKey(
     userPreferences.notifications.primaryProviderKey,
   );
@@ -18859,9 +18948,37 @@ async function resetUserPreferences(): Promise<void> {
     platformNotificationTestTargetType,
     getPlatformNotificationTestProvider(platformNotificationTestProviderKey),
   );
+
+  const routingChanged = previousBrowserPushDeviceTarget !== userPreferences.notifications.browserPushDeviceTarget;
+  const routingOutcome = await persistPreferencesIndependently(
+    () => persistUserPreferences(),
+    routingChanged ? () => saveNotificationDeviceRouting("") : undefined,
+  ).catch((error) => {
+    setToast(formatPlatformManagementError(error, "Unable to reset preferences."), "error");
+    render();
+    return null;
+  });
+
+  if (!routingOutcome) {
+    return;
+  }
+
+  if (routingOutcome.status === "failed") {
+    preferenceBrowserSubscriptionsStatus = "error";
+    preferenceBrowserSubscriptionsMessage = formatPlatformManagementError(
+      routingOutcome.error,
+      "Unable to reset notification device routing.",
+    );
+    setToast(`Preferences reset, but ${preferenceBrowserSubscriptionsMessage}`, "error");
+    render();
+    return;
+  }
+
   setToast("Preferences reset.", "success");
   preferenceBrowserSubscriptionsStatus = "idle";
-  await loadPreferenceBrowserSubscriptions(true);
+  if (routingOutcome.status === "succeeded") {
+    await loadPreferenceBrowserSubscriptions(true);
+  }
 }
 
 function preferenceBrowserSubscriptionsFingerprint(
@@ -18923,7 +19040,6 @@ async function loadPreferenceBrowserSubscriptions(force = false, background = fa
   }
   try {
     const previousFingerprint = preferenceBrowserSubscriptionsFingerprint();
-    const previousTarget = userPreferences.notifications.browserPushDeviceTarget;
     const response = await requestPlatformAction<PlatformDirectusListResponse>(
       PLATFORM_NOTIFICATION_ACTIONS.browseBrowserSubscriptions,
       {
@@ -18940,32 +19056,6 @@ async function loadPreferenceBrowserSubscriptions(force = false, background = fa
     preferenceBrowserSubscriptions = normalized.filter(
       (subscription) => subscription.user_email.trim().toLocaleLowerCase() === userEmail,
     );
-    const durableTargets = new Set(
-      preferenceBrowserSubscriptions
-        .map((subscription) => subscription.browser_push_device_target)
-        .filter(isResolvedNotificationDeviceTarget),
-    );
-    const targeted = preferenceBrowserSubscriptions.filter((subscription) => subscription.is_notification_target);
-    const durableTarget = durableTargets.size === 1 ? [...durableTargets][0] : null;
-    const inferredTarget: UserNotificationDeviceTarget = durableTarget === "current_device"
-      ? ""
-      : durableTarget ?? (
-        targeted.length > 1 && targeted.length === preferenceBrowserSubscriptions.length
-          ? "all_devices"
-          : targeted.length === 1 && targeted[0].is_preferred
-            ? "favorite_device"
-            : ""
-      );
-    userPreferences = {
-      ...userPreferences,
-      notifications: {
-        ...userPreferences.notifications,
-        browserPushDeviceTarget: inferredTarget,
-      },
-    };
-    if (previousTarget !== inferredTarget) {
-      persistUserPreferences();
-    }
     preferenceBrowserSubscriptionsStatus = "ready";
     preferenceBrowserSubscriptionsMessage = preferenceBrowserSubscriptions.length
       ? `${preferenceBrowserSubscriptions.length} registered device${preferenceBrowserSubscriptions.length === 1 ? "" : "s"}.`
@@ -19538,7 +19628,7 @@ async function submitContractOperationProbe(kind: OperationProbeKind): Promise<v
         idempotencyKey,
         correlationId,
         resource: { kind: "internal.operation-probe", id: idempotencyKey, displayName: "Echo success probe" },
-        metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.5.0" },
+        metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.7.0" },
       }
     : kind === "delay"
       ? {
@@ -19548,7 +19638,7 @@ async function submitContractOperationProbe(kind: OperationProbeKind): Promise<v
           idempotencyKey,
           correlationId,
           resource: { kind: "internal.operation-probe", id: idempotencyKey, displayName: "Cancelable delay probe" },
-          metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.5.0" },
+          metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.7.0" },
         }
       : {
           type: "internal.operation.probe.failure",
@@ -19557,7 +19647,7 @@ async function submitContractOperationProbe(kind: OperationProbeKind): Promise<v
           idempotencyKey,
           correlationId,
           resource: { kind: "internal.operation-probe", id: idempotencyKey, displayName: "Expected failure probe" },
-          metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.5.0" },
+          metadata: { probe_kind: kind, initiated_from: "operations-lab", contract_protocol: "1.7.0" },
         };
   const result = await runtime.services.operations.submit(request);
   contractOperationActionInFlight = false;
@@ -25064,7 +25154,6 @@ export function mountInternalOperationsMfe(
   setCloudBillingConfigFromProps(rawProps);
   setPlatformManagementConfigFromProps(rawProps);
   installContractExperienceBridge(contractRuntime);
-  render();
   const ready = hydrateContractStorage(contractRuntime, rawProps);
   return {
     ready,
@@ -25092,6 +25181,7 @@ export function mountInternalOperationsMfe(
       if (activeContractRuntime === contractRuntime) {
         contractStorageHydrationSequence += 1;
         contractStorageHydrated = false;
+        contractPreferencesHydratedIdentityKey = null;
         contractStorageWriteChains.clear();
         activeMountRawProps = undefined;
         uninstallContractExperienceBridge();
@@ -25129,7 +25219,6 @@ export function mountInternalOperationsMfe(
       persistRuntimeStatusConfig();
       persistCloudBillingConfig();
       persistPlatformManagementConfig();
-      persistUserPreferences();
       uninstallUserPreferencesOpenListener();
     },
   };

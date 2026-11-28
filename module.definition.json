@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.5.0",
+  "contract_version": "1.7.0",
   "module_key": "mfe-internal-operations",
   "provider": "mfe",
   "component_type": "mfe.internal.operations",
@@ -794,7 +794,7 @@
     "supports_suspend": false
   },
   "compatibility": {
-    "min_host_contract_version": "1.5.0",
+    "min_host_contract_version": "1.7.0",
     "breaking_change_policy": "semver-major"
   }
 }
