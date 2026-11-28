@@ -17,6 +17,7 @@ export const INTERNAL_OPERATIONS_UI_STYLE_BLOCKS = {
   --app-touch-nav-clearance: calc(5.85rem + env(safe-area-inset-bottom));
   --app-page-bottom-clearance: var(--app-touch-nav-height);
   --app-mobile-top-chrome-clearance: calc(4.25rem + env(safe-area-inset-top));
+  --app-mobile-top-controls-width: calc(7rem + env(safe-area-inset-right));
   --app-mobile-dialog-margin: 0.75rem;
 }
 @media (prefers-color-scheme: dark) {
@@ -220,8 +221,11 @@ body {
 }
 
 .app-shell.app-shell--touch {
-  padding-top: var(--app-mobile-top-chrome-clearance);
   padding-bottom: var(--app-page-bottom-clearance);
+}
+.app-shell--touch .mfe-top-right-safe-zone {
+  min-height: var(--app-mobile-top-chrome-clearance);
+  padding-right: var(--app-mobile-top-controls-width);
 }
 .app-shell--touch .page-content {
   padding-bottom: var(--app-page-bottom-clearance);
@@ -372,6 +376,53 @@ body {
   min-width: 0;
   max-width: 100%;
   overflow-anchor: none;
+}
+.preferences-loading-gate {
+  align-items: center;
+  background: color-mix(in srgb, var(--app-bg) 96%, transparent);
+  display: grid;
+  inset: 0;
+  justify-items: center;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  position: fixed;
+  z-index: 2147483100;
+}
+.preferences-loading-gate__card {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 16px;
+  box-shadow: var(--app-shadow);
+  display: grid;
+  gap: 0.65rem;
+  justify-items: center;
+  max-width: 30rem;
+  padding: 1.5rem;
+  text-align: center;
+  width: min(100%, 30rem);
+}
+.preferences-loading-gate__card h1,
+.preferences-loading-gate__card p {
+  margin: 0;
+}
+.preferences-loading-gate__card h1 {
+  font-size: 1.15rem;
+}
+.preferences-loading-gate__card p {
+  color: var(--app-muted);
+  line-height: 1.45;
+}
+.preferences-loading-gate__spinner {
+  animation: internal-preferences-spin 0.8s linear infinite;
+  border: 3px solid var(--app-border);
+  border-radius: 50%;
+  border-top-color: var(--app-brand-strong);
+  height: 2rem;
+  width: 2rem;
+}
+@keyframes internal-preferences-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }`,
 
 cards: `.section-card {

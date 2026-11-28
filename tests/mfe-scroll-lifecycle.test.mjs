@@ -224,9 +224,15 @@ test("desktop function dropdown remains mounted without pulling scroll to the to
 });
 
 test("mobile content clears the shell controls and exactly the visible bottom navigator", () => {
+  const contentSource = sourceSection(mainSource, "function createContent(): HTMLElement", "function createPublishToProdDialog");
+  assert.match(contentSource, /content\.firstElementChild\.classList\.add\("mfe-top-right-safe-zone"\)/);
   assert.match(
     styleSource,
     /--app-mobile-top-chrome-clearance:\s*calc\(4\.25rem\s*\+\s*env\(safe-area-inset-top\)\);/,
+  );
+  assert.match(
+    styleSource,
+    /--app-mobile-top-controls-width:\s*calc\(7rem\s*\+\s*env\(safe-area-inset-right\)\);/,
   );
   assert.match(
     styleSource,
@@ -242,11 +248,39 @@ test("mobile content clears the shell controls and exactly the visible bottom na
   );
   assert.match(
     styleSource,
-    /\.app-shell\.app-shell--touch\s*\{[\s\S]*?padding-top:\s*var\(--app-mobile-top-chrome-clearance\);[\s\S]*?padding-bottom:\s*var\(--app-page-bottom-clearance\);/,
+    /\.app-shell\.app-shell--touch\s*\{[\s\S]*?padding-bottom:\s*var\(--app-page-bottom-clearance\);/,
+  );
+  assert.doesNotMatch(
+    styleSource,
+    /\.app-shell\.app-shell--touch\s*\{[^}]*padding-top:/,
+  );
+  assert.match(
+    styleSource,
+    /\.app-shell--touch \.mfe-top-right-safe-zone\s*\{[\s\S]*?min-height:\s*var\(--app-mobile-top-chrome-clearance\);[\s\S]*?padding-right:\s*var\(--app-mobile-top-controls-width\);/,
   );
   assert.match(
     styleSource,
     /\.app-shell--touch \.page-content\s*\{[\s\S]*?padding-bottom:\s*var\(--app-page-bottom-clearance\);[\s\S]*?scroll-padding-bottom:\s*var\(--app-page-bottom-clearance\);/,
+  );
+});
+
+test("preference hydration blocks the app and retries until the account snapshot loads", () => {
+  const hydrationSource = sourceSection(
+    mainSource,
+    "async function hydrateContractStorage",
+    "async function invalidateContractAdministrativeCaches",
+  );
+
+  assert.match(hydrationSource, /setPreferenceLoadingGate\(0\)/);
+  assert.match(hydrationSource, /loadPreferencesUntilAvailable\(/);
+  assert.match(hydrationSource, /PREFERENCE_RETRY_INITIAL_DELAY_MS/);
+  assert.match(hydrationSource, /PREFERENCE_RETRY_MAX_DELAY_MS/);
+  assert.match(hydrationSource, /preferenceLoad\?\.status === "cancelled"/);
+  assert.match(hydrationSource, /render\(\);\s*clearPreferenceLoadingGate\(\);/);
+  assert.doesNotMatch(hydrationSource, /Preferences could not be loaded, so the app is using defaults/);
+  assert.match(
+    styleSource,
+    /\.preferences-loading-gate\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?z-index:\s*2147483100;/,
   );
 });
 

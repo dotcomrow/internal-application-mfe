@@ -8,7 +8,7 @@ import {
 } from "./notification-request-preferences";
 import { createScopedPreferences } from "../src/scoped-preferences";
 import {
-  loadPreferencesResiliently,
+  loadPreferencesUntilAvailable,
   persistPreferencesIndependently,
 } from "../src/decoupled-preferences";
 import type {
@@ -2913,6 +2913,79 @@ function contractPreferenceIdentityKey(snapshot: AuthSnapshot | null): string {
   return `${snapshot.status}:${snapshot.subject ?? ""}`;
 }
 
+const PREFERENCE_RETRY_INITIAL_DELAY_MS = 250;
+const PREFERENCE_RETRY_MAX_DELAY_MS = 5_000;
+const PREFERENCES_LOADING_GATE_CLASS = "preferences-loading-gate";
+
+function setPreferenceLoadingGate(failedAttempts: number): void {
+  if (!appRoot) return;
+  appRoot.setAttribute("aria-busy", "true");
+  appRoot.querySelector<HTMLElement>(":scope > .app-shell")?.setAttribute("inert", "");
+  document.getElementById(TOUCH_NAV_PORTAL_ID)?.setAttribute("inert", "");
+
+  let gate = appRoot.querySelector<HTMLElement>(`:scope > .${PREFERENCES_LOADING_GATE_CLASS}`);
+  if (!gate) {
+    gate = document.createElement("section");
+    gate.className = PREFERENCES_LOADING_GATE_CLASS;
+    gate.setAttribute("role", "status");
+    gate.setAttribute("aria-live", "polite");
+    gate.setAttribute("aria-atomic", "true");
+    gate.innerHTML = `
+      <div class="preferences-loading-gate__card">
+        <span class="preferences-loading-gate__spinner" aria-hidden="true"></span>
+        <h1>Loading your preferences</h1>
+        <p data-preferences-loading-message></p>
+      </div>
+    `;
+    appRoot.append(gate);
+  }
+
+  const message = gate.querySelector<HTMLElement>("[data-preferences-loading-message]");
+  if (message) {
+    message.textContent = failedAttempts > 0
+      ? "Preferences are temporarily unavailable. Retrying automatically before opening the app."
+      : "The app will open as soon as your account settings are ready.";
+  }
+}
+
+function clearPreferenceLoadingGate(): void {
+  if (!appRoot) return;
+  appRoot.removeAttribute("aria-busy");
+  appRoot.querySelector<HTMLElement>(":scope > .app-shell")?.removeAttribute("inert");
+  document.getElementById(TOUCH_NAV_PORTAL_ID)?.removeAttribute("inert");
+  appRoot.querySelector<HTMLElement>(`:scope > .${PREFERENCES_LOADING_GATE_CLASS}`)?.remove();
+}
+
+function waitForPreferenceRetry(
+  delayMs: number,
+  runtime: ShellRuntimeV1,
+  sequence: number,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let timeoutHandle = 0;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timeoutHandle) window.clearTimeout(timeoutHandle);
+      runtime.signal.removeEventListener("abort", finish);
+      resolve();
+    };
+
+    if (
+      runtime.signal.aborted
+      || sequence !== contractStorageHydrationSequence
+      || activeContractRuntime !== runtime
+    ) {
+      finish();
+      return;
+    }
+
+    timeoutHandle = window.setTimeout(finish, delayMs);
+    runtime.signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 async function hydrateContractStorage(
   runtime: ShellRuntimeV1,
   rawProps: MfeManagerProps | Record<string, unknown> | null | undefined,
@@ -2928,6 +3001,7 @@ async function hydrateContractStorage(
   );
   const preferenceIdentityKey = contractPreferenceIdentityKey(activeContractAuthSnapshot);
   const shouldHydratePreferences = contractPreferencesHydratedIdentityKey !== preferenceIdentityKey;
+  if (shouldHydratePreferences) setPreferenceLoadingGate(0);
   const trackedRecordCount = entries.length + (shouldHydratePreferences ? 1 : 0);
   const [reads, preferenceLoad] = await Promise.all([
     Promise.all(entries.map(async ([stateKey, contractKey]) => {
@@ -2957,16 +3031,36 @@ async function hydrateContractStorage(
     }
     })),
     shouldHydratePreferences
-      ? loadPreferencesResiliently(
+      ? loadPreferencesUntilAvailable(
           () => createScopedPreferences(runtime.services.preferences, ["applications", "internal"]).read(),
+          {
+            initialDelayMs: PREFERENCE_RETRY_INITIAL_DELAY_MS,
+            maxDelayMs: PREFERENCE_RETRY_MAX_DELAY_MS,
+            shouldContinue: () => (
+              !runtime.signal.aborted
+              && sequence === contractStorageHydrationSequence
+              && activeContractRuntime === runtime
+            ),
+            wait: (delayMs) => waitForPreferenceRetry(delayMs, runtime, sequence),
+            onFailure: (error, failedAttempts, nextDelayMs) => {
+              runtime.services.telemetry.error(error, {
+                capability: "preferences",
+                action: "get-retry",
+                scope: "applications.internal",
+                failedAttempts,
+                nextDelayMs,
+              });
+              setPreferenceLoadingGate(failedAttempts);
+            },
+          },
         )
       : Promise.resolve(null),
   ]);
 
+  if (preferenceLoad?.status === "cancelled") return;
   if (sequence !== contractStorageHydrationSequence || activeContractRuntime !== runtime) return;
   const localStateChangedDuringRead = mutationGeneration !== contractStorageMutationGeneration;
   let restoredRecords = 0;
-  let preferenceLoadError: unknown = null;
   if (!localStateChangedDuringRead) {
     for (const record of reads) {
       if (record.found) {
@@ -2986,14 +3080,6 @@ async function hydrateContractStorage(
       contractPreferencesHydratedIdentityKey = preferenceIdentityKey;
       if (remotePreferences) {
         restoredRecords += 1;
-      }
-      if (preferenceLoad?.status === "failed") {
-        preferenceLoadError = preferenceLoad.error;
-        runtime.services.telemetry.error(preferenceLoad.error, {
-          capability: "preferences",
-          action: "get",
-          scope: "applications.internal",
-        });
       }
     }
 
@@ -3021,13 +3107,7 @@ async function hydrateContractStorage(
     });
   }
   render();
-  if (preferenceLoadError) {
-    setToast(
-      "Preferences could not be loaded, so the app is using defaults. The rest of the internal app remains available.",
-      "info",
-      { subject: "Preferences unavailable", dedupeKey: "internal-preferences-load-failed" },
-    );
-  }
+  clearPreferenceLoadingGate();
   maybeLoadDataForActiveView(state.activeView);
 }
 
@@ -23951,6 +24031,9 @@ function createContent(): HTMLElement {
       break;
   }
   content.dataset.mfePageRoot = state.activeView;
+  if (content.firstElementChild instanceof HTMLElement) {
+    content.firstElementChild.classList.add("mfe-top-right-safe-zone");
+  }
   return content;
 }
 
