@@ -236,6 +236,32 @@ test("mobile content clears exactly the visible bottom navigator", () => {
     styleSource,
     /\.function-nav--touch\s*\{[\s\S]*?border-top:\s*1px solid var\(--app-border\);/,
   );
+  assert.match(
+    styleSource,
+    /\.app-shell--touch \.page-content\s*\{[\s\S]*?padding-bottom:\s*var\(--app-page-bottom-clearance\);[\s\S]*?scroll-padding-bottom:\s*var\(--app-page-bottom-clearance\);/,
+  );
+});
+
+test("preferences save automatically and refresh their rendered summary", () => {
+  const saveSource = sourceSection(
+    mainSource,
+    "async function saveUserPreferencesFromForm",
+    "async function resetUserPreferences",
+  );
+  assert.match(saveSource, /options:\s*\{ automatic\?: boolean \}/);
+  assert.match(saveSource, /Preferences saved automatically\./);
+  assert.match(saveSource, /routingOutcome\.status === "skipped"[\s\S]*?render\(\);/);
+
+  const pageSource = sourceSection(
+    mainSource,
+    "function createPreferencesPage",
+    "function createOverviewPage",
+  );
+  assert.match(pageSource, /Changes save automatically\./);
+  assert.match(
+    pageSource,
+    /form\.addEventListener\("change",[\s\S]*?event\.target instanceof HTMLSelectElement[\s\S]*?saveUserPreferencesFromForm\(form, \{ automatic: true \}\)/,
+  );
 });
 
 test("contract updates do not unmount or clear the MFE", () => {

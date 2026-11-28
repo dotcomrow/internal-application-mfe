@@ -3373,6 +3373,7 @@ let preferenceBrowserSubscriptionsStatus: "idle" | "loading" | "ready" | "error"
 let preferenceBrowserSubscriptionsMessage = "";
 let preferenceBrowserSubscriptions: PlatformNotificationBrowserSubscriptionSearchResult[] = [];
 let preferenceBrowserSubscriptionsLoading = false;
+let preferenceSaveSequence = 0;
 type PlatformNotificationTestStatus = "idle" | "checking" | "ready" | "unavailable" | "sending" | "sent" | "error";
 type PlatformNotificationTestTargetType = NotificationTestTargetType;
 const DEFAULT_PLATFORM_NOTIFICATION_SUBSCRIPTION_BROWSE_FILTERS: PlatformNotificationSubscriptionBrowseFilters = {
@@ -18878,7 +18879,11 @@ async function saveNotificationDeviceRouting(
   return result;
 }
 
-async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void> {
+async function saveUserPreferencesFromForm(
+  form: HTMLFormElement,
+  options: { automatic?: boolean } = {},
+): Promise<void> {
+  const saveSequence = ++preferenceSaveSequence;
   const providers = getConfiguredNotificationPreferenceProviders();
   const defaultProvider = getDefaultNotificationPreferenceProvider(providers);
   const primaryRaw = getValue(form, "notification_primary_provider").toLowerCase();
@@ -18923,12 +18928,13 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
     () => persistUserPreferences(),
     routingChanged ? () => saveNotificationDeviceRouting(browserPushDeviceTarget) : undefined,
   ).catch((error) => {
+    if (saveSequence !== preferenceSaveSequence) return null;
     setToast(formatPlatformManagementError(error, "Unable to save preferences."), "error");
     render();
     return null;
   });
 
-  if (!routingOutcome) {
+  if (!routingOutcome || saveSequence !== preferenceSaveSequence) {
     return;
   }
 
@@ -18945,13 +18951,16 @@ async function saveUserPreferencesFromForm(form: HTMLFormElement): Promise<void>
 
   preferenceBrowserSubscriptionsStatus = "idle";
   if (routingOutcome.status === "skipped") {
-    setToast("Preferences saved.", "success");
+    setToast(options.automatic ? "Preferences saved automatically." : "Preferences saved.", "success");
+    render();
     return;
   }
   setToast(
     browserPushDeviceTarget === "all_devices"
-      ? `Preferences saved. All ${routingOutcome.value.selected_device_count} eligible devices will receive notifications.`
-      : "Preferences and notification devices saved.",
+      ? `${options.automatic ? "Preferences saved automatically." : "Preferences saved."} All ${routingOutcome.value.selected_device_count} eligible devices will receive notifications.`
+      : options.automatic
+        ? "Preferences and notification devices saved automatically."
+        : "Preferences and notification devices saved.",
     "success",
   );
   await loadPreferenceBrowserSubscriptions(true);
@@ -20248,7 +20257,7 @@ function createPreferencesPage(): HTMLElement {
               }),
               createElement("p", (copy) => {
                 copy.className = "section-muted";
-                copy.textContent = "Queued notification work reads this order before selecting delivery channels.";
+                copy.textContent = "Changes save automatically. Queued notification work reads this order before selecting delivery channels.";
               }),
             );
           }),
@@ -20422,6 +20431,10 @@ function createPreferencesPage(): HTMLElement {
         form.addEventListener("submit", (event) => {
           event.preventDefault();
           void saveUserPreferencesFromForm(form);
+        });
+        form.addEventListener("change", (event) => {
+          if (!(event.target instanceof HTMLSelectElement)) return;
+          void saveUserPreferencesFromForm(form, { automatic: true });
         });
       }),
     );

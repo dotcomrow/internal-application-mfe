@@ -223,8 +223,8 @@ body {
   padding-bottom: var(--app-page-bottom-clearance);
 }
 .app-shell--touch .page-content {
-  padding-bottom: 0.45rem;
-  scroll-padding-bottom: 1rem;
+  padding-bottom: var(--app-page-bottom-clearance);
+  scroll-padding-bottom: var(--app-page-bottom-clearance);
 }
 .app-shell--desktop {
   padding-top: 0 !important;
@@ -3666,8 +3666,8 @@ a.secondary:hover {
     padding-bottom: var(--app-page-bottom-clearance);
   }
   .app-shell--touch .page-content {
-    padding-bottom: 0.45rem;
-    scroll-padding-bottom: 1rem;
+    padding-bottom: var(--app-page-bottom-clearance);
+    scroll-padding-bottom: var(--app-page-bottom-clearance);
   }
 }
 @media (hover: hover) and (pointer: fine) {
