@@ -223,7 +223,7 @@ body {
 .app-shell.app-shell--touch {
   padding-bottom: var(--app-page-bottom-clearance);
 }
-.app-shell--touch .mfe-top-right-safe-zone {
+.app-shell.app-shell--touch .mfe-top-right-safe-zone {
   min-height: var(--app-mobile-top-chrome-clearance);
   padding-right: var(--app-mobile-top-controls-width);
 }
@@ -1968,6 +1968,23 @@ button:disabled {
   }
   .system-status-page--list .system-status__hero {
     align-items: flex-start;
+  }
+  .app-shell--touch .system-status-page--list .system-status__hero.mfe-top-right-safe-zone {
+    display: grid;
+    gap: 0.4rem 0.55rem;
+    grid-template-columns: minmax(0, 1fr) var(--app-mobile-top-controls-width);
+    grid-template-rows: minmax(var(--app-mobile-top-chrome-clearance), auto) auto;
+    padding: 0.08rem 0.1rem 0.2rem;
+  }
+  .app-shell--touch .system-status-page--list .system-status__hero-copy {
+    align-self: start;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .app-shell--touch .system-status-page--list .system-status__hero-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
   }
   .system-status-page--list .system-status__system-card {
     grid-template-columns: 1fr;

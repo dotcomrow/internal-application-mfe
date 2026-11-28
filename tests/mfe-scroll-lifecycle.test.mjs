@@ -256,7 +256,15 @@ test("mobile content clears the shell controls and exactly the visible bottom na
   );
   assert.match(
     styleSource,
-    /\.app-shell--touch \.mfe-top-right-safe-zone\s*\{[\s\S]*?min-height:\s*var\(--app-mobile-top-chrome-clearance\);[\s\S]*?padding-right:\s*var\(--app-mobile-top-controls-width\);/,
+    /\.app-shell\.app-shell--touch \.mfe-top-right-safe-zone\s*\{[\s\S]*?min-height:\s*var\(--app-mobile-top-chrome-clearance\);[\s\S]*?padding-right:\s*var\(--app-mobile-top-controls-width\);/,
+  );
+  assert.match(
+    styleSource,
+    /\.app-shell--touch \.system-status-page--list \.system-status__hero\.mfe-top-right-safe-zone\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) var\(--app-mobile-top-controls-width\);[\s\S]*?grid-template-rows:\s*minmax\(var\(--app-mobile-top-chrome-clearance\), auto\) auto;/,
+  );
+  assert.match(
+    styleSource,
+    /\.app-shell--touch \.system-status-page--list \.system-status__hero-status\s*\{[\s\S]*?grid-column:\s*1 \/ -1;[\s\S]*?grid-row:\s*2;/,
   );
   assert.match(
     styleSource,
