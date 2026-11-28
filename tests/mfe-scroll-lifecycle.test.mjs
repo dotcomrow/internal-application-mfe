@@ -223,7 +223,11 @@ test("desktop function dropdown remains mounted without pulling scroll to the to
   assert.doesNotMatch(renderSource, /desktopNavigation = createNav\("desktop"\)/);
 });
 
-test("mobile content clears exactly the visible bottom navigator", () => {
+test("mobile content clears the shell controls and exactly the visible bottom navigator", () => {
+  assert.match(
+    styleSource,
+    /--app-mobile-top-chrome-clearance:\s*calc\(4\.25rem\s*\+\s*env\(safe-area-inset-top\)\);/,
+  );
   assert.match(
     styleSource,
     /--app-page-bottom-clearance:\s*var\(--app-touch-nav-height\);/,
@@ -235,6 +239,10 @@ test("mobile content clears exactly the visible bottom navigator", () => {
   assert.match(
     styleSource,
     /\.function-nav--touch\s*\{[\s\S]*?border-top:\s*1px solid var\(--app-border\);/,
+  );
+  assert.match(
+    styleSource,
+    /\.app-shell\.app-shell--touch\s*\{[\s\S]*?padding-top:\s*var\(--app-mobile-top-chrome-clearance\);[\s\S]*?padding-bottom:\s*var\(--app-page-bottom-clearance\);/,
   );
   assert.match(
     styleSource,

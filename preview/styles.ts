@@ -219,7 +219,8 @@ body {
   box-shadow: none !important;
 }
 
-.app-shell--touch {
+.app-shell.app-shell--touch {
+  padding-top: var(--app-mobile-top-chrome-clearance);
   padding-bottom: var(--app-page-bottom-clearance);
 }
 .app-shell--touch .page-content {
