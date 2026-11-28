@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { persistPreferencesIndependently } from "../src/decoupled-preferences";
+import {
+  loadPreferencesResiliently,
+  persistPreferencesIndependently,
+} from "../src/decoupled-preferences";
+
+test("loads the initial preference snapshot", async () => {
+  const result = await loadPreferencesResiliently(async () => ({ sorting: "newest" }));
+
+  assert.deepEqual(result, { status: "loaded", value: { sorting: "newest" } });
+});
+
+test("keeps preference-load failures nonfatal", async () => {
+  const loadError = new Error("upstream 401");
+  const result = await loadPreferencesResiliently(async () => {
+    throw loadError;
+  });
+
+  assert.equal(result.status, "failed");
+  if (result.status === "failed") {
+    assert.equal(result.error, loadError);
+  }
+});
 
 test("persists preferences without running an unchanged side effect", async () => {
   const calls: string[] = [];

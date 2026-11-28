@@ -7,7 +7,10 @@ import {
   type NotificationTestTargetType,
 } from "./notification-request-preferences";
 import { createScopedPreferences } from "../src/scoped-preferences";
-import { persistPreferencesIndependently } from "../src/decoupled-preferences";
+import {
+  loadPreferencesResiliently,
+  persistPreferencesIndependently,
+} from "../src/decoupled-preferences";
 import type {
   AuthSnapshot,
   ContractErrorCode,
@@ -2826,7 +2829,8 @@ function scheduleContractPreferencesWrite(value: string): Promise<void> {
       if (activeContractRuntime !== runtime || !contractStorageHydrated) {
         throw new Error("The preferences save was interrupted while the app was reloading.");
       }
-      await scoped.write(preferences as unknown as JsonObject);
+      const reloadedPreferences = await scoped.write(preferences as unknown as JsonObject);
+      userPreferences = normalizeUserPreferences(reloadedPreferences);
       const legacyKey = CONTRACT_STORAGE_KEY_BY_STATE_KEY.get(USER_PREFERENCES_STATE_KEY);
       if (legacyKey) {
         const removed = await runtime.services.storage.delete(legacyKey);
@@ -2925,7 +2929,7 @@ async function hydrateContractStorage(
   const preferenceIdentityKey = contractPreferenceIdentityKey(activeContractAuthSnapshot);
   const shouldHydratePreferences = contractPreferencesHydratedIdentityKey !== preferenceIdentityKey;
   const trackedRecordCount = entries.length + (shouldHydratePreferences ? 1 : 0);
-  const [reads, remotePreferences] = await Promise.all([
+  const [reads, preferenceLoad] = await Promise.all([
     Promise.all(entries.map(async ([stateKey, contractKey]) => {
     try {
       const result = await runtime.services.storage.get<string>(contractKey);
@@ -2953,13 +2957,16 @@ async function hydrateContractStorage(
     }
     })),
     shouldHydratePreferences
-      ? createScopedPreferences(runtime.services.preferences, ["applications", "internal"]).read()
-      : Promise.resolve(undefined),
+      ? loadPreferencesResiliently(
+          () => createScopedPreferences(runtime.services.preferences, ["applications", "internal"]).read(),
+        )
+      : Promise.resolve(null),
   ]);
 
   if (sequence !== contractStorageHydrationSequence || activeContractRuntime !== runtime) return;
   const localStateChangedDuringRead = mutationGeneration !== contractStorageMutationGeneration;
   let restoredRecords = 0;
+  let preferenceLoadError: unknown = null;
   if (!localStateChangedDuringRead) {
     for (const record of reads) {
       if (record.found) {
@@ -2968,6 +2975,7 @@ async function hydrateContractStorage(
       }
     }
     if (shouldHydratePreferences) {
+      const remotePreferences = preferenceLoad?.status === "loaded" ? preferenceLoad.value : null;
       userPreferences = remotePreferences
         ? normalizeUserPreferences(remotePreferences)
         : {
@@ -2978,6 +2986,14 @@ async function hydrateContractStorage(
       contractPreferencesHydratedIdentityKey = preferenceIdentityKey;
       if (remotePreferences) {
         restoredRecords += 1;
+      }
+      if (preferenceLoad?.status === "failed") {
+        preferenceLoadError = preferenceLoad.error;
+        runtime.services.telemetry.error(preferenceLoad.error, {
+          capability: "preferences",
+          action: "get",
+          scope: "applications.internal",
+        });
       }
     }
 
@@ -3005,6 +3021,13 @@ async function hydrateContractStorage(
     });
   }
   render();
+  if (preferenceLoadError) {
+    setToast(
+      "Preferences could not be loaded, so the app is using defaults. The rest of the internal app remains available.",
+      "info",
+      { subject: "Preferences unavailable", dedupeKey: "internal-preferences-load-failed" },
+    );
+  }
   maybeLoadDataForActiveView(state.activeView);
 }
 
