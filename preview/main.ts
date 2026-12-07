@@ -84,6 +84,36 @@ type PlatformNotificationPresentationPreset =
 type PlatformNotificationPreferenceProviderKey = PlatformNotificationTestProviderKey | "sms:default";
 type PlatformNotificationsPanel = "test" | "subscriptions";
 type PlatformNotificationTemplatesPanel = "list" | "editor";
+type PlatformCommunicationsPanel = "templates" | "senders" | "campaigns";
+type CommunicationPreviewChannel = "email" | "browser_push" | "sms";
+type CommunicationBlockType = "heading" | "paragraph" | "image" | "button" | "callout" | "divider" | "spacer";
+type CommunicationBlock = {
+  id: string;
+  type: CommunicationBlockType;
+  text?: string;
+  url?: string;
+  alt?: string;
+  align?: "left" | "center" | "right";
+  level?: number;
+  width?: number;
+  height?: number;
+};
+type CommunicationEditorDocument = {
+  version: 1;
+  preheader: string;
+  theme: Record<string, unknown>;
+  blocks: CommunicationBlock[];
+};
+type CommunicationPreviewResult = {
+  channel: CommunicationPreviewChannel;
+  subject: string;
+  title: string;
+  text: string;
+  html: string;
+  character_count: number;
+  sms_segment_count: number;
+  warnings: string[];
+};
 type PlatformDeploymentsPanel = "apps" | "workspace" | "activity";
 type GitHubSourceAuthMode = "token" | "github_app";
 type UserPreferenceSortOrder = "newest_first" | "oldest_first";
@@ -1087,6 +1117,10 @@ interface PlatformNotificationTemplateRecord {
   body_template: string;
   text_template: string;
   html_template: string;
+  preheader_template: string;
+  editor_document_json: CommunicationEditorDocument;
+  message_class: string;
+  template_version: number;
   data_template_json: Record<string, unknown>;
   options_template_json: Record<string, unknown>;
   assets_json: unknown[] | Record<string, unknown>;
@@ -1094,6 +1128,41 @@ interface PlatformNotificationTemplateRecord {
   metadata_json: Record<string, unknown>;
   date_created: string;
   date_updated: string | null;
+}
+
+interface PlatformNotificationSenderProfileRecord {
+  id: string;
+  profile_key: string;
+  name: string;
+  description: string;
+  status: string;
+  provider_key: string;
+  channel: string;
+  from_name: string;
+  from_address: string;
+  reply_to_address: string;
+  rate_per_minute: number;
+  batch_size: number;
+  settings_json: Record<string, unknown>;
+}
+
+interface PlatformNotificationCampaignRecord {
+  id: string;
+  campaign_key: string;
+  name: string;
+  description: string;
+  status: string;
+  message_class: string;
+  template_id: string;
+  sender_profile_id: string;
+  audience_key: string;
+  audience_filter_json: Record<string, unknown>;
+  timezone: string;
+  scheduled_for: string;
+  recurrence_rule: string;
+  quiet_hours_json: Record<string, unknown>;
+  batch_size: number;
+  rate_per_minute: number;
 }
 
 interface OperationsState {
@@ -1139,7 +1208,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "organization", label: "Organization", summary: "Top-level config", icon: "▦" },
   { id: "deployments", label: "Apps", summary: "Deployments", icon: "🚀" },
   { id: "notifications", label: "Notifications", summary: "Delivery tests", icon: "🔔" },
-  { id: "templates", label: "Templates", summary: "Notification content", icon: "🗂️" },
+  { id: "templates", label: "Communications", summary: "Templates, previews, senders, and campaigns", icon: "✉️" },
   { id: "sync-lab", label: "PWA Sync", summary: "Durable queue tests", icon: "↻" },
   { id: "operations-lab", label: "PWA Operations", summary: "Kafka-backed work tests", icon: "⚙" },
   { id: "realtime-lab", label: "PWA Realtime", summary: "Live connection tests", icon: "⇄" },
@@ -1287,6 +1356,13 @@ const PLATFORM_DIRECTUS_ACTIONS = {
   createNotificationTemplateAsset: "gravitee_directus_api_createitemsplatformnotificationtemplateassets",
   updateNotificationTemplateAsset: "gravitee_directus_api_updatesingleitemsplatformnotificationtemplateassets",
   deleteNotificationTemplateAsset: "gravitee_directus_api_deletesingleitemsplatformnotificationtemplateassets",
+  readNotificationThemes: "gravitee_directus_api_readitemsplatformnotificationthemes",
+  readNotificationSenderProfiles: "gravitee_directus_api_readitemsplatformnotificationsenderprofiles",
+  createNotificationSenderProfile: "gravitee_directus_api_createitemsplatformnotificationsenderprofiles",
+  updateNotificationSenderProfile: "gravitee_directus_api_updatesingleitemsplatformnotificationsenderprofiles",
+  readNotificationCampaigns: "gravitee_directus_api_readitemsplatformnotificationcampaigns",
+  createNotificationCampaign: "gravitee_directus_api_createitemsplatformnotificationcampaigns",
+  updateNotificationCampaign: "gravitee_directus_api_updatesingleitemsplatformnotificationcampaigns",
 } as const;
 const PLATFORM_DEPLOY_ACTIONS = {
   loadSecrets: "gravitee_platform_deploy_api_getplatformdeploysecrets",
@@ -1299,6 +1375,7 @@ const PLATFORM_NOTIFICATION_ACTIONS = {
   getBrowserSubscriptionStats: "gravitee_platform_notification_api_getbrowsersubscriptionstats",
   setPreferredBrowserSubscription: "gravitee_platform_notification_api_setpreferredbrowsersubscription",
   setBrowserSubscriptionRouting: "gravitee_platform_notification_api_setbrowsersubscriptionrouting",
+  previewNotificationTemplate: "gravitee_platform_notification_api_previewnotificationtemplate",
 } as const;
 const PLATFORM_NOTIFICATION_BROWSER_TEST_TEMPLATE_KEY = "platform.notification.test.browser-push";
 const PLATFORM_NOTIFICATION_EMAIL_TEST_TEMPLATE_KEY = "platform.notification.test.email";
@@ -3485,6 +3562,7 @@ let platformNotificationTestProviderKey: PlatformNotificationTestProviderKey =
   normalizePlatformNotificationTestProviderKey(userPreferences.notifications.primaryProviderKey);
 let platformNotificationsPanel: PlatformNotificationsPanel = "test";
 let platformNotificationTemplatesPanel: PlatformNotificationTemplatesPanel = "list";
+let platformCommunicationsPanel: PlatformCommunicationsPanel = "templates";
 let platformNotificationTestTemplateId = "";
 let platformNotificationTestParametersJson = "";
 let platformNotificationTestPresentationJson = `{
@@ -3521,6 +3599,9 @@ let platformNotificationTemplatesStatus: PlatformNotificationTemplateLoadStatus 
 let platformNotificationTemplatesMessage = "Load notification templates to review Directus-backed content.";
 let platformNotificationTemplateFormMode: PlatformNotificationTemplateFormMode = "existing";
 let selectedPlatformNotificationTemplateId: string | null = null;
+let platformNotificationSenderProfiles: PlatformNotificationSenderProfileRecord[] = [];
+let platformNotificationCampaigns: PlatformNotificationCampaignRecord[] = [];
+let platformCommunicationsConfigMessage = "Load sender and campaign configuration from Directus.";
 let platformDeploymentsPanel: PlatformDeploymentsPanel = "apps";
 let mfeListLoading = false;
 let mfeListLoaded = false;
@@ -9330,6 +9411,10 @@ const PLATFORM_NOTIFICATION_TEMPLATE_DIRECTUS_FIELDS = [
   "body_template",
   "text_template",
   "html_template",
+  "preheader_template",
+  "editor_document_json",
+  "message_class",
+  "template_version",
   "data_template_json",
   "options_template_json",
   "assets_json",
@@ -9716,6 +9801,35 @@ function normalizeTemplateStringArray(value: unknown): string[] {
   return dedupePreserveOrder(asStringList(normalized));
 }
 
+function normalizeCommunicationEditorDocument(value: unknown): CommunicationEditorDocument {
+  const source = typeof value === "string" ? asRecord(parseJsonPayload(value)) : asRecord(value);
+  const rawBlocks = Array.isArray(source?.blocks) ? source.blocks : [];
+  const allowed = new Set<CommunicationBlockType>(["heading", "paragraph", "image", "button", "callout", "divider", "spacer"]);
+  const blocks = rawBlocks.flatMap((entry): CommunicationBlock[] => {
+    const block = asRecord(entry);
+    const type = asString(block?.type) as CommunicationBlockType;
+    if (!block || !allowed.has(type)) return [];
+    const alignValue = asString(block.align);
+    return [{
+      id: asString(block.id, createUuid()),
+      type,
+      text: asString(block.text),
+      url: asString(block.url),
+      alt: asString(block.alt),
+      align: alignValue === "center" || alignValue === "right" ? alignValue : "left",
+      level: asNumberValue(block.level, 2),
+      width: asNumberValue(block.width, 520),
+      height: asNumberValue(block.height, 24),
+    }];
+  });
+  return {
+    version: 1,
+    preheader: asString(source?.preheader),
+    theme: normalizeTemplateJsonObject(source?.theme),
+    blocks,
+  };
+}
+
 function normalizePlatformNotificationTemplateRecord(raw: unknown): PlatformNotificationTemplateRecord {
   const source = asRecord(raw) ?? {};
   const notificationKey = asString(source.notification_key);
@@ -9734,6 +9848,10 @@ function normalizePlatformNotificationTemplateRecord(raw: unknown): PlatformNoti
     body_template: asString(source.body_template),
     text_template: asString(source.text_template),
     html_template: asString(source.html_template),
+    preheader_template: asString(source.preheader_template),
+    editor_document_json: normalizeCommunicationEditorDocument(source.editor_document_json),
+    message_class: asString(source.message_class, "transactional"),
+    template_version: Math.max(1, asNumberValue(source.template_version, 1)),
     data_template_json: normalizeTemplateJsonObject(source.data_template_json),
     options_template_json: normalizeTemplateJsonObject(source.options_template_json),
     assets_json: normalizeTemplateJsonArrayOrObject(source.assets_json, []),
@@ -9767,6 +9885,29 @@ function getDefaultPlatformNotificationTemplateDraft(): PlatformNotificationTemp
     body_template: "{{message}}",
     text_template: "{{message}}",
     html_template: "",
+    preheader_template: "A new update from Suncoast Systems",
+    editor_document_json: {
+      version: 1,
+      preheader: "A new update from Suncoast Systems",
+      theme: {
+        background_color: "#f4f7fb",
+        surface_color: "#ffffff",
+        text_color: "#172033",
+        muted_color: "#5f6b7c",
+        accent_color: "#1769e0",
+        accent_text_color: "#ffffff",
+        border_color: "#dce3ec",
+        content_width: 640,
+        border_radius: 18,
+      },
+      blocks: [
+        { id: createUuid(), type: "heading", text: "{{step_label}}", level: 1, align: "left" },
+        { id: createUuid(), type: "paragraph", text: "{{message}}", align: "left" },
+        { id: createUuid(), type: "button", text: "Open Suncoast Systems", url: "/", align: "left" },
+      ],
+    },
+    message_class: "transactional",
+    template_version: 1,
     data_template_json: {
       operation_id: "{{operation_id}}",
       operation_type: "{{operation_type}}",
@@ -9785,6 +9926,47 @@ function getDefaultPlatformNotificationTemplateDraft(): PlatformNotificationTemp
     metadata_json: {},
     date_created: nowStamp(),
     date_updated: null,
+  };
+}
+
+function normalizePlatformNotificationSenderProfile(raw: unknown): PlatformNotificationSenderProfileRecord {
+  const source = asRecord(raw) ?? {};
+  return {
+    id: asString(source.id),
+    profile_key: asString(source.profile_key),
+    name: asString(source.name, asString(source.profile_key, "Sender profile")),
+    description: asString(source.description),
+    status: asString(source.status, "draft"),
+    provider_key: asString(source.provider_key, "smtp:default"),
+    channel: asString(source.channel, "email"),
+    from_name: asString(source.from_name),
+    from_address: asString(source.from_address),
+    reply_to_address: asString(source.reply_to_address),
+    rate_per_minute: Math.max(1, asNumberValue(source.rate_per_minute, 60)),
+    batch_size: Math.max(1, asNumberValue(source.batch_size, 100)),
+    settings_json: normalizeTemplateJsonObject(source.settings_json),
+  };
+}
+
+function normalizePlatformNotificationCampaign(raw: unknown): PlatformNotificationCampaignRecord {
+  const source = asRecord(raw) ?? {};
+  return {
+    id: asString(source.id),
+    campaign_key: asString(source.campaign_key),
+    name: asString(source.name, asString(source.campaign_key, "Campaign")),
+    description: asString(source.description),
+    status: asString(source.status, "draft"),
+    message_class: asString(source.message_class, "marketing"),
+    template_id: asString(asRecord(source.template_id)?.id, asString(source.template_id)),
+    sender_profile_id: asString(asRecord(source.sender_profile_id)?.id, asString(source.sender_profile_id)),
+    audience_key: asString(source.audience_key),
+    audience_filter_json: normalizeTemplateJsonObject(source.audience_filter_json),
+    timezone: asString(source.timezone, "America/New_York"),
+    scheduled_for: asString(source.scheduled_for),
+    recurrence_rule: asString(source.recurrence_rule),
+    quiet_hours_json: normalizeTemplateJsonObject(source.quiet_hours_json),
+    batch_size: Math.max(1, asNumberValue(source.batch_size, 100)),
+    rate_per_minute: Math.max(1, asNumberValue(source.rate_per_minute, 60)),
   };
 }
 
@@ -10116,6 +10298,34 @@ async function loadPlatformNotificationTemplates(force = false): Promise<void> {
   } finally {
     render();
   }
+  await loadPlatformCommunicationsConfig();
+}
+
+async function loadPlatformCommunicationsConfig(): Promise<void> {
+  try {
+    const [sendersPayload, campaignsPayload] = await Promise.all([
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readNotificationSenderProfiles, {
+        query: { fields: "*", sort: "name,profile_key", limit: 250 },
+      }),
+      requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readNotificationCampaigns, {
+        query: {
+          fields: "*,template_id.id,sender_profile_id.id",
+          sort: "-scheduled_for,-date_created",
+          limit: 250,
+        },
+      }),
+    ]);
+    platformNotificationSenderProfiles = platformDirectusArray(sendersPayload).map(normalizePlatformNotificationSenderProfile);
+    platformNotificationCampaigns = platformDirectusArray(campaignsPayload).map(normalizePlatformNotificationCampaign);
+    platformCommunicationsConfigMessage = `Loaded ${platformNotificationSenderProfiles.length} sender profile(s) and ${platformNotificationCampaigns.length} campaign(s).`;
+  } catch (error) {
+    platformCommunicationsConfigMessage = formatPlatformManagementError(
+      error,
+      "Communications configuration is unavailable until the new Directus schema is deployed.",
+    );
+  } finally {
+    render();
+  }
 }
 
 function stringifyTemplateJson(value: unknown[] | Record<string, unknown>): string {
@@ -10192,6 +10402,10 @@ function buildPlatformNotificationTemplatePayload(form: HTMLFormElement): Record
     body_template: getValue(form, "body_template"),
     text_template: getValue(form, "text_template"),
     html_template: getValue(form, "html_template"),
+    preheader_template: getValue(form, "preheader_template"),
+    editor_document_json: parsePlatformNotificationTemplateObjectField(getValue(form, "editor_document_json"), "editor_document_json"),
+    message_class: getValue(form, "message_class") || "transactional",
+    template_version: Math.max(1, Number.parseInt(getValue(form, "template_version"), 10) || 1),
     data_template_json: parsePlatformNotificationTemplateObjectField(getValue(form, "data_template_json"), "data_template_json"),
     options_template_json: parsePlatformNotificationTemplateObjectField(getValue(form, "options_template_json"), "options_template_json"),
     assets_json: parsePlatformNotificationTemplateJsonField(getValue(form, "assets_json"), "assets_json", "array-or-object"),
@@ -16761,11 +16975,370 @@ function setPlatformNotificationTemplateFormValues(form: HTMLFormElement, templa
   setValue(form, "body_template", template.body_template);
   setValue(form, "text_template", template.text_template);
   setValue(form, "html_template", template.html_template);
+  setValue(form, "preheader_template", template.preheader_template);
+  setValue(form, "editor_document_json", stringifyTemplateJson(template.editor_document_json));
+  setValue(form, "message_class", template.message_class);
+  setValue(form, "template_version", String(template.template_version));
   setValue(form, "data_template_json", stringifyTemplateJson(template.data_template_json));
   setValue(form, "options_template_json", stringifyTemplateJson(template.options_template_json));
   setValue(form, "assets_json", stringifyTemplateJson(template.assets_json));
   setValue(form, "stylesheets_json", stringifyTemplateJson(template.stylesheets_json));
   setValue(form, "metadata_json", stringifyTemplateJson(template.metadata_json));
+}
+
+function createCommunicationBlock(type: CommunicationBlockType): CommunicationBlock {
+  const defaults: Record<CommunicationBlockType, Partial<CommunicationBlock>> = {
+    heading: { text: "New heading", level: 2, align: "left" },
+    paragraph: { text: "Write your message here.", align: "left" },
+    image: { url: "", alt: "", width: 520, align: "center" },
+    button: { text: "Call to action", url: "https://www.suncoast.systems/", align: "left" },
+    callout: { text: "Add an important detail or supporting note.", align: "left" },
+    divider: {},
+    spacer: { height: 24 },
+  };
+  return { id: createUuid(), type, ...defaults[type] };
+}
+
+function communicationDocumentFromForm(form: HTMLFormElement): CommunicationEditorDocument {
+  return normalizeCommunicationEditorDocument(getValue(form, "editor_document_json"));
+}
+
+function setCommunicationDocumentOnForm(form: HTMLFormElement, document: CommunicationEditorDocument): void {
+  setValue(form, "editor_document_json", JSON.stringify(document, null, 2));
+  setValue(form, "preheader_template", document.preheader);
+}
+
+function renderCommunicationFallbackPreview(
+  surface: HTMLElement,
+  document: CommunicationEditorDocument,
+  channel: CommunicationPreviewChannel,
+  form: HTMLFormElement,
+): void {
+  surface.textContent = "";
+  const title = getValue(form, "title_template") || getValue(form, "subject_template") || "Message preview";
+  const text = document.blocks
+    .filter((block) => block.type !== "divider" && block.type !== "spacer" && block.type !== "image")
+    .map((block) => block.text || "")
+    .filter(Boolean)
+    .join("\n\n");
+  surface.append(createElement("div", (preview) => {
+    preview.className = `communication-preview communication-preview--${channel.replace("_", "-")}`;
+    preview.append(
+      createElement("strong", (heading) => { heading.textContent = title; }),
+      createElement("p", (body) => { body.textContent = text || "Add content blocks to preview this message."; }),
+    );
+  }));
+}
+
+async function requestCommunicationTemplatePreview(
+  form: HTMLFormElement,
+  channel: CommunicationPreviewChannel,
+): Promise<CommunicationPreviewResult> {
+  const sampleParameters = parsePlatformNotificationTemplateObjectField(
+    getValue(form, "sample_parameters_json"),
+    "sample_parameters_json",
+  );
+  const response = await requestPlatformAction<Record<string, unknown>>(
+    PLATFORM_NOTIFICATION_ACTIONS.previewNotificationTemplate,
+    {
+      body: {
+        channel,
+        subject_template: getValue(form, "subject_template"),
+        title_template: getValue(form, "title_template"),
+        body_template: getValue(form, "body_template"),
+        text_template: getValue(form, "text_template"),
+        html_template: getValue(form, "html_template"),
+        preheader_template: getValue(form, "preheader_template"),
+        message_class: getValue(form, "message_class") || "transactional",
+        editor_document_json: communicationDocumentFromForm(form),
+        sample_parameters_json: sampleParameters,
+      },
+    },
+  );
+  const preview = asRecord(response.preview) ?? asRecord(response.data) ?? response;
+  return {
+    channel,
+    subject: asString(preview.subject),
+    title: asString(preview.title),
+    text: asString(preview.text),
+    html: asString(preview.html),
+    character_count: asNumberValue(preview.character_count, 0),
+    sms_segment_count: asNumberValue(preview.sms_segment_count, 0),
+    warnings: asStringList(preview.warnings),
+  };
+}
+
+function initializeCommunicationStudio(form: HTMLFormElement, isBusy: boolean): void {
+  const studio = form.querySelector<HTMLElement>("[data-communication-studio]");
+  const canvas = form.querySelector<HTMLElement>("[data-communication-canvas]");
+  const addArea = form.querySelector<HTMLElement>("[data-communication-add]");
+  const themeArea = form.querySelector<HTMLElement>("[data-communication-theme]");
+  const previewSurface = form.querySelector<HTMLElement>("[data-communication-preview]");
+  const warnings = form.querySelector<HTMLElement>("[data-communication-warnings]");
+  const channelSelect = form.querySelector<HTMLSelectElement>("[data-communication-channel]");
+  const widthSelect = form.querySelector<HTMLSelectElement>("[data-communication-width]");
+  const undoButton = form.querySelector<HTMLButtonElement>("[data-communication-undo]");
+  const redoButton = form.querySelector<HTMLButtonElement>("[data-communication-redo]");
+  if (!studio || !canvas || !addArea || !themeArea || !previewSurface || !warnings || !channelSelect || !widthSelect) return;
+
+  let document = communicationDocumentFromForm(form);
+  let channel = channelSelect.value as CommunicationPreviewChannel;
+  let history: CommunicationEditorDocument[] = [];
+  let future: CommunicationEditorDocument[] = [];
+  let previewSequence = 0;
+  let previewTimer = 0;
+  let draggedBlockId = "";
+
+  const snapshot = (): CommunicationEditorDocument => JSON.parse(JSON.stringify(document)) as CommunicationEditorDocument;
+  const syncHistoryButtons = () => {
+    if (undoButton) undoButton.disabled = isBusy || history.length === 0;
+    if (redoButton) redoButton.disabled = isBusy || future.length === 0;
+  };
+  const updatePreview = () => {
+    window.clearTimeout(previewTimer);
+    const sequence = ++previewSequence;
+    renderCommunicationFallbackPreview(previewSurface, document, channel, form);
+    warnings.textContent = "Rendering with the delivery service...";
+    previewTimer = window.setTimeout(() => {
+      void requestCommunicationTemplatePreview(form, channel).then((result) => {
+        if (sequence !== previewSequence) return;
+        previewSurface.textContent = "";
+        if (channel === "email" && result.html) {
+          previewSurface.append(createElement("iframe", (frame) => {
+            frame.className = "communication-preview__email-frame";
+            frame.title = "Rendered email preview";
+            frame.setAttribute("sandbox", "");
+            frame.srcdoc = result.html;
+            frame.style.width = `${Number(widthSelect.value) || 720}px`;
+          }));
+        } else {
+          previewSurface.append(createElement("div", (preview) => {
+            preview.className = `communication-preview communication-preview--${channel.replace("_", "-")}`;
+            preview.append(
+              createElement("span", (appName) => {
+                appName.className = "communication-preview__app";
+                appName.textContent = channel === "sms" ? "Suncoast Systems" : "Suncoast Systems · now";
+              }),
+              createElement("strong", (heading) => { heading.textContent = result.title || result.subject || "Suncoast Systems"; }),
+              createElement("p", (body) => { body.textContent = result.text || "No message content."; }),
+            );
+            if (channel === "sms") {
+              preview.append(createElement("small", (meta) => {
+                meta.textContent = `${result.character_count} characters · ${result.sms_segment_count} segment${result.sms_segment_count === 1 ? "" : "s"}`;
+              }));
+            }
+          }));
+        }
+        warnings.textContent = "";
+        warnings.append(...result.warnings.map((value) => createElement("p", (item) => {
+          item.textContent = value;
+        })));
+        if (!result.warnings.length) {
+          warnings.append(createElement("p", (item) => {
+            item.className = "communication-studio__valid";
+            item.textContent = "Preview rendered with no template warnings.";
+          }));
+        }
+      }).catch((error) => {
+        if (sequence !== previewSequence) return;
+        warnings.textContent = formatPlatformManagementError(error, "Live renderer unavailable; showing the local editing preview.");
+      });
+    }, 350);
+  };
+  const writeDocument = (next: CommunicationEditorDocument, recordHistory = true) => {
+    if (recordHistory) {
+      history.push(snapshot());
+      if (history.length > 50) history = history.slice(-50);
+      future = [];
+    }
+    document = normalizeCommunicationEditorDocument(next);
+    setCommunicationDocumentOnForm(form, document);
+    renderCanvas();
+    renderThemeControls();
+    syncHistoryButtons();
+    updatePreview();
+  };
+
+  const updateBlock = (id: string, patch: Partial<CommunicationBlock>, recordHistory = true) => {
+    writeDocument({ ...document, blocks: document.blocks.map((block) => block.id === id ? { ...block, ...patch } : block) }, recordHistory);
+  };
+
+  const renderCanvas = () => {
+    canvas.textContent = "";
+    if (!document.blocks.length) {
+      canvas.append(createElement("p", (empty) => {
+        empty.className = "section-muted communication-studio__empty";
+        empty.textContent = "Add a block to begin composing the message.";
+      }));
+      return;
+    }
+    document.blocks.forEach((block, index) => {
+      canvas.append(createElement("article", (card) => {
+        card.className = "communication-block";
+        card.draggable = !isBusy;
+        card.dataset.blockId = block.id;
+        card.addEventListener("dragstart", () => { draggedBlockId = block.id; card.classList.add("communication-block--dragging"); });
+        card.addEventListener("dragend", () => { draggedBlockId = ""; card.classList.remove("communication-block--dragging"); });
+        card.addEventListener("dragover", (event) => event.preventDefault());
+        card.addEventListener("drop", (event) => {
+          event.preventDefault();
+          if (!draggedBlockId || draggedBlockId === block.id) return;
+          const source = document.blocks.find((entry) => entry.id === draggedBlockId);
+          if (!source) return;
+          const blocks = document.blocks.filter((entry) => entry.id !== draggedBlockId);
+          blocks.splice(blocks.findIndex((entry) => entry.id === block.id), 0, source);
+          writeDocument({ ...document, blocks });
+        });
+        card.append(createElement("div", (header) => {
+          header.className = "communication-block__header";
+          header.append(
+            createElement("strong", (label) => { label.textContent = block.type.replace("_", " "); }),
+            createElement("div", (actions) => {
+              actions.className = "inline-actions";
+              const action = (label: string, handler: () => void, disabled = false) => actions.append(createElement("button", (button) => {
+                button.type = "button";
+                button.className = "secondary communication-block__action";
+                button.textContent = label;
+                button.disabled = isBusy || disabled;
+                button.addEventListener("click", handler);
+              }));
+              action("↑", () => {
+                const blocks = [...document.blocks];
+                [blocks[index - 1], blocks[index]] = [blocks[index]!, blocks[index - 1]!];
+                writeDocument({ ...document, blocks });
+              }, index === 0);
+              action("↓", () => {
+                const blocks = [...document.blocks];
+                [blocks[index], blocks[index + 1]] = [blocks[index + 1]!, blocks[index]!];
+                writeDocument({ ...document, blocks });
+              }, index === document.blocks.length - 1);
+              action("Duplicate", () => {
+                const blocks = [...document.blocks];
+                blocks.splice(index + 1, 0, { ...block, id: createUuid() });
+                writeDocument({ ...document, blocks });
+              });
+              action("Remove", () => writeDocument({ ...document, blocks: document.blocks.filter((entry) => entry.id !== block.id) }));
+            }),
+          );
+        }));
+        if (!["divider", "spacer", "image"].includes(block.type)) {
+          card.append(createElement("div", (editable) => {
+            editable.className = `communication-block__content communication-block__content--${block.type}`;
+            editable.contentEditable = isBusy ? "false" : "true";
+            editable.textContent = block.text || "";
+            editable.setAttribute("role", "textbox");
+            editable.setAttribute("aria-label", `${block.type} content`);
+            editable.addEventListener("blur", () => updateBlock(block.id, { text: editable.textContent || "" }));
+          }));
+        }
+        if (block.type === "image" || block.type === "button") {
+          card.append(createElement("div", (fields) => {
+            fields.className = "grid-two communication-block__fields";
+            fields.append(createElement("label", (label) => {
+              label.textContent = block.type === "image" ? "Image URL" : "Destination URL";
+              label.append(createElement("input", (input) => {
+                input.value = block.url || "";
+                input.disabled = isBusy;
+                input.addEventListener("change", () => updateBlock(block.id, { url: input.value.trim() }));
+              }));
+            }));
+            if (block.type === "image") {
+              fields.append(createElement("label", (label) => {
+                label.textContent = "Alternative text";
+                label.append(createElement("input", (input) => {
+                  input.value = block.alt || "";
+                  input.disabled = isBusy;
+                  input.addEventListener("change", () => updateBlock(block.id, { alt: input.value.trim() }));
+                }));
+              }));
+            }
+          }));
+        }
+        if (block.type === "spacer") {
+          card.append(createElement("label", (label) => {
+            label.textContent = "Height";
+            label.append(createElement("input", (input) => {
+              input.type = "range";
+              input.min = "8";
+              input.max = "96";
+              input.value = String(block.height || 24);
+              input.disabled = isBusy;
+              input.addEventListener("change", () => updateBlock(block.id, { height: Number(input.value) }));
+            }));
+          }));
+        }
+      }));
+    });
+  };
+
+  const renderThemeControls = () => {
+    themeArea.textContent = "";
+    const theme = document.theme;
+    const colors = [
+      ["accent_color", "Accent", "#1769e0"],
+      ["background_color", "Page", "#f4f7fb"],
+      ["surface_color", "Message", "#ffffff"],
+      ["text_color", "Text", "#172033"],
+    ] as const;
+    themeArea.append(createElement("div", (row) => {
+      row.className = "communication-studio__theme-row";
+      row.append(...colors.map(([key, labelText, fallback]) => createElement("label", (label) => {
+        label.textContent = labelText;
+        label.append(createElement("input", (input) => {
+          input.type = "color";
+          input.value = asString(theme[key], fallback);
+          input.disabled = isBusy;
+          input.addEventListener("change", () => writeDocument({ ...document, theme: { ...document.theme, [key]: input.value } }));
+        }));
+      })));
+    }));
+  };
+
+  const blockTypes: Array<[CommunicationBlockType, string]> = [
+    ["heading", "Heading"], ["paragraph", "Paragraph"], ["image", "Image"],
+    ["button", "Button"], ["callout", "Callout"], ["divider", "Divider"], ["spacer", "Space"],
+  ];
+  addArea.append(...blockTypes.map(([type, label]) => createElement("button", (button) => {
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = `+ ${label}`;
+    button.disabled = isBusy;
+    button.addEventListener("click", () => writeDocument({ ...document, blocks: [...document.blocks, createCommunicationBlock(type)] }));
+  })));
+  undoButton?.addEventListener("click", () => {
+    const previous = history.pop();
+    if (!previous) return;
+    future.push(snapshot());
+    writeDocument(previous, false);
+  });
+  redoButton?.addEventListener("click", () => {
+    const next = future.pop();
+    if (!next) return;
+    history.push(snapshot());
+    writeDocument(next, false);
+  });
+  channelSelect.addEventListener("change", () => {
+    channel = channelSelect.value as CommunicationPreviewChannel;
+    widthSelect.closest("label")?.toggleAttribute("hidden", channel !== "email");
+    updatePreview();
+  });
+  widthSelect.addEventListener("change", () => updatePreview());
+  ["subject_template", "title_template", "sample_parameters_json", "preheader_template"].forEach((name) => {
+    const control = form.elements.namedItem(name);
+    if (!(control instanceof HTMLElement)) return;
+    control.addEventListener("input", () => {
+      if (name === "preheader_template") {
+        document = { ...document, preheader: getValue(form, "preheader_template") };
+        setCommunicationDocumentOnForm(form, document);
+      }
+      updatePreview();
+    });
+  });
+  setCommunicationDocumentOnForm(form, document);
+  renderCanvas();
+  renderThemeControls();
+  syncHistoryButtons();
+  updatePreview();
 }
 
 function createPlatformNotificationTemplateEditorForm(
@@ -16810,17 +17383,21 @@ function createPlatformNotificationTemplateEditorForm(
       </label>
       <div class="grid-two">
         <label>
-          Channels JSON
-          <textarea name="channels_json" rows="4" spellcheck="false"></textarea>
+          Message class
+          <select name="message_class">
+            <option value="transactional">Transactional</option>
+            <option value="operational">Operational</option>
+            <option value="marketing">Marketing / newsletter</option>
+          </select>
         </label>
         <label>
-          Required parameters JSON
-          <textarea name="required_parameters_json" rows="4" spellcheck="false"></textarea>
+          Template version
+          <input name="template_version" type="number" min="1" step="1" />
         </label>
       </div>
       <label>
-        Sample parameters JSON
-        <textarea name="sample_parameters_json" rows="5" spellcheck="false"></textarea>
+        Email preheader
+        <input name="preheader_template" type="text" autocomplete="off" placeholder="Inbox preview text" />
       </label>
       <div class="grid-two">
         <label>
@@ -16834,42 +17411,95 @@ function createPlatformNotificationTemplateEditorForm(
       </div>
       <div class="grid-two">
         <label>
-          Body template
-          <textarea name="body_template" rows="4"></textarea>
+          Channels JSON
+          <textarea name="channels_json" rows="4" spellcheck="false"></textarea>
         </label>
         <label>
-          Text template
-          <textarea name="text_template" rows="4"></textarea>
+          Required parameters JSON
+          <textarea name="required_parameters_json" rows="4" spellcheck="false"></textarea>
         </label>
       </div>
       <label>
-        HTML template
-        <textarea name="html_template" rows="6" spellcheck="false"></textarea>
+        Sample parameters JSON
+        <textarea name="sample_parameters_json" rows="5" spellcheck="false"></textarea>
       </label>
-      <div class="grid-two">
+      <textarea name="editor_document_json" hidden></textarea>
+      <section class="communication-studio" data-communication-studio>
+        <div class="communication-studio__toolbar">
+          <div class="communication-studio__add" data-communication-add></div>
+          <div class="inline-actions">
+            <button type="button" class="secondary" data-communication-undo>Undo</button>
+            <button type="button" class="secondary" data-communication-redo>Redo</button>
+          </div>
+        </div>
+        <div class="communication-studio__workspace">
+          <div class="communication-studio__editor">
+            <div class="communication-studio__theme" data-communication-theme></div>
+            <div class="communication-studio__canvas" data-communication-canvas></div>
+          </div>
+          <aside class="communication-studio__preview">
+            <div class="communication-studio__preview-toolbar">
+              <label>Preview channel
+                <select data-communication-channel>
+                  <option value="email">Email</option>
+                  <option value="browser_push">App push</option>
+                  <option value="sms">Text message</option>
+                </select>
+              </label>
+              <label>Email width
+                <select data-communication-width>
+                  <option value="720">Desktop</option>
+                  <option value="390">Mobile</option>
+                </select>
+              </label>
+            </div>
+            <div class="communication-studio__preview-surface" data-communication-preview></div>
+            <div class="communication-studio__warnings" data-communication-warnings></div>
+          </aside>
+        </div>
+      </section>
+      <details class="communication-advanced">
+        <summary>Advanced delivery fields and legacy source</summary>
+        <p class="section-muted">Structured blocks are the delivery source when present. These fields preserve existing templates and channel-specific data.</p>
+        <div class="grid-two">
+          <label>
+            Body template
+            <textarea name="body_template" rows="4"></textarea>
+          </label>
+          <label>
+            Text template
+            <textarea name="text_template" rows="4"></textarea>
+          </label>
+        </div>
         <label>
-          Data template JSON
-          <textarea name="data_template_json" rows="6" spellcheck="false"></textarea>
+          HTML template
+          <textarea name="html_template" rows="6" spellcheck="false"></textarea>
         </label>
+        <div class="grid-two">
+          <label>
+            Data template JSON
+            <textarea name="data_template_json" rows="6" spellcheck="false"></textarea>
+          </label>
+          <label>
+            Options template JSON
+            <textarea name="options_template_json" rows="6" spellcheck="false"></textarea>
+          </label>
+        </div>
+        <div class="grid-two">
+          <label>
+            Assets JSON
+            <textarea name="assets_json" rows="5" spellcheck="false"></textarea>
+          </label>
+          <label>
+            Stylesheets JSON
+            <textarea name="stylesheets_json" rows="5" spellcheck="false"></textarea>
+          </label>
+        </div>
         <label>
-          Options template JSON
-          <textarea name="options_template_json" rows="6" spellcheck="false"></textarea>
+          Metadata JSON
+          <textarea name="metadata_json" rows="4" spellcheck="false"></textarea>
         </label>
-      </div>
-      <div class="grid-two">
-        <label>
-          Assets JSON
-          <textarea name="assets_json" rows="5" spellcheck="false"></textarea>
-        </label>
-        <label>
-          Stylesheets JSON
-          <textarea name="stylesheets_json" rows="5" spellcheck="false"></textarea>
-        </label>
-      </div>
-      <label>
-        Metadata JSON
-        <textarea name="metadata_json" rows="4" spellcheck="false"></textarea>
-      </label>
+      </details>
       <div class="inline-actions form-actions">
         <button type="submit">${platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template"}</button>
         <button type="button" class="secondary" data-template-archive>Archive</button>
@@ -16887,6 +17517,7 @@ function createPlatformNotificationTemplateEditorForm(
       });
     }
     setPlatformNotificationTemplateFormValues(form, template);
+    initializeCommunicationStudio(form, isBusy);
     form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select").forEach((control) => {
       control.disabled = isBusy;
     });
@@ -17001,11 +17632,176 @@ function createPlatformNotificationTemplatesPanel(): HTMLElement {
   });
 }
 
+async function saveCommunicationSenderProfile(form: HTMLFormElement, id: string): Promise<void> {
+  const profileKey = getValue(form, "profile_key");
+  if (!profileKey) throw new Error("Sender profile key is required.");
+  const body = {
+    profile_key: profileKey,
+    name: getValue(form, "name") || profileKey,
+    description: getValue(form, "description"),
+    status: getValue(form, "status") || "draft",
+    provider_key: getValue(form, "provider_key") || "smtp:default",
+    channel: getValue(form, "channel") || "email",
+    from_name: getValue(form, "from_name"),
+    from_address: getValue(form, "from_address"),
+    reply_to_address: getValue(form, "reply_to_address"),
+    rate_per_minute: Math.max(1, Number.parseInt(getValue(form, "rate_per_minute"), 10) || 60),
+    batch_size: Math.max(1, Number.parseInt(getValue(form, "batch_size"), 10) || 100),
+    settings_json: parsePlatformNotificationTemplateObjectField(getValue(form, "settings_json"), "settings_json"),
+  };
+  await requestPlatformAction(id
+    ? PLATFORM_DIRECTUS_ACTIONS.updateNotificationSenderProfile
+    : PLATFORM_DIRECTUS_ACTIONS.createNotificationSenderProfile, id
+    ? { path: { id }, body }
+    : { body: { id: createUuid(), ...body } });
+  setToast(`${id ? "Updated" : "Created"} sender profile ${profileKey}.`, "success");
+  await loadPlatformCommunicationsConfig();
+}
+
+async function saveCommunicationCampaign(form: HTMLFormElement, id: string): Promise<void> {
+  const campaignKey = getValue(form, "campaign_key");
+  if (!campaignKey) throw new Error("Campaign key is required.");
+  const scheduledFor = getValue(form, "scheduled_for");
+  const body = {
+    campaign_key: campaignKey,
+    name: getValue(form, "name") || campaignKey,
+    description: getValue(form, "description"),
+    status: getValue(form, "status") || "draft",
+    message_class: getValue(form, "message_class") || "marketing",
+    template_id: getValue(form, "template_id") || null,
+    sender_profile_id: getValue(form, "sender_profile_id") || null,
+    audience_key: getValue(form, "audience_key"),
+    audience_filter_json: parsePlatformNotificationTemplateObjectField(getValue(form, "audience_filter_json"), "audience_filter_json"),
+    timezone: getValue(form, "timezone") || "America/New_York",
+    scheduled_for: scheduledFor ? new Date(scheduledFor).toISOString() : null,
+    recurrence_rule: getValue(form, "recurrence_rule"),
+    quiet_hours_json: parsePlatformNotificationTemplateObjectField(getValue(form, "quiet_hours_json"), "quiet_hours_json"),
+    batch_size: Math.max(1, Number.parseInt(getValue(form, "batch_size"), 10) || 100),
+    rate_per_minute: Math.max(1, Number.parseInt(getValue(form, "rate_per_minute"), 10) || 60),
+  };
+  await requestPlatformAction(id
+    ? PLATFORM_DIRECTUS_ACTIONS.updateNotificationCampaign
+    : PLATFORM_DIRECTUS_ACTIONS.createNotificationCampaign, id
+    ? { path: { id }, body }
+    : { body: { id: createUuid(), ...body } });
+  setToast(`${id ? "Updated" : "Created"} campaign ${campaignKey}.`, "success");
+  await loadPlatformCommunicationsConfig();
+}
+
+function createCommunicationSenderProfileForm(record?: PlatformNotificationSenderProfileRecord): HTMLElement {
+  return createElement("form", (form) => {
+    form.className = "form-card communication-config-card";
+    form.innerHTML = `
+      <div class="section-title-wrap section-title-wrap--inline"><div><h3>${record ? "Sender profile" : "New sender profile"}</h3><p class="section-muted">Non-secret sender identity and throughput controls. Credentials remain in Vault.</p></div></div>
+      <div class="grid-two">
+        <label>Profile key<input name="profile_key" required /></label>
+        <label>Name<input name="name" required /></label>
+        <label>Status<select name="status"><option value="draft">Draft</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
+        <label>Channel<select name="channel"><option value="email">Email</option><option value="browser_push">App push</option><option value="sms">Text message</option></select></label>
+        <label>Provider key<input name="provider_key" placeholder="smtp:default" /></label>
+        <label>From name<input name="from_name" /></label>
+        <label>From address<input name="from_address" type="email" /></label>
+        <label>Reply-to address<input name="reply_to_address" type="email" /></label>
+        <label>Rate per minute<input name="rate_per_minute" type="number" min="1" /></label>
+        <label>Batch size<input name="batch_size" type="number" min="1" /></label>
+      </div>
+      <label>Description<textarea name="description" rows="2"></textarea></label>
+      <label>Provider settings JSON<textarea name="settings_json" rows="4" spellcheck="false"></textarea></label>
+      <div class="inline-actions form-actions"><button type="submit">${record ? "Save sender" : "Create sender"}</button></div>`;
+    const value = record ?? {
+      id: "", profile_key: "", name: "", description: "", status: "draft", provider_key: "smtp:default",
+      channel: "email", from_name: "Suncoast Systems", from_address: "", reply_to_address: "",
+      rate_per_minute: 60, batch_size: 100, settings_json: {},
+    };
+    Object.entries(value).forEach(([key, entry]) => {
+      if (key === "settings_json") setValue(form, key, JSON.stringify(entry, null, 2));
+      else if (key !== "id") setValue(form, key, String(entry ?? ""));
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveCommunicationSenderProfile(form, record?.id || "").catch((error) => setToast(formatPlatformManagementError(error, "Unable to save sender profile."), "error"));
+    });
+  });
+}
+
+function createCommunicationCampaignForm(record?: PlatformNotificationCampaignRecord): HTMLElement {
+  return createElement("form", (form) => {
+    form.className = "form-card communication-config-card";
+    form.innerHTML = `
+      <div class="section-title-wrap section-title-wrap--inline"><div><h3>${record ? "Campaign" : "New campaign"}</h3><p class="section-muted">Schedule a versioned template for a provider-neutral CRM audience.</p></div></div>
+      <div class="grid-two">
+        <label>Campaign key<input name="campaign_key" required /></label>
+        <label>Name<input name="name" required /></label>
+        <label>Status<select name="status"><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="canceled">Canceled</option></select></label>
+        <label>Message class<select name="message_class"><option value="marketing">Marketing / newsletter</option><option value="transactional">Transactional</option><option value="operational">Operational</option></select></label>
+        <label>Template<select name="template_id"><option value="">Select template</option></select></label>
+        <label>Sender profile<select name="sender_profile_id"><option value="">Select sender</option></select></label>
+        <label>Audience key<input name="audience_key" placeholder="updates_subscribers" /></label>
+        <label>Time zone<input name="timezone" value="America/New_York" /></label>
+        <label>Scheduled time<input name="scheduled_for" type="datetime-local" /></label>
+        <label>Recurrence rule<input name="recurrence_rule" placeholder="Optional RRULE" /></label>
+        <label>Rate per minute<input name="rate_per_minute" type="number" min="1" /></label>
+        <label>Batch size<input name="batch_size" type="number" min="1" /></label>
+      </div>
+      <label>Description<textarea name="description" rows="2"></textarea></label>
+      <div class="grid-two">
+        <label>Audience filter JSON<textarea name="audience_filter_json" rows="5" spellcheck="false"></textarea></label>
+        <label>Quiet hours JSON<textarea name="quiet_hours_json" rows="5" spellcheck="false"></textarea></label>
+      </div>
+      <div class="inline-actions form-actions"><button type="submit">${record ? "Save campaign" : "Create campaign"}</button></div>`;
+    const templateSelect = form.elements.namedItem("template_id");
+    if (templateSelect instanceof HTMLSelectElement) {
+      platformNotificationTemplates.forEach((template) => templateSelect.append(createElement("option", (option) => {
+        option.value = template.id;
+        option.textContent = `${template.name} (${template.locale})`;
+      })));
+    }
+    const senderSelect = form.elements.namedItem("sender_profile_id");
+    if (senderSelect instanceof HTMLSelectElement) {
+      platformNotificationSenderProfiles.forEach((sender) => senderSelect.append(createElement("option", (option) => {
+        option.value = sender.id;
+        option.textContent = sender.name;
+      })));
+    }
+    const value = record ?? {
+      id: "", campaign_key: "", name: "", description: "", status: "draft", message_class: "marketing",
+      template_id: "", sender_profile_id: "", audience_key: "", audience_filter_json: {}, timezone: "America/New_York",
+      scheduled_for: "", recurrence_rule: "", quiet_hours_json: { start: "21:00", end: "08:00" }, batch_size: 100, rate_per_minute: 60,
+    };
+    Object.entries(value).forEach(([key, entry]) => {
+      if (key === "audience_filter_json" || key === "quiet_hours_json") setValue(form, key, JSON.stringify(entry, null, 2));
+      else if (key === "scheduled_for") setValue(form, key, entry ? new Date(String(entry)).toISOString().slice(0, 16) : "");
+      else if (key !== "id") setValue(form, key, String(entry ?? ""));
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveCommunicationCampaign(form, record?.id || "").catch((error) => setToast(formatPlatformManagementError(error, "Unable to save campaign."), "error"));
+    });
+  });
+}
+
+function createPlatformCommunicationsConfigPanel(kind: "senders" | "campaigns"): HTMLElement {
+  return createElement("div", (container) => {
+    container.className = "communication-config-grid";
+    container.append(createElement("p", (message) => {
+      message.className = "section-muted communication-config-grid__message";
+      message.textContent = platformCommunicationsConfigMessage;
+    }));
+    if (kind === "senders") {
+      container.append(createCommunicationSenderProfileForm());
+      container.append(...platformNotificationSenderProfiles.map((record) => createCommunicationSenderProfileForm(record)));
+    } else {
+      container.append(createCommunicationCampaignForm());
+      container.append(...platformNotificationCampaigns.map((record) => createCommunicationCampaignForm(record)));
+    }
+  });
+}
+
 function createPlatformNotificationTemplatesPage(): HTMLElement {
   const activeCount = platformNotificationTemplates.filter((entry) => entry.status === "active" || entry.status === "published").length;
   const statusDescription = platformNotificationTemplatesStatus === "loading"
     ? "Loading Directus notification templates..."
-    : "View and edit Directus-backed notification templates.";
+    : "Design, preview, and manage Directus-backed email, app push, and future text-message content.";
 
   return createElement("section", (section) => {
     section.className = "section-card platform-notification-templates-page";
@@ -17016,7 +17812,7 @@ function createPlatformNotificationTemplatesPage(): HTMLElement {
           createElement("div", (copy) => {
             copy.append(
               createElement("h2", (h2) => {
-                h2.textContent = "Notification Templates";
+                h2.textContent = "Communications Studio";
               }),
               createElement("p", (p) => {
                 p.className = "section-muted";
@@ -17034,7 +17830,21 @@ function createPlatformNotificationTemplatesPage(): HTMLElement {
           }),
         );
       }),
-      createPlatformNotificationTemplatesPanel(),
+      createPlatformSectionTabs<PlatformCommunicationsPanel>(
+        [
+          { id: "templates", label: "Templates & preview", detail: `${platformNotificationTemplates.length}` },
+          { id: "senders", label: "Senders & delivery", detail: `${platformNotificationSenderProfiles.length}` },
+          { id: "campaigns", label: "Campaigns & schedule", detail: `${platformNotificationCampaigns.length}` },
+        ],
+        platformCommunicationsPanel,
+        (nextPanel) => {
+          platformCommunicationsPanel = nextPanel;
+          render();
+        },
+      ),
+      platformCommunicationsPanel === "templates"
+        ? createPlatformNotificationTemplatesPanel()
+        : createPlatformCommunicationsConfigPanel(platformCommunicationsPanel),
     );
   });
 }
@@ -17109,7 +17919,7 @@ function createPlatformNotificationsPage(): HTMLElement {
               createElement("button", (button) => {
                 button.type = "button";
                 button.className = "secondary";
-                button.textContent = "Templates";
+                button.textContent = "Communications";
                 button.addEventListener("click", () => {
                   setView("templates");
                 });

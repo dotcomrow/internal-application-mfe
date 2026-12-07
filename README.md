@@ -171,6 +171,19 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
 
 The Organization Management view uses Hasura actions for immediate Directus registry writes. Creating or saving an app then submits a resource-bound Kafka operation that invokes the platform deploy service; destroy uses a separately declared destructive operation and explicit confirmation. The GitHub repo field must point at the existing app repository to deploy, not a starter repository. Use the secondary save-only button when the Directus metadata should change without launching a deployment. Destroy resources before deleting a registry row; row deletion is disabled for apps that are still deployed, deploying, destroying, or failed. Use the Deploy secrets dialog to load and update the Terraform Cloud, Cloudflare, and GitHub source credentials in Vault; GitHub source access can use a token or GitHub App credentials. Auth-gateway admin access uses the existing internal Vault secret. While operations are active, the view polls `platform_app_operations` and `platform_app_operation_steps` to show the downstream deployment workflow after the durable command has been accepted. Active operation cards and app rows expose a confirmed **Cancel update** action. Cancellation records the operation as `canceled`, releases the app deployment lock, and lets the runner cooperatively stop Terraform work; review the resulting infrastructure state before starting the replacement update.
 
+## Communications Studio
+
+The Communications view stores templates, themes, sender profiles, schedules,
+and campaign configuration in Directus while credentials remain in Vault. The
+template editor provides reusable content blocks, direct text editing,
+drag/reorder/duplicate controls, undo/redo, theme controls, sample data, and
+server-compiled previews for desktop email, mobile email, browser push, and SMS.
+The preview warning panel checks missing subjects, unsafe or incomplete links,
+image alternative text, newsletter unsubscribe placeholders, and SMS segment
+length. Sender and campaign forms configure non-secret delivery behavior only;
+bulk audience execution remains gated until the reviewed campaign dispatcher
+and signed unsubscribe flow are available.
+
 `async.requestChannel`, `async.responseChannel`, and `async.correlationIdPath` are consumed by this example MFE and injected into submit/stream template variables and emitted events.
 
 ## Automated Registry Publish (No Directus/GitOps PR Required)
