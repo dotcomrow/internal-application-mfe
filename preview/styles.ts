@@ -2666,6 +2666,217 @@ button:disabled {
   font-size: 0.78rem;
   line-height: 1.45;
 }
+.communication-studio {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--app-panel), var(--app-surface) 46%);
+}
+.communication-studio__toolbar,
+.communication-studio__add,
+.communication-studio__theme-row,
+.communication-studio__preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.45rem;
+}
+.communication-studio__toolbar {
+  justify-content: space-between;
+}
+.communication-studio__workspace {
+  display: grid;
+  grid-template-columns: minmax(19rem, 0.9fr) minmax(22rem, 1.1fr);
+  gap: 0.8rem;
+  align-items: start;
+}
+.communication-studio__editor,
+.communication-studio__preview {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.communication-studio__theme {
+  padding: 0.6rem;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: var(--app-surface);
+}
+.communication-studio__theme-row label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+}
+.communication-studio__theme-row input[type="color"] {
+  width: 2.5rem;
+  min-width: 2.5rem;
+  height: 2rem;
+  padding: 0.1rem;
+}
+.communication-studio__canvas {
+  display: grid;
+  gap: 0.55rem;
+  min-height: 12rem;
+}
+.communication-block {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: var(--app-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--app-text), transparent 92%);
+}
+.communication-block--dragging {
+  opacity: 0.5;
+}
+.communication-block__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+}
+.communication-block__header > strong {
+  text-transform: capitalize;
+}
+.communication-block__action {
+  padding: 0.35rem 0.5rem;
+  min-height: 2rem;
+  font-size: 0.72rem;
+}
+.communication-block__content {
+  min-height: 2.5rem;
+  padding: 0.55rem;
+  border: 1px dashed var(--app-border);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.communication-block__content:focus {
+  outline: 2px solid color-mix(in srgb, var(--app-brand), transparent 55%);
+  border-color: var(--app-brand);
+}
+.communication-block__content--heading {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.communication-block__content--button {
+  width: fit-content;
+  min-height: auto;
+  color: white;
+  background: var(--app-brand);
+  border-style: solid;
+  font-weight: 800;
+}
+.communication-block__content--callout {
+  background: color-mix(in srgb, var(--app-brand), transparent 94%);
+}
+.communication-block__fields {
+  margin-top: 0.1rem;
+}
+.communication-studio__preview {
+  position: sticky;
+  top: 0.5rem;
+}
+.communication-studio__preview-surface {
+  display: grid;
+  place-items: start center;
+  min-height: 28rem;
+  max-height: 52rem;
+  padding: 0.75rem;
+  overflow: auto;
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  background: #e8edf4;
+}
+.communication-preview__email-frame {
+  display: block;
+  min-height: 44rem;
+  max-width: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 10px 30px rgba(23, 32, 51, 0.16);
+}
+.communication-preview {
+  display: grid;
+  gap: 0.35rem;
+  width: min(100%, 24rem);
+  padding: 0.9rem;
+  color: #172033;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #dce3ec;
+  border-radius: 16px;
+  box-shadow: 0 10px 28px rgba(23, 32, 51, 0.15);
+}
+.communication-preview--sms {
+  align-self: end;
+  margin-top: 4rem;
+  border-radius: 18px 18px 4px 18px;
+  background: #1769e0;
+  color: white;
+}
+.communication-preview p,
+.communication-preview strong,
+.communication-preview small {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.communication-preview__app {
+  font-size: 0.72rem;
+  opacity: 0.72;
+}
+.communication-studio__warnings {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: var(--app-muted);
+}
+.communication-studio__warnings p {
+  margin: 0;
+}
+.communication-studio__valid {
+  color: var(--app-success, #14804a);
+}
+.communication-studio__empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  border: 1px dashed var(--app-border);
+  border-radius: 10px;
+}
+.communication-config-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+}
+.communication-config-grid__message {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.communication-config-card {
+  min-width: 0;
+}
+.communication-advanced {
+  padding: 0.7rem;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--app-panel), var(--app-surface) 62%);
+}
+.communication-advanced > summary {
+  cursor: pointer;
+  font-weight: 800;
+}
+.communication-advanced[open] > summary {
+  margin-bottom: 0.65rem;
+}
+.communication-advanced > .grid-two,
+.communication-advanced > label {
+  margin-top: 0.65rem;
+}
 .organization-management-grid {
   display: grid;
   gap: 0.75rem;
@@ -2951,6 +3162,12 @@ button:disabled {
   .organization-app-list__items {
     max-height: none;
   }
+  .communication-studio__workspace {
+    grid-template-columns: 1fr;
+  }
+  .communication-studio__preview {
+    position: static;
+  }
 }
 @media (max-width: 760px) {
   input,
@@ -3006,6 +3223,33 @@ button:disabled {
   }
   .platform-notifications-subscriptions__table {
     min-width: 0;
+  }
+  .communication-studio {
+    padding: 0.5rem;
+  }
+  .communication-studio__toolbar,
+  .communication-studio__add,
+  .communication-studio__preview-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .communication-studio__toolbar button,
+  .communication-studio__add button,
+  .communication-studio__preview-toolbar label,
+  .communication-studio__preview-toolbar select {
+    width: 100%;
+  }
+  .communication-block__header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .communication-block__header .inline-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .communication-studio__preview-surface {
+    min-height: 22rem;
+    padding: 0.35rem;
   }
 }
 @media (min-width: 720px) {
