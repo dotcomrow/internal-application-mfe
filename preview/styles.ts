@@ -3700,6 +3700,20 @@ button:disabled {
 }
 .record-card textarea {
   min-height: 4.7rem;
+}
+.billing-editor .billing-editor-fields {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.billing-editor .form-card {
+  margin-top: .85rem;
+}
+.billing-editor output {
+  overflow-wrap: anywhere;
 }`,
 
   links: `a.secondary {
