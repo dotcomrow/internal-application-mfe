@@ -2,6 +2,7 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+import { createBillingPagesEditor, type BillingPage, type BillingSettings } from "./billing-pages";
 import {
   notificationTestRequestPreferences,
   type NotificationTestTargetType,
@@ -35,6 +36,7 @@ type ViewId =
   | "system-status"
   | "runtime-status"
   | "billing"
+  | "billing-pages"
   | "auth-gateways"
   | "mfe-management"
   | "organization"
@@ -1203,6 +1205,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "system-status", label: "Systems", summary: "Monitored VM status", icon: "🖥️" },
   { id: "runtime-status", label: "Runtime", summary: "Canary status", icon: "📡" },
   { id: "billing", label: "Billing", summary: "Cloud spend", icon: "$" },
+  { id: "billing-pages", label: "Billing pages", summary: "Application signup offers and Stripe sandbox setup", icon: "$" },
   { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "organization", label: "Organization", summary: "Top-level config", icon: "▦" },
@@ -1337,6 +1340,12 @@ const DEFAULT_PLATFORM_TEMPLATE_REF = "prod";
 const DEFAULT_PLATFORM_PRODUCTION_HOSTNAME_PATTERN = "{app}.{domain}";
 const DEFAULT_PLATFORM_PREVIEW_HOSTNAME_PATTERN = "{app}-preview.{domain}";
 const PLATFORM_DIRECTUS_ACTIONS = {
+  readBillingPages: "gravitee_directus_api_readitemscmsbillingpages",
+  createBillingPage: "gravitee_directus_api_createitemscmsbillingpages",
+  updateBillingPage: "gravitee_directus_api_updatesingleitemscmsbillingpages",
+  readBillingSettings: "gravitee_directus_api_readitemscmsbillingsettings",
+  createBillingSettings: "gravitee_directus_api_createitemscmsbillingsettings",
+  updateBillingSettings: "gravitee_directus_api_updatesingleitemscmsbillingsettings",
   readOrganizations: "gravitee_directus_api_readitemsplatformorganizations",
   createOrganization: "gravitee_directus_api_createitemsplatformorganizations",
   updateOrganization: "gravitee_directus_api_updatesingleitemsplatformorganizations",
@@ -24791,6 +24800,8 @@ function createMfeManagementPage(): HTMLElement {
   }
 }
 
+let billingPagesEditor: HTMLElement | undefined;
+
 function createContent(): HTMLElement {
   let content: HTMLElement;
   switch (state.activeView) {
@@ -24802,6 +24813,39 @@ function createContent(): HTMLElement {
       break;
     case "billing":
       content = createCloudBillingPage();
+      break;
+    case "billing-pages":
+      content = billingPagesEditor ??= createBillingPagesEditor({
+        async readPages() {
+          const data = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBillingPages, {
+            query: { fields: "id,slug,name,status,description,image_id,image_alt,app_url,required_groups,plans", sort: "name", limit: -1 },
+          });
+          return platformDirectusArray(data) as BillingPage[];
+        },
+        async savePage(page, existing) {
+          const { id, slug, ...fields } = page;
+          if (existing) {
+            await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.updateBillingPage, { path: { id }, body: fields });
+          } else {
+            await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.createBillingPage, { body: { id, slug, ...fields } });
+          }
+        },
+        async readSettings() {
+          const data = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBillingSettings, {
+            query: { fields: "id,billing_origin,stripe_portal_configuration_id", limit: 1 },
+          });
+          return platformDirectusArray(data)[0] as BillingSettings | undefined;
+        },
+        async saveSettings(settings, existing) {
+          const { id, ...fields } = settings;
+          if (existing) {
+            await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.updateBillingSettings, { path: { id }, body: fields });
+          } else {
+            await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.createBillingSettings, { body: settings });
+          }
+        },
+        formatError: error => formatPlatformManagementError(error, "Billing configuration is unavailable."),
+      });
       break;
     case "auth-gateways":
       content = createAuthGatewayPage();
@@ -25872,10 +25916,11 @@ function syncSystemStatusPage(currentPage: HTMLElement, nextPage: HTMLElement): 
   return true;
 }
 
-type RenderedPageUpdateKind = "notification" | "system-status" | "replaced";
+type RenderedPageUpdateKind = "notification" | "system-status" | "retained" | "replaced";
 
 function updateRenderedPageContent(content: HTMLElement, nextPage: HTMLElement): RenderedPageUpdateKind {
   const currentPage = content.firstElementChild;
+  if (currentPage === nextPage) return "retained";
   if (
     currentPage instanceof HTMLElement
     && currentPage.classList.contains("system-status-page")
@@ -25921,7 +25966,8 @@ function render(): void {
     appRoot.querySelector(
       ":scope > .app-shell > .page-content > :is(.platform-notifications-page, .system-status-page)",
     ),
-  ) && (state.activeView === "notifications" || state.activeView === "system-status");
+  ) && (state.activeView === "notifications" || state.activeView === "system-status")
+    || (state.activeView === "billing-pages" && billingPagesEditor?.isConnected === true);
   const activeElement = getMfeActiveElement();
   const focusSnapshot = captureMfeFocusSnapshot(activeElement);
   if (
@@ -26045,6 +26091,7 @@ export function mountInternalOperationsMfe(
     throw new Error("Invalid mount host");
   }
   assertRequiredContractCapabilities(contractRuntime);
+  billingPagesEditor = undefined;
   applyPreviewStyles();
   appRoot = host;
   activeContractRuntime = contractRuntime;
