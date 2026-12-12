@@ -1,5 +1,24 @@
 type Status = "draft" | "published" | "archived";
 type Interval = "month" | "year";
+type FulfillmentEvent = "access_started" | "subscription_canceled";
+type FulfillmentAction = "grant_plan_groups" | "queue_notification" | "run_app_handler";
+
+interface FulfillmentRule {
+  event: FulfillmentEvent;
+  action: FulfillmentAction;
+  target?: string;
+}
+
+const fulfillmentEvents: Array<[FulfillmentEvent, string]> = [
+  ["access_started", "Access starts"],
+  ["subscription_canceled", "Cancellation takes effect"],
+];
+const fulfillmentActions: Array<[FulfillmentAction, string]> = [
+  ["grant_plan_groups", "Grant configured Google groups"],
+  ["queue_notification", "Queue a notification"],
+  ["run_app_handler", "Queue an application handler"],
+];
+const fulfillmentKeyPattern = /^[a-z][a-z0-9._-]{0,127}$/;
 
 interface Plan {
   key: string;
@@ -11,7 +30,9 @@ interface Plan {
   interval: Interval;
   trialDays?: number;
   stripePrice: string;
+  providerOffers?: Record<string, string>;
   groups: string[];
+  fulfillmentRules?: FulfillmentRule[];
 }
 
 export interface BillingPage {
@@ -145,7 +166,125 @@ function submit(form: HTMLFormElement, text: string, api: BillingEditorApi, run:
   });
 }
 
-function planFields(container: HTMLElement, plan?: Plan) {
+function fulfillmentFields(parent: HTMLElement, bindingText: () => string[], current?: FulfillmentRule[]) {
+  const panel = element("details");
+  panel.className = "form-card";
+  panel.append(element("summary", "Fulfillment rules"));
+
+  const mode = choice(panel, "Fulfillment", [
+    ["default", "Default group access"],
+    ["configured", "Use configured rules"],
+  ], current ? "configured" : "default");
+  const editor = element("div");
+  const rows = element("div");
+  const preview = element("div");
+  preview.setAttribute("aria-live", "polite");
+
+  const ruleValues = new Map<HTMLFieldSetElement, () => FulfillmentRule>();
+
+  function readRules(groups: string[]): FulfillmentRule[] | undefined {
+    if (mode.value === "default") return undefined;
+    const rules = [...ruleValues.values()].map(value => value());
+    if (!rules.length || rules.length > 24) throw new Error("Configure between 1 and 24 fulfillment rules.");
+    const keys = new Set<string>();
+    for (const rule of rules) {
+      if (rule.action === "grant_plan_groups") {
+        if (rule.event !== "access_started" || !groups.length) {
+          throw new Error("Group grants require configured Google groups and the Access starts event.");
+        }
+      } else if (!fulfillmentKeyPattern.test(rule.target ?? "")) {
+        throw new Error("Enter a notification template or application handler key using lowercase letters, numbers, dots, dashes, or underscores.");
+      }
+      const key = JSON.stringify(rule);
+      if (keys.has(key)) throw new Error("Remove the duplicate fulfillment rule.");
+      keys.add(key);
+    }
+    return rules;
+  }
+
+  function renderPreview() {
+    try {
+      const groups = bindingText();
+      const rules = readRules(groups);
+      const previewGroups = groups.length > 0 && (!rules || rules.some(rule => rule.action === "grant_plan_groups"));
+      const sections = fulfillmentEvents.map(([event, label]) => {
+        const list = element("ul");
+        if (previewGroups && event === "subscription_canceled") {
+          list.append(element("li", "Release group grants from this subscription"));
+        }
+        if (!rules && event === "access_started") {
+          list.append(element("li", groups.length ? `Grant ${groups.join(", ")}` : "No Google groups configured"));
+          list.append(element("li", "Record the default onboarding preview"));
+          list.append(element("li", "Record the default payment receipt preview when payment is confirmed"));
+        }
+        for (const rule of rules ?? []) {
+          if (rule.event !== event) continue;
+          if (rule.action === "grant_plan_groups") list.append(element("li", `Grant ${groups.join(", ")}`));
+          if (rule.action === "queue_notification") list.append(element("li", `Queue notification ${rule.target}`));
+          if (rule.action === "run_app_handler") list.append(element("li", `Queue application handler ${rule.target}`));
+        }
+        if (!list.childNodes.length) list.append(element("li", "No actions"));
+        const block = element("div");
+        block.append(element("h4", label), list);
+        return block;
+      });
+      preview.replaceChildren(...sections);
+    } catch (error) {
+      preview.replaceChildren(element("p", error instanceof Error ? error.message : "Unable to preview the rules."));
+    }
+  }
+
+  function addRule(rule?: FulfillmentRule) {
+    if (rows.childElementCount >= 24) {
+      preview.replaceChildren(element("p", "A plan can have up to 24 fulfillment rules."));
+      return;
+    }
+    const row = element("fieldset");
+    row.className = "form-card";
+    row.append(element("legend", "Fulfillment rule"));
+    const event = choice(row, "When", fulfillmentEvents, rule?.event ?? "access_started");
+    const action = choice(row, "Result", fulfillmentActions, rule?.action ?? "grant_plan_groups");
+    const target = field(row, "Template or handler key", rule?.target);
+    target.maxLength = 128;
+    const syncTarget = () => {
+      const hasTarget = action.value !== "grant_plan_groups";
+      target.disabled = !hasTarget;
+      if (target.parentElement) target.parentElement.hidden = !hasTarget;
+      target.placeholder = action.value === "queue_notification" ? "Template key" : "Handler key";
+    };
+    action.addEventListener("change", syncTarget);
+    row.append(button("Remove rule", () => {
+      ruleValues.delete(row);
+      row.remove();
+      preview.replaceChildren();
+    }));
+    syncTarget();
+    ruleValues.set(row, () => {
+      const selectedEvent = event.value as FulfillmentEvent;
+      const selectedAction = action.value as FulfillmentAction;
+      return selectedAction === "grant_plan_groups" ? { event: selectedEvent, action: selectedAction }
+        : { event: selectedEvent, action: selectedAction, target: target.value.trim() };
+    });
+    rows.append(row);
+    preview.replaceChildren();
+  }
+
+  const useConfigured = () => {
+    editor.hidden = mode.value !== "configured";
+    preview.replaceChildren();
+  };
+  editor.append(rows, button("Add rule", () => addRule()));
+  for (const rule of current ?? []) addRule(rule);
+  mode.addEventListener("change", useConfigured);
+  panel.addEventListener("input", () => preview.replaceChildren());
+  useConfigured();
+  panel.append(editor, element("p", "Preview resolves your unsaved configuration without sending notifications or running handlers."),
+    button("Preview fulfillment", renderPreview), preview);
+  parent.append(panel);
+  return readRules;
+}
+
+function planFields(container: HTMLElement, getAppGroups: () => string[], plan?: Plan) {
   const section = element("fieldset");
   section.className = "form-card";
   section.append(element("legend", "Subscription plan"));
@@ -161,14 +300,16 @@ function planFields(container: HTMLElement, plan?: Plan) {
   trial.step = "1";
   trial.placeholder = "No free trial";
   section.append(element("p", "Stripe collects a card when the customer starts a free trial."));
-  const stripePrice = field(section, "Stripe sandbox Price ID", plan?.stripePrice);
+  const stripePrice = field(section, "Stripe sandbox Price ID", plan?.providerOffers?.stripe ?? plan?.stripePrice);
+  const providerOffers = Object.fromEntries(Object.entries(plan?.providerOffers ?? {}).filter(([key]) => key !== "stripe"));
   const groups = field(section, "Plan Google Group keys", plan?.groups?.join(", "));
+  const readRules = fulfillmentFields(section, () => [...new Set([...getAppGroups(), ...groupKeys(groups.value)])], plan?.fulfillmentRules);
   section.append(button("Remove plan", () => section.remove()));
   container.append(section);
 
   return {
     section,
-    value(publishing: boolean): Plan {
+    value(publishing: boolean, appGroups: string[]): Plan {
       const planKey = key.value.trim();
       const planName = name.value.trim();
       const planCopy = description.value.trim();
@@ -183,11 +324,15 @@ function planFields(container: HTMLElement, plan?: Plan) {
         throw new Error("Enter a valid Stripe sandbox Price ID beginning with price_.");
       }
       if (publishing && (!planCopy || !allowance)) throw new Error("Add a description and allowance to each plan before publishing.");
+      const planGroups = groupKeys(groups.value);
+      const fulfillmentRules = readRules([...new Set([...appGroups, ...planGroups])]);
       return {
         key: planKey, name: planName, description: planCopy, storage: allowance,
         minorAmount: parseUsdCents(amount.value), currency: "usd", interval: interval.value as Interval,
         ...(trialDays === undefined ? {} : { trialDays }),
-        stripePrice: stripeId, groups: groupKeys(groups.value),
+        stripePrice: stripeId, groups: planGroups,
+        ...(Object.keys(providerOffers).length ? { providerOffers } : {}),
+        ...(fulfillmentRules ? { fulfillmentRules } : {}),
       };
     },
   };
@@ -244,8 +389,9 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
     const appUrl = field(form, "Application URL", page?.app_url, "url");
     const groups = field(form, "Google Group keys for all plans", page?.required_groups?.join(", "));
     const planContainer = element("div");
-    const plans = (page?.plans ?? []).map(plan => planFields(planContainer, plan));
-    form.append(planContainer, button("Add plan", () => plans.push(planFields(planContainer))));
+    const getAppGroups = () => groupKeys(groups.value);
+    const plans = (page?.plans ?? []).map(plan => planFields(planContainer, getAppGroups, plan));
+    form.append(planContainer, button("Add plan", () => plans.push(planFields(planContainer, getAppGroups))));
     submit(form, "Save billing page", api, async () => {
       const publishing = status.value === "published";
       const imageId = image.value.trim();
@@ -256,11 +402,12 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
         const target = new URL(destination);
         if (target.protocol !== "https:" || target.username || target.password) throw new Error("Use an HTTPS application URL.");
       }
-      const offers = plans.filter(plan => plan.section.parentNode === planContainer).map(plan => plan.value(publishing));
+      const offers = plans.filter(plan => plan.section.parentNode === planContainer)
+        .map(plan => plan.value(publishing, requiredGroups));
       if (new Set(offers.map(offer => offer.key)).size !== offers.length) throw new Error("Plan keys must be unique.");
       if (publishing && (!settings || !description.value.trim() || !imageId || !alt.value.trim() || !destination ||
-          !offers.length || offers.some(offer => !requiredGroups.length && !offer.groups.length))) {
-        throw new Error("To publish, save the Stripe setup and complete the description, image, application URL, and plan group bindings.");
+          !offers.length || offers.some(offer => !offer.fulfillmentRules && !requiredGroups.length && !offer.groups.length))) {
+        throw new Error("To publish, complete the Stripe setup, page details, and each plan’s group bindings or fulfillment rules.");
       }
       const current = page ?? pages.find(row => row.slug === slug.value.trim());
       if (!page && current) throw new Error("This signup slug already exists. Select that page to edit it.");
