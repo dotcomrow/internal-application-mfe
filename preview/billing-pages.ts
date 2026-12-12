@@ -9,6 +9,7 @@ interface Plan {
   minorAmount: number;
   currency: "usd";
   interval: Interval;
+  trialDays?: number;
   stripePrice: string;
   groups: string[];
 }
@@ -155,6 +156,11 @@ function planFields(container: HTMLElement, plan?: Plan) {
   const amount = field(section, "Price (USD)", plan ? (plan.minorAmount / 100).toFixed(2) : "", "text", true);
   amount.inputMode = "decimal";
   const interval = choice<Interval>(section, "Billing interval", [["month", "Monthly"], ["year", "Yearly"]], plan?.interval ?? "month");
+  const trial = field(section, "Free trial (days)", plan?.trialDays?.toString(), "number");
+  trial.min = "1";
+  trial.step = "1";
+  trial.placeholder = "No free trial";
+  section.append(element("p", "Stripe collects a card when the customer starts a free trial."));
   const stripePrice = field(section, "Stripe sandbox Price ID", plan?.stripePrice);
   const groups = field(section, "Plan Google Group keys", plan?.groups?.join(", "));
   section.append(button("Remove plan", () => section.remove()));
@@ -168,6 +174,10 @@ function planFields(container: HTMLElement, plan?: Plan) {
       const planCopy = description.value.trim();
       const allowance = storage.value.trim();
       const stripeId = stripePrice.value.trim();
+      const trialDays = trial.value ? Number(trial.value) : undefined;
+      if (trialDays !== undefined && (!Number.isSafeInteger(trialDays) || trialDays < 1)) {
+        throw new Error("Enter the free trial length in whole days.");
+      }
       if (!keyPattern.test(planKey) || !planName) throw new Error("Each plan needs a valid key and a name.");
       if ((publishing && !pricePattern.test(stripeId)) || (stripeId && !pricePattern.test(stripeId))) {
         throw new Error("Enter a valid Stripe sandbox Price ID beginning with price_.");
@@ -176,6 +186,7 @@ function planFields(container: HTMLElement, plan?: Plan) {
       return {
         key: planKey, name: planName, description: planCopy, storage: allowance,
         minorAmount: parseUsdCents(amount.value), currency: "usd", interval: interval.value as Interval,
+        ...(trialDays === undefined ? {} : { trialDays }),
         stripePrice: stripeId, groups: groupKeys(groups.value),
       };
     },
