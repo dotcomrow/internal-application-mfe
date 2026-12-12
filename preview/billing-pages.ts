@@ -1,3 +1,9 @@
+export type BillingChannel = "preview" | "prod";
+
+export function billingChannel(releaseChannel: "development" | "preview" | "production"): BillingChannel {
+  return releaseChannel === "production" ? "prod" : "preview";
+}
+
 type Status = "draft" | "published" | "archived";
 type Interval = "month" | "year";
 type FulfillmentEvent = "access_started" | "subscription_canceled";
@@ -7,6 +13,7 @@ interface FulfillmentRule {
   event: FulfillmentEvent;
   action: FulfillmentAction;
   target?: string;
+  inputs?: Record<string, unknown>;
 }
 
 const fulfillmentEvents: Array<[FulfillmentEvent, string]> = [
@@ -40,6 +47,7 @@ export interface BillingPage {
   slug: string;
   name: string;
   status: Status;
+  release_channel: BillingChannel;
   description: string;
   image_id: string | null;
   image_alt: string;
@@ -49,12 +57,13 @@ export interface BillingPage {
 }
 
 export interface BillingSettings {
-  id: "preview";
+  id: BillingChannel;
   billing_origin: string;
   stripe_portal_configuration_id: string;
 }
 
 interface BillingEditorApi {
+  channel: BillingChannel;
   readPages(): Promise<BillingPage[]>;
   savePage(page: BillingPage, existing: boolean): Promise<void>;
   readSettings(): Promise<BillingSettings | undefined>;
@@ -195,7 +204,7 @@ function fulfillmentFields(parent: HTMLElement, bindingText: () => string[], cur
       } else if (!fulfillmentKeyPattern.test(rule.target ?? "")) {
         throw new Error("Enter a notification template or application handler key using lowercase letters, numbers, dots, dashes, or underscores.");
       }
-      const key = JSON.stringify(rule);
+      const key = JSON.stringify([rule.event, rule.action, rule.target]);
       if (keys.has(key)) throw new Error("Remove the duplicate fulfillment rule.");
       keys.add(key);
     }
@@ -220,8 +229,12 @@ function fulfillmentFields(parent: HTMLElement, bindingText: () => string[], cur
         for (const rule of rules ?? []) {
           if (rule.event !== event) continue;
           if (rule.action === "grant_plan_groups") list.append(element("li", `Grant ${groups.join(", ")}`));
-          if (rule.action === "queue_notification") list.append(element("li", `Queue notification ${rule.target}`));
-          if (rule.action === "run_app_handler") list.append(element("li", `Queue application handler ${rule.target}`));
+          if (rule.action !== "grant_plan_groups") {
+            const label = rule.action === "queue_notification" ? "Queue notification" : "Queue application handler";
+            const result = element("li", `${label} ${rule.target}`);
+            if (rule.inputs) result.append(element("pre", JSON.stringify(rule.inputs, null, 2)));
+            list.append(result);
+          }
         }
         if (!list.childNodes.length) list.append(element("li", "No actions"));
         const block = element("div");
@@ -246,10 +259,15 @@ function fulfillmentFields(parent: HTMLElement, bindingText: () => string[], cur
     const action = choice(row, "Result", fulfillmentActions, rule?.action ?? "grant_plan_groups");
     const target = field(row, "Template or handler key", rule?.target);
     target.maxLength = 128;
+    const inputs = textArea(row, "Inputs (optional JSON object)",
+      rule?.inputs ? JSON.stringify(rule.inputs, null, 2) : "");
+    inputs.placeholder = '{"retentionDays": 30}';
     const syncTarget = () => {
       const hasTarget = action.value !== "grant_plan_groups";
       target.disabled = !hasTarget;
+      inputs.disabled = !hasTarget;
       if (target.parentElement) target.parentElement.hidden = !hasTarget;
+      if (inputs.parentElement) inputs.parentElement.hidden = !hasTarget;
       target.placeholder = action.value === "queue_notification" ? "Template key" : "Handler key";
     };
     action.addEventListener("change", syncTarget);
@@ -262,8 +280,17 @@ function fulfillmentFields(parent: HTMLElement, bindingText: () => string[], cur
     ruleValues.set(row, () => {
       const selectedEvent = event.value as FulfillmentEvent;
       const selectedAction = action.value as FulfillmentAction;
-      return selectedAction === "grant_plan_groups" ? { event: selectedEvent, action: selectedAction }
-        : { event: selectedEvent, action: selectedAction, target: target.value.trim() };
+      if (selectedAction === "grant_plan_groups") return { event: selectedEvent, action: selectedAction };
+      const rawInputs = inputs.value.trim();
+      if (!rawInputs) return { event: selectedEvent, action: selectedAction, target: target.value.trim() };
+      let configuredInputs: unknown;
+      try { configuredInputs = JSON.parse(rawInputs); } catch { throw new Error("Enter valid JSON for the action inputs."); }
+      if (!configuredInputs || typeof configuredInputs !== "object" || Array.isArray(configuredInputs) ||
+          new TextEncoder().encode(JSON.stringify(configuredInputs)).byteLength > 4096) {
+        throw new Error("Fulfillment inputs must be a JSON object of at most 4 KB.");
+      }
+      return { event: selectedEvent, action: selectedAction, target: target.value.trim(),
+        inputs: configuredInputs as Record<string, unknown> };
     });
     rows.append(row);
     preview.replaceChildren();
@@ -284,7 +311,7 @@ function fulfillmentFields(parent: HTMLElement, bindingText: () => string[], cur
   return readRules;
 }
 
-function planFields(container: HTMLElement, getAppGroups: () => string[], plan?: Plan) {
+function planFields(container: HTMLElement, getAppGroups: () => string[], channel: BillingChannel, plan?: Plan) {
   const section = element("fieldset");
   section.className = "form-card";
   section.append(element("legend", "Subscription plan"));
@@ -300,7 +327,8 @@ function planFields(container: HTMLElement, getAppGroups: () => string[], plan?:
   trial.step = "1";
   trial.placeholder = "No free trial";
   section.append(element("p", "Stripe collects a card when the customer starts a free trial."));
-  const stripePrice = field(section, "Stripe sandbox Price ID", plan?.providerOffers?.stripe ?? plan?.stripePrice);
+  const stripePrice = field(section, channel === "preview" ? "Stripe sandbox Price ID" : "Stripe live Price ID",
+    plan?.providerOffers?.stripe ?? plan?.stripePrice);
   const providerOffers = Object.fromEntries(Object.entries(plan?.providerOffers ?? {}).filter(([key]) => key !== "stripe"));
   const groups = field(section, "Plan Google Group keys", plan?.groups?.join(", "));
   const readRules = fulfillmentFields(section, () => [...new Set([...getAppGroups(), ...groupKeys(groups.value)])], plan?.fulfillmentRules);
@@ -321,7 +349,7 @@ function planFields(container: HTMLElement, getAppGroups: () => string[], plan?:
       }
       if (!keyPattern.test(planKey) || !planName) throw new Error("Each plan needs a valid key and a name.");
       if ((publishing && !pricePattern.test(stripeId)) || (stripeId && !pricePattern.test(stripeId))) {
-        throw new Error("Enter a valid Stripe sandbox Price ID beginning with price_.");
+        throw new Error("Enter a valid Stripe Price ID beginning with price_.");
       }
       if (publishing && (!planCopy || !allowance)) throw new Error("Add a description and allowance to each plan before publishing.");
       const planGroups = groupKeys(groups.value);
@@ -341,10 +369,12 @@ function planFields(container: HTMLElement, getAppGroups: () => string[], plan?:
 export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
   const section = element("section");
   section.className = "section-card billing-editor";
-  section.append(element("h2", "Billing pages"), element("p", "Configure application signup offers for the billing preview."));
+  const channelLabel = api.channel === "preview" ? "preview" : "production";
+  const stripeMode = api.channel === "preview" ? "sandbox" : "live mode";
+  section.append(element("h2", "Billing pages"), element("p", `Manage ${channelLabel} signup offers and settings.`));
   const settingsPanel = element("details");
   settingsPanel.className = "form-card";
-  settingsPanel.append(element("summary", "Stripe sandbox setup"));
+  settingsPanel.append(element("summary", `Stripe ${stripeMode} setup`));
   const settingsEditor = element("div");
   settingsPanel.append(settingsEditor);
   const pagesPanel = element("div");
@@ -382,7 +412,7 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
     link.append(url);
     form.append(link);
     const name = field(form, "Application name", page?.name, "text", true);
-    const status = choice<Status>(form, "Page status", [["draft", "Draft"], ["published", "Published to preview"], ["archived", "Archived"]], page?.status ?? "draft");
+    const status = choice<Status>(form, "Page status", [["draft", "Draft"], ["published", `Published to ${channelLabel}`], ["archived", "Archived"]], page?.status ?? "draft");
     const description = textArea(form, "Signup page description", page?.description ?? "");
     const image = field(form, "Directus image file ID", page?.image_id ?? "");
     const alt = field(form, "Image alternative text", page?.image_alt);
@@ -390,8 +420,8 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
     const groups = field(form, "Google Group keys for all plans", page?.required_groups?.join(", "));
     const planContainer = element("div");
     const getAppGroups = () => groupKeys(groups.value);
-    const plans = (page?.plans ?? []).map(plan => planFields(planContainer, getAppGroups, plan));
-    form.append(planContainer, button("Add plan", () => plans.push(planFields(planContainer, getAppGroups))));
+    const plans = (page?.plans ?? []).map(plan => planFields(planContainer, getAppGroups, api.channel, plan));
+    form.append(planContainer, button("Add plan", () => plans.push(planFields(planContainer, getAppGroups, api.channel))));
     submit(form, "Save billing page", api, async () => {
       const publishing = status.value === "published";
       const imageId = image.value.trim();
@@ -413,7 +443,7 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
       if (!page && current) throw new Error("This signup slug already exists. Select that page to edit it.");
       const next = {
         id: current?.id ?? crypto.randomUUID(), slug: slug.value.trim(), name: name.value.trim(),
-        status: status.value as Status, description: description.value.trim(), image_id: imageId || null,
+        status: status.value as Status, release_channel: api.channel, description: description.value.trim(), image_id: imageId || null,
         image_alt: alt.value.trim(), app_url: destination, required_groups: requiredGroups, plans: offers,
       };
       if (!keyPattern.test(next.slug) || !next.name) throw new Error("Enter a signup slug and application name.");
@@ -435,7 +465,7 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
   selection.addEventListener("change", () => showPage(pages.find(page => page.id === selection.value)));
   function openSettings() {
     const form = element("form");
-    const origin = field(form, "Billing preview origin", settings?.billing_origin, "url", true);
+    const origin = field(form, `Billing ${channelLabel} origin`, settings?.billing_origin, "url", true);
     const portal = field(form, "Stripe Customer Portal configuration ID", settings?.stripe_portal_configuration_id, "text", true);
     const webhook = element("output");
     const updateWebhook = () => {
@@ -449,13 +479,13 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
     const events = element("ul");
     for (const event of webhookEvents) events.append(element("li", event));
     form.append(endpoint, element("h3", "Subscribe to these Stripe events"), events,
-      element("p", "Enable end-of-period cancellation and invoice history in the Stripe sandbox portal. Add each plan’s test Price ID above."),
+      element("p", `Enable end-of-period cancellation and invoice history in the Stripe ${stripeMode} portal. Add each plan’s Price ID above.`),
       element("p", "Store STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the billing service’s secret store."));
     submit(form, "Save Stripe setup", api, async () => {
       const id = portal.value.trim();
       if (!/^bpc_[A-Za-z0-9]+$/.test(id)) throw new Error("Enter a Stripe portal configuration ID beginning with bpc_.");
       const saved: BillingSettings = {
-        id: "preview", billing_origin: normalizeBillingOrigin(origin.value), stripe_portal_configuration_id: id,
+        id: api.channel, billing_origin: normalizeBillingOrigin(origin.value), stripe_portal_configuration_id: id,
       };
       await api.saveSettings(saved, Boolean(settings));
       settings = saved;
@@ -469,7 +499,7 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
   settingsEditor.textContent = "Loading Stripe setup…";
   function loadPages() {
     void api.readPages().then(records => {
-      pages = records;
+      pages = records.filter(record => record.release_channel === api.channel);
       selection.disabled = false;
       updateSelection("");
       showPage();
@@ -478,7 +508,7 @@ export function createBillingPagesEditor(api: BillingEditorApi): HTMLElement {
   }
   function loadSettings() {
     void api.readSettings().then(record => {
-      settings = record;
+      settings = record?.id === api.channel ? record : undefined;
       openSettings();
       section.dispatchEvent(new Event("billing-settings-saved"));
     }).catch(error => settingsEditor.replaceChildren(element("p", api.formatError(error)), button("Retry", loadSettings)));
