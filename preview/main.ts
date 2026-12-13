@@ -2,7 +2,7 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
-import { createBillingPagesEditor, type BillingPage, type BillingSettings } from "./billing-pages";
+import { billingChannel, createBillingPagesEditor, type BillingPage, type BillingSettings } from "./billing-pages";
 import {
   notificationTestRequestPreferences,
   type NotificationTestTargetType,
@@ -24814,30 +24814,37 @@ function createContent(): HTMLElement {
     case "billing":
       content = createCloudBillingPage();
       break;
-    case "billing-pages":
+    case "billing-pages": {
+      const channel = billingChannel(requireContractRuntime().app.releaseChannel);
       content = billingPagesEditor ??= createBillingPagesEditor({
+        channel,
         async readPages() {
           const data = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBillingPages, {
-            query: { fields: "id,slug,name,status,description,image_id,image_alt,app_url,required_groups,plans", sort: "name", limit: -1 },
+            query: {
+              fields: "id,slug,name,status,description,image_id,image_alt,app_url,required_groups,plans,release_channel",
+              "filter[release_channel][_eq]": channel, sort: "name", limit: -1,
+            },
           });
           return platformDirectusArray(data) as BillingPage[];
         },
         async savePage(page, existing) {
-          const { id, slug, ...fields } = page;
+          const { id, slug, release_channel, ...fields } = page;
+          if (release_channel !== channel) throw new Error("The offer belongs to a different billing channel.");
           if (existing) {
             await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.updateBillingPage, { path: { id }, body: fields });
           } else {
-            await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.createBillingPage, { body: { id, slug, ...fields } });
+            await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.createBillingPage, { body: { id, slug, release_channel, ...fields } });
           }
         },
         async readSettings() {
           const data = await requestPlatformAction<PlatformDirectusListResponse>(PLATFORM_DIRECTUS_ACTIONS.readBillingSettings, {
-            query: { fields: "id,billing_origin,stripe_portal_configuration_id", limit: 1 },
+            query: { fields: "id,billing_origin,stripe_portal_configuration_id", "filter[id][_eq]": channel, limit: 1 },
           });
           return platformDirectusArray(data)[0] as BillingSettings | undefined;
         },
         async saveSettings(settings, existing) {
           const { id, ...fields } = settings;
+          if (id !== channel) throw new Error("The settings belong to a different billing channel.");
           if (existing) {
             await requestPlatformAction(PLATFORM_DIRECTUS_ACTIONS.updateBillingSettings, { path: { id }, body: fields });
           } else {
@@ -24847,6 +24854,7 @@ function createContent(): HTMLElement {
         formatError: error => formatPlatformManagementError(error, "Billing configuration is unavailable."),
       });
       break;
+    }
     case "auth-gateways":
       content = createAuthGatewayPage();
       break;
