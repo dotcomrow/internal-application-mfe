@@ -12920,6 +12920,16 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
       last_error: "",
     });
 
+    const existingTerraformApp = Boolean(existing?.id && existing.deployment_status !== "not_deployed" &&
+      existing.deployment_status !== "destroyed" && payload.deployment_strategy === "terraform_cloud");
+    const hostnameChanged = existingTerraformApp && (existing?.production_hostname !== productionHostname ||
+      existing?.preview_hostname !== previewHostname);
+    const authSlugChanged = existingTerraformApp && (existing?.app_auth_slug_production !== payload.app_auth_slug_production ||
+      existing?.app_auth_slug_preview !== payload.app_auth_slug_preview);
+    if (!deployAfterSave && (hostnameChanged || authSlugChanged)) {
+      throw new Error("Use Save and update app to change hostnames or auth slugs for a deployed app.");
+    }
+
     let savedApp: PlatformApp;
     let operationType: PlatformOperationType;
     if (existing?.id) {
@@ -12944,13 +12954,14 @@ async function upsertPlatformAppFromForm(form: HTMLFormElement, deployAfterSave 
       setToast(`Created app ${appKey}; registering authentication routes...`, "success");
     }
 
-    await ensurePlatformAppAuthGatewayRegistrations(savedApp);
+    if (!existingTerraformApp) {
+      await ensurePlatformAppAuthGatewayRegistrations(savedApp);
+    }
 
     if (deployAfterSave) {
-      setToast(`Authentication routes registered for ${appKey}; queueing deployment...`, "success");
       await queuePlatformAppOperation(savedApp, operationType);
     } else {
-      setToast(`Saved app ${appKey} and registered its authentication routes.`, "success");
+      setToast(`Saved app ${appKey}.`, "success");
       await loadPlatformManagement(true);
     }
   } catch (error) {
