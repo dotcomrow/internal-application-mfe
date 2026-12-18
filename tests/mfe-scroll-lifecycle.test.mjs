@@ -113,16 +113,19 @@ test("system status same-view updates preserve unchanged render regions", () => 
   assert.match(updateSource, /return "system-status"/);
 });
 
-test("browser subscription preferences refresh from shell events instead of a timer", () => {
-  assert.doesNotMatch(mainSource, /PREFERENCE_BROWSER_SUBSCRIPTIONS_REFRESH_INTERVAL_MS/);
-  assert.doesNotMatch(mainSource, /ensurePreferenceBrowserSubscriptionsRefresh/);
-  const bridgeSource = sourceSection(
+test("Preferences leaves device management with the account profile", () => {
+  const page = sourceSection(mainSource, "function createPreferencesPage", "\nfunction ");
+  assert.match(page, /Manage your browser notification devices in your account profile/);
+  assert.doesNotMatch(page, /Make favorite|Browser push devices|browseBrowserSubscriptions/);
+  assert.doesNotMatch(mainSource, /setbrowsersubscriptionrouting|setpreferredbrowsersubscription/);
+
+  const deployment = sourceSection(
     mainSource,
-    "function installContractExperienceBridge",
-    "function uninstallContractExperienceBridge",
+    "async function queuePlatformAppOperation",
+    "const receipt = await submitPlatformContractOperation",
   );
-  assert.match(bridgeSource, /runtime\.services\.notifications\.subscribe/);
-  assert.match(bridgeSource, /loadPreferenceBrowserSubscriptions\(true, true\)/);
+  assert.match(deployment, /await readAccountNotificationDeviceTarget\(notificationContext\.user\.email\)/);
+  assert.match(deployment, /browser_push_device_target = savedTarget/);
 });
 
 test("platform app reloads request data through the shell-owned WebSocket", () => {
@@ -300,7 +303,7 @@ test("preferences save automatically and refresh their rendered summary", () => 
   );
   assert.match(saveSource, /options:\s*\{ automatic\?: boolean \}/);
   assert.match(saveSource, /Preferences saved automatically\./);
-  assert.match(saveSource, /routingOutcome\.status === "skipped"[\s\S]*?render\(\);/);
+  assert.match(saveSource, /await persistUserPreferences\(\);[\s\S]*?render\(\);/);
 
   const pageSource = sourceSection(
     mainSource,

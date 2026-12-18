@@ -15,3 +15,22 @@ export function notificationTestRequestPreferences<T extends object>(
   }
   return { ...preferences };
 }
+
+export type ResolvedNotificationDeviceTarget = "current_device" | "favorite_device" | "all_devices";
+
+export function isResolvedNotificationDeviceTarget(value: unknown): value is ResolvedNotificationDeviceTarget {
+  return value === "current_device" || value === "favorite_device" || value === "all_devices";
+}
+
+export function savedBrowserPushDeviceTarget(
+  subscriptions: ReadonlyArray<{ user_email: string; browser_push_device_target: unknown }>,
+  accountEmail: string,
+): ResolvedNotificationDeviceTarget | undefined {
+  for (const subscription of subscriptions) {
+    const target = subscription.browser_push_device_target;
+    if (subscription.user_email.trim().toLowerCase() === accountEmail && isResolvedNotificationDeviceTarget(target)) {
+      return target;
+    }
+  }
+  return undefined;
+}

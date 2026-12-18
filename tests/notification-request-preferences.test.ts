@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { notificationTestRequestPreferences } from "../src/ui/notification-request-preferences";
+import { notificationTestRequestPreferences, savedBrowserPushDeviceTarget } from "../src/ui/notification-request-preferences";
 
 const senderPreferences = {
   primary_provider_key: "web-push:browser_push",
@@ -29,4 +29,16 @@ test("building request preferences does not mutate the sender preferences", () =
   notificationTestRequestPreferences(senderPreferences, "browser_subscription");
 
   assert.deepEqual(senderPreferences, original);
+});
+
+test("uses the newest explicit routing choice from the matching account", () => {
+  const records = [
+    { user_email: "other-fixture@example.invalid", browser_push_device_target: "current_device" },
+    { user_email: "fixture@example.invalid", browser_push_device_target: "" },
+    { user_email: "Fixture@example.invalid", browser_push_device_target: "all_devices" },
+    { user_email: "fixture@example.invalid", browser_push_device_target: "favorite_device" },
+  ];
+  assert.equal(savedBrowserPushDeviceTarget(records, "fixture@example.invalid"), "all_devices");
+  assert.equal(savedBrowserPushDeviceTarget(records.slice(3), "fixture@example.invalid"), "favorite_device");
+  assert.equal(savedBrowserPushDeviceTarget(records, "unknown@example.invalid"), undefined);
 });
