@@ -366,7 +366,7 @@ export const createModule: ModuleFactory = (ctx: ModuleContext): ModuleRuntime =
     unmount() {
       unmountInternal();
       if (mountRoot) {
-        mountRoot.innerHTML = "";
+        mountRoot.replaceChildren();
       }
     },
     suspend() {
