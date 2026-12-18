@@ -2,16 +2,17 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+import { setEmailPreview } from "./email-preview";
 import { billingChannel, createBillingPagesEditor, type BillingPage, type BillingSettings } from "./billing-pages";
 import {
   notificationTestRequestPreferences,
   type NotificationTestTargetType,
 } from "./notification-request-preferences";
-import { createScopedPreferences } from "../src/scoped-preferences";
+import { createScopedPreferences } from "../scoped-preferences";
 import {
   loadPreferencesUntilAvailable,
   persistPreferencesIndependently,
-} from "../src/decoupled-preferences";
+} from "../decoupled-preferences";
 import type {
   AuthSnapshot,
   ContractErrorCode,
@@ -3016,13 +3017,13 @@ function setPreferenceLoadingGate(failedAttempts: number): void {
     gate.setAttribute("role", "status");
     gate.setAttribute("aria-live", "polite");
     gate.setAttribute("aria-atomic", "true");
-    gate.innerHTML = `
-      <div class="preferences-loading-gate__card">
-        <span class="preferences-loading-gate__spinner" aria-hidden="true"></span>
-        <h1>Loading your preferences</h1>
-        <p data-preferences-loading-message></p>
-      </div>
-    `;
+    gate.append(
+      dom("div", { class: "preferences-loading-gate__card" },
+        dom("span", { class: "preferences-loading-gate__spinner", "aria-hidden": "true" }),
+        dom("h1", {}, "Loading your preferences"),
+        dom("p", { "data-preferences-loading-message": "" }),
+      ),
+    );
     appRoot.append(gate);
   }
 
@@ -8723,12 +8724,18 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-function escapeHtml(value: unknown): string {
-  return asString(value)
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+function dom<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number | boolean> = {},
+  ...children: Array<Node | string>
+): HTMLElementTagNameMap[K] {
+  return createElement(tag, (element) => {
+    for (const [name, value] of Object.entries(attributes)) {
+      if (value === false) continue;
+      element.setAttribute(name, value === true ? "" : String(value));
+    }
+    element.append(...children);
+  });
 }
 
 function saveState(): void {
@@ -14694,46 +14701,71 @@ function handleCloudBillingConfigSubmit(form: HTMLFormElement): void {
 function createCloudBillingConfigForm(): HTMLElement {
   return createElement("form", (form) => {
     form.className = "form-card billing-page__config";
-    form.innerHTML = `
-      <div class="section-title-wrap">
-        <h3>Billing Source</h3>
-        <p class="section-muted">Hasura action and service IDs used by this view.</p>
-      </div>
-      <div class="grid-two">
-        <label>
-          <span>GraphQL endpoint</span>
-          <input name="billingGraphqlEndpoint" type="text" value="${escapeHtml(cloudBillingConfig.graphqlEndpoint)}" placeholder="/graphql" />
-        </label>
-        <label>
-          <span>Hasura action</span>
-          <input name="billingHasuraActionName" type="text" value="${escapeHtml(cloudBillingConfig.hasuraActionName)}" placeholder="auto" />
-        </label>
-        <label>
-          <span>Action candidates</span>
-          <input name="billingHasuraActionCandidates" type="text" value="${escapeHtml(cloudBillingConfig.hasuraActionCandidates.join(","))}" />
-        </label>
-        <label>
-          <span>Currency</span>
-          <input name="billingCurrency" type="text" value="${escapeHtml(cloudBillingConfig.currency)}" maxlength="3" />
-        </label>
-        <label>
-          <span>Lookback days</span>
-          <input name="billingLookbackDays" type="number" min="1" max="366" value="${cloudBillingConfig.lookbackDays}" />
-        </label>
-        <label>
-          <span>Timeout ms</span>
-          <input name="billingRequestTimeoutMs" type="number" min="1000" max="120000" value="${cloudBillingConfig.requestTimeoutMs}" />
-        </label>
-        <label>
-          <span>Tracked service IDs</span>
-          <input name="billingServices" type="text" value="${escapeHtml(cloudBillingConfig.services.join(","))}" placeholder="all services" />
-        </label>
-      </div>
-      <div class="inline-actions form-actions">
-        <button type="submit">Save</button>
-        <button class="secondary" type="button" data-refresh-billing>Refresh</button>
-      </div>
-    `;
+    form.append(
+      dom("div", { class: "section-title-wrap" },
+        dom("h3", {}, "Billing Source"),
+        dom("p", { class: "section-muted" }, "Hasura action and service IDs used by this view."),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          dom("span", {}, "GraphQL endpoint"),
+          dom("input", {
+            name: "billingGraphqlEndpoint",
+            type: "text",
+            value: cloudBillingConfig.graphqlEndpoint,
+            placeholder: "/graphql",
+          }),
+        ),
+        dom("label", {},
+          dom("span", {}, "Hasura action"),
+          dom("input", {
+            name: "billingHasuraActionName",
+            type: "text",
+            value: cloudBillingConfig.hasuraActionName,
+            placeholder: "auto",
+          }),
+        ),
+        dom("label", {},
+          dom("span", {}, "Action candidates"),
+          dom("input", {
+            name: "billingHasuraActionCandidates",
+            type: "text",
+            value: cloudBillingConfig.hasuraActionCandidates.join(","),
+          }),
+        ),
+        dom("label", {},
+          dom("span", {}, "Currency"),
+          dom("input", { name: "billingCurrency", type: "text", value: cloudBillingConfig.currency, maxlength: "3" }),
+        ),
+        dom("label", {},
+          dom("span", {}, "Lookback days"),
+          dom("input", { name: "billingLookbackDays", type: "number", min: "1", max: "366", value: cloudBillingConfig.lookbackDays }),
+        ),
+        dom("label", {},
+          dom("span", {}, "Timeout ms"),
+          dom("input", {
+            name: "billingRequestTimeoutMs",
+            type: "number",
+            min: "1000",
+            max: "120000",
+            value: cloudBillingConfig.requestTimeoutMs,
+          }),
+        ),
+        dom("label", {},
+          dom("span", {}, "Tracked service IDs"),
+          dom("input", {
+            name: "billingServices",
+            type: "text",
+            value: cloudBillingConfig.services.join(","),
+            placeholder: "all services",
+          }),
+        ),
+      ),
+      dom("div", { class: "inline-actions form-actions" },
+        dom("button", { type: "submit" }, "Save"),
+        dom("button", { class: "secondary", type: "button", "data-refresh-billing": "" }, "Refresh"),
+      ),
+    );
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       handleCloudBillingConfigSubmit(form);
@@ -14859,17 +14891,17 @@ function createCloudBillingServicesTable(summary: CloudBillingSummary): HTMLElem
           tableElement.className = "billing-page__table";
           tableElement.append(
             createElement("thead", (thead) => {
-              thead.innerHTML = `
-                <tr>
-                  <th>Service</th>
-                  <th>Provider</th>
-                  <th>MTD</th>
-                  <th>Forecast</th>
-                  <th>Budget</th>
-                  <th>Trend</th>
-                  <th>Status</th>
-                </tr>
-              `;
+              thead.append(
+                dom("tr", {},
+                  dom("th", {}, "Service"),
+                  dom("th", {}, "Provider"),
+                  dom("th", {}, "MTD"),
+                  dom("th", {}, "Forecast"),
+                  dom("th", {}, "Budget"),
+                  dom("th", {}, "Trend"),
+                  dom("th", {}, "Status"),
+                ),
+              );
             }),
             createElement("tbody", (tbody) => {
               for (const service of summary.services) {
@@ -16648,158 +16680,172 @@ function createPlatformNotificationSubscriptionBrowserPanel(): HTMLElement {
       }),
       createElement("form", (form) => {
         form.className = "platform-notifications-subscriptions__form";
-        form.innerHTML = `
-          <input name="notification_app_id" type="hidden" />
-          <input name="notification_organization_id" type="hidden" />
-          <div class="platform-notifications-subscriptions__filters">
-            <fieldset class="platform-notifications-subscriptions__filter-group platform-notifications-subscriptions__filter-group--primary">
-              <legend>Value</legend>
-              <div class="platform-notifications-subscriptions__filter-grid">
-                <label>
-                  Search by
-                  <select name="subscription_browse_field">
-                    <option value="all">Any field</option>
-                    <option value="id">Subscription ID</option>
-                    <option value="browser_installation_id">Browser installation ID</option>
-                    <option value="user_id">User ID</option>
-                    <option value="email">Email</option>
-                    <option value="display_name">Display name</option>
-                    <option value="source">Source</option>
-                  </select>
-                </label>
-                <label data-subscription-search-query>
-                  Search
-                  <input name="subscription_browse_query" type="search" autocomplete="off" placeholder="Type a value" />
-                </label>
-                <label data-subscription-name-prefix>
-                  Name starts with
-                  <input name="subscription_browse_name_prefix" type="text" maxlength="32" autocomplete="off" placeholder="A" />
-                </label>
-              </div>
-            </fieldset>
-            <details class="platform-notifications-subscriptions__advanced" data-platform-details-key="notifications-subscription-advanced"${advancedFilterActive ? " open" : ""}>
-              <summary>Advanced filters</summary>
-              <div class="platform-notifications-subscriptions__advanced-body">
-            <fieldset class="platform-notifications-subscriptions__filter-group">
-              <legend>State</legend>
-              <div class="platform-notifications-subscriptions__filter-grid">
-                <label>
-                  Status
-                  <select name="subscription_browse_status">
-                    <option value="">All statuses</option>
-                    <option value="active">Active</option>
-                    <option value="disabled">Disabled</option>
-                    <option value="missing_subscription">Missing subscription</option>
-                    <option value="expired">Expired</option>
-                    <option value="superseded">Superseded</option>
-                    <option value="stale">Stale</option>
-                    <option value="error">Error</option>
-                  </select>
-                </label>
-                <label>
-                  Permission
-                  <select name="subscription_browse_permission">
-                    <option value="">All permissions</option>
-                    <option value="granted">Granted</option>
-                    <option value="default">Ask/default</option>
-                    <option value="denied">Denied</option>
-                    <option value="unsupported">Unsupported</option>
-                  </select>
-                </label>
-                <label>
-                  Persistent link
-                  <select name="subscription_browse_persistent">
-                    <option value="any">Any</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </select>
-                </label>
-                <label>
-                  Endpoint
-                  <select name="subscription_browse_has_endpoint">
-                    <option value="any">Any</option>
-                    <option value="yes">Has endpoint</option>
-                    <option value="no">Missing endpoint</option>
-                  </select>
-                </label>
-              </div>
-            </fieldset>
-            <fieldset class="platform-notifications-subscriptions__filter-group">
-              <legend>Date</legend>
-              <div class="platform-notifications-subscriptions__filter-grid">
-                <label>
-                  Date field
-                  <select name="subscription_browse_date_field">
-                    <option value="last_seen_at">Last seen</option>
-                    <option value="date_created">Created</option>
-                    <option value="date_updated">Updated</option>
-                    <option value="expiration_time">Expiration</option>
-                  </select>
-                </label>
-                <label>
-                  Range
-                  <select name="subscription_browse_date_preset">
-                    <option value="all">All time</option>
-                    <option value="last_hour">Last hour</option>
-                    <option value="last_24_hours">Last 24 hours</option>
-                    <option value="today">Today</option>
-                    <option value="this_week">This week</option>
-                    <option value="last_7_days">Last 7 days</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                </label>
-                <label data-subscription-custom-date>
-                  From
-                  <input name="subscription_browse_date_start" type="datetime-local" />
-                </label>
-                <label data-subscription-custom-date>
-                  To
-                  <input name="subscription_browse_date_end" type="datetime-local" />
-                </label>
-                <label>
-                  Bucket
-                  <select name="subscription_browse_bucket">
-                    <option value="hour">Hour</option>
-                    <option value="day">Day</option>
-                    <option value="week">Week</option>
-                  </select>
-                </label>
-              </div>
-            </fieldset>
-            <fieldset class="platform-notifications-subscriptions__filter-group">
-              <legend>Results</legend>
-              <div class="platform-notifications-subscriptions__filter-grid platform-notifications-subscriptions__filter-grid--compact">
-                <label>
-                  Page size
-                  <select name="subscription_browse_limit">
-                    <option value="25">25</option>
-                    <option value="50">50</option>
-                    <option value="100">100</option>
-                    <option value="250">250</option>
-                  </select>
-                </label>
-                <label>
-                  Stats sample
-                  <select name="subscription_browse_scan_limit">
-                    <option value="250">250</option>
-                    <option value="500">500</option>
-                    <option value="1000">1,000</option>
-                    <option value="2500">2,500</option>
-                    <option value="5000">5,000</option>
-                  </select>
-                </label>
-              </div>
-            </fieldset>
-              </div>
-            </details>
-          </div>
-          <div class="inline-actions form-actions platform-notifications-subscriptions__actions">
-            <button type="submit" data-subscription-browse-load>Load</button>
-            <button type="button" class="secondary" data-subscription-browse-prev>Previous</button>
-            <button type="button" class="secondary" data-subscription-browse-next>Next</button>
-            <button type="button" class="secondary" data-subscription-browse-reset>Reset filters</button>
-          </div>
-        `;
+        form.append(
+          dom("input", { name: "notification_app_id", type: "hidden" }),
+          dom("input", { name: "notification_organization_id", type: "hidden" }),
+          dom("div", { class: "platform-notifications-subscriptions__filters" },
+            dom("fieldset", {
+              class: "platform-notifications-subscriptions__filter-group platform-notifications-subscriptions__filter-group--primary",
+            },
+              dom("legend", {}, "Value"),
+              dom("div", { class: "platform-notifications-subscriptions__filter-grid" },
+                dom("label", {},
+                  "Search by",
+                  dom("select", { name: "subscription_browse_field" },
+                    dom("option", { value: "all" }, "Any field"),
+                    dom("option", { value: "id" }, "Subscription ID"),
+                    dom("option", { value: "browser_installation_id" }, "Browser installation ID"),
+                    dom("option", { value: "user_id" }, "User ID"),
+                    dom("option", { value: "email" }, "Email"),
+                    dom("option", { value: "display_name" }, "Display name"),
+                    dom("option", { value: "source" }, "Source"),
+                  ),
+                ),
+                dom("label", { "data-subscription-search-query": "" },
+                  "Search",
+                  dom("input", { name: "subscription_browse_query", type: "search", autocomplete: "off", placeholder: "Type a value" }),
+                ),
+                dom("label", { "data-subscription-name-prefix": "" },
+                  "Name starts with",
+                  dom("input", {
+                    name: "subscription_browse_name_prefix",
+                    type: "text",
+                    maxlength: "32",
+                    autocomplete: "off",
+                    placeholder: "A",
+                  }),
+                ),
+              ),
+            ),
+            dom("details", {
+              class: "platform-notifications-subscriptions__advanced",
+              "data-platform-details-key": "notifications-subscription-advanced",
+              open: advancedFilterActive,
+            },
+              dom("summary", {}, "Advanced filters"),
+              dom("div", { class: "platform-notifications-subscriptions__advanced-body" },
+                dom("fieldset", { class: "platform-notifications-subscriptions__filter-group" },
+                  dom("legend", {}, "State"),
+                  dom("div", { class: "platform-notifications-subscriptions__filter-grid" },
+                    dom("label", {},
+                      "Status",
+                      dom("select", { name: "subscription_browse_status" },
+                        dom("option", { value: "" }, "All statuses"),
+                        dom("option", { value: "active" }, "Active"),
+                        dom("option", { value: "disabled" }, "Disabled"),
+                        dom("option", { value: "missing_subscription" }, "Missing subscription"),
+                        dom("option", { value: "expired" }, "Expired"),
+                        dom("option", { value: "superseded" }, "Superseded"),
+                        dom("option", { value: "stale" }, "Stale"),
+                        dom("option", { value: "error" }, "Error"),
+                      ),
+                    ),
+                    dom("label", {},
+                      "Permission",
+                      dom("select", { name: "subscription_browse_permission" },
+                        dom("option", { value: "" }, "All permissions"),
+                        dom("option", { value: "granted" }, "Granted"),
+                        dom("option", { value: "default" }, "Ask/default"),
+                        dom("option", { value: "denied" }, "Denied"),
+                        dom("option", { value: "unsupported" }, "Unsupported"),
+                      ),
+                    ),
+                    dom("label", {},
+                      "Persistent link",
+                      dom("select", { name: "subscription_browse_persistent" },
+                        dom("option", { value: "any" }, "Any"),
+                        dom("option", { value: "yes" }, "Yes"),
+                        dom("option", { value: "no" }, "No"),
+                      ),
+                    ),
+                    dom("label", {},
+                      "Endpoint",
+                      dom("select", { name: "subscription_browse_has_endpoint" },
+                        dom("option", { value: "any" }, "Any"),
+                        dom("option", { value: "yes" }, "Has endpoint"),
+                        dom("option", { value: "no" }, "Missing endpoint"),
+                      ),
+                    ),
+                  ),
+                ),
+                dom("fieldset", { class: "platform-notifications-subscriptions__filter-group" },
+                  dom("legend", {}, "Date"),
+                  dom("div", { class: "platform-notifications-subscriptions__filter-grid" },
+                    dom("label", {},
+                      "Date field",
+                      dom("select", { name: "subscription_browse_date_field" },
+                        dom("option", { value: "last_seen_at" }, "Last seen"),
+                        dom("option", { value: "date_created" }, "Created"),
+                        dom("option", { value: "date_updated" }, "Updated"),
+                        dom("option", { value: "expiration_time" }, "Expiration"),
+                      ),
+                    ),
+                    dom("label", {},
+                      "Range",
+                      dom("select", { name: "subscription_browse_date_preset" },
+                        dom("option", { value: "all" }, "All time"),
+                        dom("option", { value: "last_hour" }, "Last hour"),
+                        dom("option", { value: "last_24_hours" }, "Last 24 hours"),
+                        dom("option", { value: "today" }, "Today"),
+                        dom("option", { value: "this_week" }, "This week"),
+                        dom("option", { value: "last_7_days" }, "Last 7 days"),
+                        dom("option", { value: "custom" }, "Custom"),
+                      ),
+                    ),
+                    dom("label", { "data-subscription-custom-date": "" },
+                      "From",
+                      dom("input", { name: "subscription_browse_date_start", type: "datetime-local" }),
+                    ),
+                    dom("label", { "data-subscription-custom-date": "" },
+                      "To",
+                      dom("input", { name: "subscription_browse_date_end", type: "datetime-local" }),
+                    ),
+                    dom("label", {},
+                      "Bucket",
+                      dom("select", { name: "subscription_browse_bucket" },
+                        dom("option", { value: "hour" }, "Hour"),
+                        dom("option", { value: "day" }, "Day"),
+                        dom("option", { value: "week" }, "Week"),
+                      ),
+                    ),
+                  ),
+                ),
+                dom("fieldset", { class: "platform-notifications-subscriptions__filter-group" },
+                  dom("legend", {}, "Results"),
+                  dom("div", {
+                    class: "platform-notifications-subscriptions__filter-grid platform-notifications-subscriptions__filter-grid--compact",
+                  },
+                    dom("label", {},
+                      "Page size",
+                      dom("select", { name: "subscription_browse_limit" },
+                        dom("option", { value: "25" }, "25"),
+                        dom("option", { value: "50" }, "50"),
+                        dom("option", { value: "100" }, "100"),
+                        dom("option", { value: "250" }, "250"),
+                      ),
+                    ),
+                    dom("label", {},
+                      "Stats sample",
+                      dom("select", { name: "subscription_browse_scan_limit" },
+                        dom("option", { value: "250" }, "250"),
+                        dom("option", { value: "500" }, "500"),
+                        dom("option", { value: "1000" }, "1,000"),
+                        dom("option", { value: "2500" }, "2,500"),
+                        dom("option", { value: "5000" }, "5,000"),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          dom("div", { class: "inline-actions form-actions platform-notifications-subscriptions__actions" },
+            dom("button", { type: "submit", "data-subscription-browse-load": "" }, "Load"),
+            dom("button", { type: "button", class: "secondary", "data-subscription-browse-prev": "" }, "Previous"),
+            dom("button", { type: "button", class: "secondary", "data-subscription-browse-next": "" }, "Next"),
+            dom("button", { type: "button", class: "secondary", "data-subscription-browse-reset": "" }, "Reset filters"),
+          ),
+        );
         setPlatformNotificationBrowseControlValue(form, "notification_app_id", scope?.appId || app?.id || platformNotificationTargetAppId || "");
         setPlatformNotificationBrowseControlValue(form, "notification_organization_id", scope?.organizationId || getPlatformNotificationSelectedOrganizationId() || "");
         setPlatformNotificationBrowseControlValue(form, "subscription_browse_field", filters.field);
@@ -17127,8 +17173,7 @@ function initializeCommunicationStudio(form: HTMLFormElement, isBusy: boolean): 
           previewSurface.append(createElement("iframe", (frame) => {
             frame.className = "communication-preview__email-frame";
             frame.title = "Rendered email preview";
-            frame.setAttribute("sandbox", "");
-            frame.srcdoc = result.html;
+            setEmailPreview(frame, result.html);
             frame.style.width = `${Number(widthSelect.value) || 720}px`;
           }));
         } else {
@@ -17369,162 +17414,168 @@ function createPlatformNotificationTemplateEditorForm(
 ): HTMLElement {
   return createElement("form", (form) => {
     form.className = "platform-notification-templates__form";
-    form.innerHTML = `
-      <div class="platform-notification-templates__form-header">
-        <strong data-template-mode-label></strong>
-        <button type="button" class="secondary" data-template-list>List</button>
-      </div>
-      <div class="grid-two">
-        <label>
-          Notification key
-          <input name="notification_key" type="text" autocomplete="off" required />
-        </label>
-        <label>
-          Name
-          <input name="name" type="text" autocomplete="off" required />
-        </label>
-        <label>
-          Status
-          <select name="status">
-            <option value="draft">Draft</option>
-            <option value="published">Published</option>
-            <option value="active">Active</option>
-            <option value="archived">Archived</option>
-          </select>
-        </label>
-        <label>
-          Locale
-          <input name="locale" type="text" autocomplete="off" />
-        </label>
-      </div>
-      <label>
-        Description
-        <textarea name="description" rows="2"></textarea>
-      </label>
-      <div class="grid-two">
-        <label>
-          Message class
-          <select name="message_class">
-            <option value="transactional">Transactional</option>
-            <option value="operational">Operational</option>
-            <option value="marketing">Marketing / newsletter</option>
-          </select>
-        </label>
-        <label>
-          Template version
-          <input name="template_version" type="number" min="1" step="1" />
-        </label>
-      </div>
-      <label>
-        Email preheader
-        <input name="preheader_template" type="text" autocomplete="off" placeholder="Inbox preview text" />
-      </label>
-      <div class="grid-two">
-        <label>
-          Subject template
-          <input name="subject_template" type="text" autocomplete="off" />
-        </label>
-        <label>
-          Title template
-          <input name="title_template" type="text" autocomplete="off" />
-        </label>
-      </div>
-      <div class="grid-two">
-        <label>
-          Channels JSON
-          <textarea name="channels_json" rows="4" spellcheck="false"></textarea>
-        </label>
-        <label>
-          Required parameters JSON
-          <textarea name="required_parameters_json" rows="4" spellcheck="false"></textarea>
-        </label>
-      </div>
-      <label>
-        Sample parameters JSON
-        <textarea name="sample_parameters_json" rows="5" spellcheck="false"></textarea>
-      </label>
-      <textarea name="editor_document_json" hidden></textarea>
-      <section class="communication-studio" data-communication-studio>
-        <div class="communication-studio__toolbar">
-          <div class="communication-studio__add" data-communication-add></div>
-          <div class="inline-actions">
-            <button type="button" class="secondary" data-communication-undo>Undo</button>
-            <button type="button" class="secondary" data-communication-redo>Redo</button>
-          </div>
-        </div>
-        <div class="communication-studio__workspace">
-          <div class="communication-studio__editor">
-            <div class="communication-studio__theme" data-communication-theme></div>
-            <div class="communication-studio__canvas" data-communication-canvas></div>
-          </div>
-          <aside class="communication-studio__preview">
-            <div class="communication-studio__preview-toolbar">
-              <label>Preview channel
-                <select data-communication-channel>
-                  <option value="email">Email</option>
-                  <option value="browser_push">App push</option>
-                  <option value="sms">Text message</option>
-                </select>
-              </label>
-              <label>Email width
-                <select data-communication-width>
-                  <option value="720">Desktop</option>
-                  <option value="390">Mobile</option>
-                </select>
-              </label>
-            </div>
-            <div class="communication-studio__preview-surface" data-communication-preview></div>
-            <div class="communication-studio__warnings" data-communication-warnings></div>
-          </aside>
-        </div>
-      </section>
-      <details class="communication-advanced">
-        <summary>Advanced delivery fields and legacy source</summary>
-        <p class="section-muted">Structured blocks are the delivery source when present. These fields preserve existing templates and channel-specific data.</p>
-        <div class="grid-two">
-          <label>
-            Body template
-            <textarea name="body_template" rows="4"></textarea>
-          </label>
-          <label>
-            Text template
-            <textarea name="text_template" rows="4"></textarea>
-          </label>
-        </div>
-        <label>
-          HTML template
-          <textarea name="html_template" rows="6" spellcheck="false"></textarea>
-        </label>
-        <div class="grid-two">
-          <label>
-            Data template JSON
-            <textarea name="data_template_json" rows="6" spellcheck="false"></textarea>
-          </label>
-          <label>
-            Options template JSON
-            <textarea name="options_template_json" rows="6" spellcheck="false"></textarea>
-          </label>
-        </div>
-        <div class="grid-two">
-          <label>
-            Assets JSON
-            <textarea name="assets_json" rows="5" spellcheck="false"></textarea>
-          </label>
-          <label>
-            Stylesheets JSON
-            <textarea name="stylesheets_json" rows="5" spellcheck="false"></textarea>
-          </label>
-        </div>
-        <label>
-          Metadata JSON
-          <textarea name="metadata_json" rows="4" spellcheck="false"></textarea>
-        </label>
-      </details>
-      <div class="inline-actions form-actions">
-        <button type="submit">${platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template"}</button>
-        <button type="button" class="secondary" data-template-archive>Archive</button>
-      </div>
-    `;
+    form.append(
+      dom("div", { class: "platform-notification-templates__form-header" },
+        dom("strong", { "data-template-mode-label": "" }),
+        dom("button", { type: "button", class: "secondary", "data-template-list": "" }, "List"),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Notification key",
+          dom("input", { name: "notification_key", type: "text", autocomplete: "off", required: "" }),
+        ),
+        dom("label", {},
+          "Name",
+          dom("input", { name: "name", type: "text", autocomplete: "off", required: "" }),
+        ),
+        dom("label", {},
+          "Status",
+          dom("select", { name: "status" },
+            dom("option", { value: "draft" }, "Draft"),
+            dom("option", { value: "published" }, "Published"),
+            dom("option", { value: "active" }, "Active"),
+            dom("option", { value: "archived" }, "Archived"),
+          ),
+        ),
+        dom("label", {},
+          "Locale",
+          dom("input", { name: "locale", type: "text", autocomplete: "off" }),
+        ),
+      ),
+      dom("label", {},
+        "Description",
+        dom("textarea", { name: "description", rows: "2" }),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Message class",
+          dom("select", { name: "message_class" },
+            dom("option", { value: "transactional" }, "Transactional"),
+            dom("option", { value: "operational" }, "Operational"),
+            dom("option", { value: "marketing" }, "Marketing / newsletter"),
+          ),
+        ),
+        dom("label", {},
+          "Template version",
+          dom("input", { name: "template_version", type: "number", min: "1", step: "1" }),
+        ),
+      ),
+      dom("label", {},
+        "Email preheader",
+        dom("input", { name: "preheader_template", type: "text", autocomplete: "off", placeholder: "Inbox preview text" }),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Subject template",
+          dom("input", { name: "subject_template", type: "text", autocomplete: "off" }),
+        ),
+        dom("label", {},
+          "Title template",
+          dom("input", { name: "title_template", type: "text", autocomplete: "off" }),
+        ),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Channels JSON",
+          dom("textarea", { name: "channels_json", rows: "4", spellcheck: "false" }),
+        ),
+        dom("label", {},
+          "Required parameters JSON",
+          dom("textarea", { name: "required_parameters_json", rows: "4", spellcheck: "false" }),
+        ),
+      ),
+      dom("label", {},
+        "Sample parameters JSON",
+        dom("textarea", { name: "sample_parameters_json", rows: "5", spellcheck: "false" }),
+      ),
+      dom("textarea", { name: "editor_document_json", hidden: "" }),
+      dom("section", { class: "communication-studio", "data-communication-studio": "" },
+        dom("div", { class: "communication-studio__toolbar" },
+          dom("div", { class: "communication-studio__add", "data-communication-add": "" }),
+          dom("div", { class: "inline-actions" },
+            dom("button", { type: "button", class: "secondary", "data-communication-undo": "" }, "Undo"),
+            dom("button", { type: "button", class: "secondary", "data-communication-redo": "" }, "Redo"),
+          ),
+        ),
+        dom("div", { class: "communication-studio__workspace" },
+          dom("div", { class: "communication-studio__editor" },
+            dom("div", { class: "communication-studio__theme", "data-communication-theme": "" }),
+            dom("div", { class: "communication-studio__canvas", "data-communication-canvas": "" }),
+          ),
+          dom("aside", { class: "communication-studio__preview" },
+            dom("div", { class: "communication-studio__preview-toolbar" },
+              dom("label", {},
+                "Preview channel",
+                dom("select", { "data-communication-channel": "" },
+                  dom("option", { value: "email" }, "Email"),
+                  dom("option", { value: "browser_push" }, "App push"),
+                  dom("option", { value: "sms" }, "Text message"),
+                ),
+              ),
+              dom("label", {},
+                "Email width",
+                dom("select", { "data-communication-width": "" },
+                  dom("option", { value: "720" }, "Desktop"),
+                  dom("option", { value: "390" }, "Mobile"),
+                ),
+              ),
+            ),
+            dom("div", { class: "communication-studio__preview-surface", "data-communication-preview": "" }),
+            dom("div", { class: "communication-studio__warnings", "data-communication-warnings": "" }),
+          ),
+        ),
+      ),
+      dom("details", { class: "communication-advanced" },
+        dom("summary", {}, "Advanced delivery fields and legacy source"),
+        dom("p", { class: "section-muted" },
+          "Structured blocks are the delivery source when present. These fields preserve existing templates and channel-specific data.",
+        ),
+        dom("div", { class: "grid-two" },
+          dom("label", {},
+            "Body template",
+            dom("textarea", { name: "body_template", rows: "4" }),
+          ),
+          dom("label", {},
+            "Text template",
+            dom("textarea", { name: "text_template", rows: "4" }),
+          ),
+        ),
+        dom("label", {},
+          "HTML template",
+          dom("textarea", { name: "html_template", rows: "6", spellcheck: "false" }),
+        ),
+        dom("div", { class: "grid-two" },
+          dom("label", {},
+            "Data template JSON",
+            dom("textarea", { name: "data_template_json", rows: "6", spellcheck: "false" }),
+          ),
+          dom("label", {},
+            "Options template JSON",
+            dom("textarea", { name: "options_template_json", rows: "6", spellcheck: "false" }),
+          ),
+        ),
+        dom("div", { class: "grid-two" },
+          dom("label", {},
+            "Assets JSON",
+            dom("textarea", { name: "assets_json", rows: "5", spellcheck: "false" }),
+          ),
+          dom("label", {},
+            "Stylesheets JSON",
+            dom("textarea", { name: "stylesheets_json", rows: "5", spellcheck: "false" }),
+          ),
+        ),
+        dom("label", {},
+          "Metadata JSON",
+          dom("textarea", { name: "metadata_json", rows: "4", spellcheck: "false" }),
+        ),
+      ),
+      dom("div", { class: "inline-actions form-actions" },
+        dom("button", { type: "submit" },
+          platformNotificationTemplateFormMode === "new" ? "Create template" : "Save template",
+        ),
+        dom("button", { type: "button", class: "secondary", "data-template-archive": "" }, "Archive"),
+      ),
+    );
     const modeLabelElement = form.querySelector<HTMLElement>("[data-template-mode-label]");
     if (modeLabelElement) {
       modeLabelElement.textContent = modeLabel;
@@ -17711,23 +17762,77 @@ async function saveCommunicationCampaign(form: HTMLFormElement, id: string): Pro
 function createCommunicationSenderProfileForm(record?: PlatformNotificationSenderProfileRecord): HTMLElement {
   return createElement("form", (form) => {
     form.className = "form-card communication-config-card";
-    form.innerHTML = `
-      <div class="section-title-wrap section-title-wrap--inline"><div><h3>${record ? "Sender profile" : "New sender profile"}</h3><p class="section-muted">Non-secret sender identity and throughput controls. Credentials remain in Vault.</p></div></div>
-      <div class="grid-two">
-        <label>Profile key<input name="profile_key" required /></label>
-        <label>Name<input name="name" required /></label>
-        <label>Status<select name="status"><option value="draft">Draft</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
-        <label>Channel<select name="channel"><option value="email">Email</option><option value="browser_push">App push</option><option value="sms">Text message</option></select></label>
-        <label>Provider key<input name="provider_key" placeholder="smtp:default" /></label>
-        <label>From name<input name="from_name" /></label>
-        <label>From address<input name="from_address" type="email" /></label>
-        <label>Reply-to address<input name="reply_to_address" type="email" /></label>
-        <label>Rate per minute<input name="rate_per_minute" type="number" min="1" /></label>
-        <label>Batch size<input name="batch_size" type="number" min="1" /></label>
-      </div>
-      <label>Description<textarea name="description" rows="2"></textarea></label>
-      <label>Provider settings JSON<textarea name="settings_json" rows="4" spellcheck="false"></textarea></label>
-      <div class="inline-actions form-actions"><button type="submit">${record ? "Save sender" : "Create sender"}</button></div>`;
+    form.append(
+      dom("div", { class: "section-title-wrap section-title-wrap--inline" },
+        dom("div", {},
+          dom("h3", {}, record ? "Sender profile" : "New sender profile"),
+          dom("p", { class: "section-muted" },
+            "Non-secret sender identity and throughput controls. Credentials remain in Vault.",
+          ),
+        ),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Profile key",
+          dom("input", { name: "profile_key", required: "" }),
+        ),
+        dom("label", {},
+          "Name",
+          dom("input", { name: "name", required: "" }),
+        ),
+        dom("label", {},
+          "Status",
+          dom("select", { name: "status" },
+            dom("option", { value: "draft" }, "Draft"),
+            dom("option", { value: "active" }, "Active"),
+            dom("option", { value: "archived" }, "Archived"),
+          ),
+        ),
+        dom("label", {},
+          "Channel",
+          dom("select", { name: "channel" },
+            dom("option", { value: "email" }, "Email"),
+            dom("option", { value: "browser_push" }, "App push"),
+            dom("option", { value: "sms" }, "Text message"),
+          ),
+        ),
+        dom("label", {},
+          "Provider key",
+          dom("input", { name: "provider_key", placeholder: "smtp:default" }),
+        ),
+        dom("label", {},
+          "From name",
+          dom("input", { name: "from_name" }),
+        ),
+        dom("label", {},
+          "From address",
+          dom("input", { name: "from_address", type: "email" }),
+        ),
+        dom("label", {},
+          "Reply-to address",
+          dom("input", { name: "reply_to_address", type: "email" }),
+        ),
+        dom("label", {},
+          "Rate per minute",
+          dom("input", { name: "rate_per_minute", type: "number", min: "1" }),
+        ),
+        dom("label", {},
+          "Batch size",
+          dom("input", { name: "batch_size", type: "number", min: "1" }),
+        ),
+      ),
+      dom("label", {},
+        "Description",
+        dom("textarea", { name: "description", rows: "2" }),
+      ),
+      dom("label", {},
+        "Provider settings JSON",
+        dom("textarea", { name: "settings_json", rows: "4", spellcheck: "false" }),
+      ),
+      dom("div", { class: "inline-actions form-actions" },
+        dom("button", { type: "submit" }, record ? "Save sender" : "Create sender"),
+      ),
+    );
     const value = record ?? {
       id: "", profile_key: "", name: "", description: "", status: "draft", provider_key: "smtp:default",
       channel: "email", from_name: "Suncoast Systems", from_address: "", reply_to_address: "",
@@ -17747,28 +17852,95 @@ function createCommunicationSenderProfileForm(record?: PlatformNotificationSende
 function createCommunicationCampaignForm(record?: PlatformNotificationCampaignRecord): HTMLElement {
   return createElement("form", (form) => {
     form.className = "form-card communication-config-card";
-    form.innerHTML = `
-      <div class="section-title-wrap section-title-wrap--inline"><div><h3>${record ? "Campaign" : "New campaign"}</h3><p class="section-muted">Schedule a versioned template for a provider-neutral CRM audience.</p></div></div>
-      <div class="grid-two">
-        <label>Campaign key<input name="campaign_key" required /></label>
-        <label>Name<input name="name" required /></label>
-        <label>Status<select name="status"><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="canceled">Canceled</option></select></label>
-        <label>Message class<select name="message_class"><option value="marketing">Marketing / newsletter</option><option value="transactional">Transactional</option><option value="operational">Operational</option></select></label>
-        <label>Template<select name="template_id"><option value="">Select template</option></select></label>
-        <label>Sender profile<select name="sender_profile_id"><option value="">Select sender</option></select></label>
-        <label>Audience key<input name="audience_key" placeholder="updates_subscribers" /></label>
-        <label>Time zone<input name="timezone" value="America/New_York" /></label>
-        <label>Scheduled time<input name="scheduled_for" type="datetime-local" /></label>
-        <label>Recurrence rule<input name="recurrence_rule" placeholder="Optional RRULE" /></label>
-        <label>Rate per minute<input name="rate_per_minute" type="number" min="1" /></label>
-        <label>Batch size<input name="batch_size" type="number" min="1" /></label>
-      </div>
-      <label>Description<textarea name="description" rows="2"></textarea></label>
-      <div class="grid-two">
-        <label>Audience filter JSON<textarea name="audience_filter_json" rows="5" spellcheck="false"></textarea></label>
-        <label>Quiet hours JSON<textarea name="quiet_hours_json" rows="5" spellcheck="false"></textarea></label>
-      </div>
-      <div class="inline-actions form-actions"><button type="submit">${record ? "Save campaign" : "Create campaign"}</button></div>`;
+    form.append(
+      dom("div", { class: "section-title-wrap section-title-wrap--inline" },
+        dom("div", {},
+          dom("h3", {}, record ? "Campaign" : "New campaign"),
+          dom("p", { class: "section-muted" }, "Schedule a versioned template for a provider-neutral CRM audience."),
+        ),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Campaign key",
+          dom("input", { name: "campaign_key", required: "" }),
+        ),
+        dom("label", {},
+          "Name",
+          dom("input", { name: "name", required: "" }),
+        ),
+        dom("label", {},
+          "Status",
+          dom("select", { name: "status" },
+            dom("option", { value: "draft" }, "Draft"),
+            dom("option", { value: "scheduled" }, "Scheduled"),
+            dom("option", { value: "paused" }, "Paused"),
+            dom("option", { value: "completed" }, "Completed"),
+            dom("option", { value: "canceled" }, "Canceled"),
+          ),
+        ),
+        dom("label", {},
+          "Message class",
+          dom("select", { name: "message_class" },
+            dom("option", { value: "marketing" }, "Marketing / newsletter"),
+            dom("option", { value: "transactional" }, "Transactional"),
+            dom("option", { value: "operational" }, "Operational"),
+          ),
+        ),
+        dom("label", {},
+          "Template",
+          dom("select", { name: "template_id" },
+            dom("option", { value: "" }, "Select template"),
+          ),
+        ),
+        dom("label", {},
+          "Sender profile",
+          dom("select", { name: "sender_profile_id" },
+            dom("option", { value: "" }, "Select sender"),
+          ),
+        ),
+        dom("label", {},
+          "Audience key",
+          dom("input", { name: "audience_key", placeholder: "updates_subscribers" }),
+        ),
+        dom("label", {},
+          "Time zone",
+          dom("input", { name: "timezone", value: "America/New_York" }),
+        ),
+        dom("label", {},
+          "Scheduled time",
+          dom("input", { name: "scheduled_for", type: "datetime-local" }),
+        ),
+        dom("label", {},
+          "Recurrence rule",
+          dom("input", { name: "recurrence_rule", placeholder: "Optional RRULE" }),
+        ),
+        dom("label", {},
+          "Rate per minute",
+          dom("input", { name: "rate_per_minute", type: "number", min: "1" }),
+        ),
+        dom("label", {},
+          "Batch size",
+          dom("input", { name: "batch_size", type: "number", min: "1" }),
+        ),
+      ),
+      dom("label", {},
+        "Description",
+        dom("textarea", { name: "description", rows: "2" }),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Audience filter JSON",
+          dom("textarea", { name: "audience_filter_json", rows: "5", spellcheck: "false" }),
+        ),
+        dom("label", {},
+          "Quiet hours JSON",
+          dom("textarea", { name: "quiet_hours_json", rows: "5", spellcheck: "false" }),
+        ),
+      ),
+      dom("div", { class: "inline-actions form-actions" },
+        dom("button", { type: "submit" }, record ? "Save campaign" : "Create campaign"),
+      ),
+    );
     const templateSelect = form.elements.namedItem("template_id");
     if (templateSelect instanceof HTMLSelectElement) {
       platformNotificationTemplates.forEach((template) => templateSelect.append(createElement("option", (option) => {
@@ -18201,169 +18373,278 @@ function createPlatformNotificationTestPanel(): HTMLElement {
       }),
       createElement("form", (form) => {
         form.className = "organization-notification-test__form";
-        form.innerHTML = `
-          <input name="notification_app_id" type="hidden" />
-          <input name="notification_organization_id" type="hidden" />
-          <div class="grid-two organization-notification-test__target-grid">
-            <label>
-              Provider
-              <select name="provider_key"></select>
-            </label>
-            <label data-notification-target-type-control>
-              Target
-              <select name="target_type"></select>
-            </label>
-            <label data-notification-target-current>
-              Current browser subscription
-              <input name="current_subscription_id" type="text" readonly />
-            </label>
-            <label data-notification-target-email hidden>
-              <span data-notification-target-email-label>Recipient email address</span>
-              <input name="email_target" type="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="person@example.com" />
-            </label>
-          </div>
-          <div class="organization-notification-test__template" data-notification-template-panel hidden>
-            <div class="grid-two organization-notification-test__template-grid">
-              <label>
-                <span data-notification-template-label>Notification template</span>
-                <select name="template_id"></select>
-              </label>
-              <div class="organization-notification-test__template-actions">
-                <span class="section-muted" data-notification-template-status></span>
-                <button type="button" class="secondary" data-notification-template-reload>Reload templates</button>
-              </div>
-            </div>
-            <label>
-              Parameters JSON
-              <textarea name="parameters_json" rows="8" spellcheck="false"></textarea>
-            </label>
-          </div>
-          <div class="organization-notification-test__lookup" data-notification-target-lookup hidden>
-            <div class="grid-two">
-              <label>
-                Search by
-                <select name="subscription_search_field">
-                  <option value="all">Any field</option>
-                  <option value="id">Subscription ID</option>
-                  <option value="user_id">User ID</option>
-                  <option value="email">Email</option>
-                  <option value="display_name">Display name</option>
-                </select>
-              </label>
-              <label>
-                Lookup
-                <input name="subscription_search_query" type="search" autocomplete="off" placeholder="Type part of an id, name, or email" />
-              </label>
-            </div>
-            <div class="inline-actions">
-              <button type="button" class="secondary" data-notification-subscription-search>Search subscriptions</button>
-            </div>
-            <p class="section-muted">Searches all active browser subscriptions in the selected organization. Each result identifies its originating app.</p>
-            <label>
-              Selected browser subscription
-              <input name="browser_subscription_id" type="text" readonly />
-            </label>
-            <div class="organization-notification-test__results" data-notification-subscription-results></div>
-          </div>
-          <fieldset class="organization-notification-test__presentation" data-notification-presentation>
-            <legend>Browser presentation tests</legend>
-            <p class="section-muted">Choose a repeatable coverage case, then customize its tone, icon, image, click target, or action buttons before sending.</p>
-            <div class="inline-actions organization-notification-test__presentation-presets" aria-label="Presentation test cases">
-              <button type="button" class="secondary" data-notification-presentation-preset="basic">Basic</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="click_url">Click URL</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="multiple_actions">Multiple actions</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="image">Image</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="success">Success</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="warning">Warning</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="error">Error</button>
-              <button type="button" class="secondary" data-notification-presentation-preset="full">Image + actions</button>
-            </div>
-            <div class="grid-two organization-notification-test__presentation-grid">
-              <label>
-                Notification click URL
-                <input name="presentation_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/?view=notifications" data-notification-presentation-control />
-              </label>
-              <label>
-                Notification image URL
-                <input name="presentation_image_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/path/to/image.png" data-notification-presentation-control />
-              </label>
-              <label>
-                Notification icon URL
-                <input name="presentation_icon_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/api/cms/icon?kind=icon-192" data-notification-presentation-control />
-              </label>
-              <label>
-                In-app tone
-                <select name="presentation_tone" data-notification-presentation-control>
-                  <option value="">Automatic from severity</option>
-                  <option value="neutral">Neutral</option>
-                  <option value="info">Info</option>
-                  <option value="success">Success</option>
-                  <option value="warning">Warning</option>
-                  <option value="error">Error</option>
-                </select>
-              </label>
-              <label class="organization-notification-test__presentation-wide">
-                Image alt text
-                <input name="presentation_image_alt" type="text" maxlength="200" autocomplete="off" placeholder="Describe the notification image" data-notification-presentation-control />
-              </label>
-            </div>
-            <div class="organization-notification-test__presentation-actions">
-              <div class="organization-notification-test__presentation-heading">
-                <strong>Action buttons</strong>
-                <span class="section-muted">Up to three. IDs must be unique; navigation URLs stay on this app's origin.</span>
-              </div>
-              ${[1, 2, 3].map((number) => `
-                <div class="organization-notification-test__presentation-action" data-notification-presentation-action="${number - 1}">
-                  <strong>Action ${number}</strong>
-                  <div class="grid-two organization-notification-test__presentation-action-grid">
-                    <label>
-                      ID
-                      <input name="presentation_action_${number}_id" type="text" maxlength="64" autocomplete="off" placeholder="open" data-notification-presentation-control />
-                    </label>
-                    <label>
-                      Label
-                      <input name="presentation_action_${number}_label" type="text" maxlength="80" autocomplete="off" placeholder="Open" data-notification-presentation-control />
-                    </label>
-                    <label>
-                      URL
-                      <input name="presentation_action_${number}_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/" data-notification-presentation-control />
-                    </label>
-                    <label>
-                      Icon URL
-                      <input name="presentation_action_${number}_icon_url" type="text" inputmode="url" maxlength="2048" autocomplete="off" placeholder="/path/to/action-icon.png" data-notification-presentation-control />
-                    </label>
-                  </div>
-                </div>
-              `).join("")}
-            </div>
-            <details class="organization-notification-test__presentation-json">
-              <summary>Advanced presentation JSON</summary>
-              <label>
-                Presentation JSON
-                <textarea name="presentation_json" rows="10" spellcheck="false"></textarea>
-              </label>
-              <div class="inline-actions">
-                <button type="button" class="secondary" data-notification-presentation-apply-json>Apply JSON to fields</button>
-                <button type="button" class="secondary" data-notification-presentation-clear>Clear presentation</button>
-              </div>
-              <span class="section-muted">The JSON editor uses the engine's exact presentation contract for advanced or negative tests.</span>
-            </details>
-          </fieldset>
-          <div class="grid-two" data-notification-basic-content>
-            <label>
-              Subject
-              <input name="subject" type="text" maxlength="140" autocomplete="off" />
-            </label>
-            <label>
-              Message
-              <textarea name="body" rows="2" maxlength="320"></textarea>
-            </label>
-          </div>
-          <div class="inline-actions form-actions">
-            <button type="button" class="secondary" data-notification-test-refresh>Refresh status</button>
-            <button type="submit">Send test</button>
-          </div>
-        `;
+        form.append(
+          dom("input", { name: "notification_app_id", type: "hidden" }),
+          dom("input", { name: "notification_organization_id", type: "hidden" }),
+          dom("div", { class: "grid-two organization-notification-test__target-grid" },
+            dom("label", {},
+              "Provider",
+              dom("select", { name: "provider_key" }),
+            ),
+            dom("label", { "data-notification-target-type-control": "" },
+              "Target",
+              dom("select", { name: "target_type" }),
+            ),
+            dom("label", { "data-notification-target-current": "" },
+              "Current browser subscription",
+              dom("input", { name: "current_subscription_id", type: "text", readonly: "" }),
+            ),
+            dom("label", { "data-notification-target-email": "", hidden: "" },
+              dom("span", { "data-notification-target-email-label": "" }, "Recipient email address"),
+              dom("input", {
+                name: "email_target",
+                type: "email",
+                autocomplete: "off",
+                autocapitalize: "none",
+                spellcheck: "false",
+                placeholder: "person@example.com",
+              }),
+            ),
+          ),
+          dom("div", { class: "organization-notification-test__template", "data-notification-template-panel": "", hidden: "" },
+            dom("div", { class: "grid-two organization-notification-test__template-grid" },
+              dom("label", {},
+                dom("span", { "data-notification-template-label": "" }, "Notification template"),
+                dom("select", { name: "template_id" }),
+              ),
+              dom("div", { class: "organization-notification-test__template-actions" },
+                dom("span", { class: "section-muted", "data-notification-template-status": "" }),
+                dom("button", { type: "button", class: "secondary", "data-notification-template-reload": "" },
+                  "Reload templates",
+                ),
+              ),
+            ),
+            dom("label", {},
+              "Parameters JSON",
+              dom("textarea", { name: "parameters_json", rows: "8", spellcheck: "false" }),
+            ),
+          ),
+          dom("div", { class: "organization-notification-test__lookup", "data-notification-target-lookup": "", hidden: "" },
+            dom("div", { class: "grid-two" },
+              dom("label", {},
+                "Search by",
+                dom("select", { name: "subscription_search_field" },
+                  dom("option", { value: "all" }, "Any field"),
+                  dom("option", { value: "id" }, "Subscription ID"),
+                  dom("option", { value: "user_id" }, "User ID"),
+                  dom("option", { value: "email" }, "Email"),
+                  dom("option", { value: "display_name" }, "Display name"),
+                ),
+              ),
+              dom("label", {},
+                "Lookup",
+                dom("input", {
+                  name: "subscription_search_query",
+                  type: "search",
+                  autocomplete: "off",
+                  placeholder: "Type part of an id, name, or email",
+                }),
+              ),
+            ),
+            dom("div", { class: "inline-actions" },
+              dom("button", { type: "button", class: "secondary", "data-notification-subscription-search": "" },
+                "Search subscriptions",
+              ),
+            ),
+            dom("p", { class: "section-muted" },
+              "Searches all active browser subscriptions in the selected organization. Each result identifies its originating app.",
+            ),
+            dom("label", {},
+              "Selected browser subscription",
+              dom("input", { name: "browser_subscription_id", type: "text", readonly: "" }),
+            ),
+            dom("div", { class: "organization-notification-test__results", "data-notification-subscription-results": "" }),
+          ),
+          dom("fieldset", { class: "organization-notification-test__presentation", "data-notification-presentation": "" },
+            dom("legend", {}, "Browser presentation tests"),
+            dom("p", { class: "section-muted" },
+              "Choose a repeatable coverage case, then customize its tone, icon, image, click target, or action buttons before sending.",
+            ),
+            dom("div", {
+              class: "inline-actions organization-notification-test__presentation-presets",
+              "aria-label": "Presentation test cases",
+            },
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "basic" },
+                "Basic",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "click_url" },
+                "Click URL",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "multiple_actions" },
+                "Multiple actions",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "image" },
+                "Image",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "success" },
+                "Success",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "warning" },
+                "Warning",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "error" },
+                "Error",
+              ),
+              dom("button", { type: "button", class: "secondary", "data-notification-presentation-preset": "full" },
+                "Image + actions",
+              ),
+            ),
+            dom("div", { class: "grid-two organization-notification-test__presentation-grid" },
+              dom("label", {},
+                "Notification click URL",
+                dom("input", {
+                  name: "presentation_url",
+                  type: "text",
+                  inputmode: "url",
+                  maxlength: "2048",
+                  autocomplete: "off",
+                  placeholder: "/?view=notifications",
+                  "data-notification-presentation-control": "",
+                }),
+              ),
+              dom("label", {},
+                "Notification image URL",
+                dom("input", {
+                  name: "presentation_image_url",
+                  type: "text",
+                  inputmode: "url",
+                  maxlength: "2048",
+                  autocomplete: "off",
+                  placeholder: "/path/to/image.png",
+                  "data-notification-presentation-control": "",
+                }),
+              ),
+              dom("label", {},
+                "Notification icon URL",
+                dom("input", {
+                  name: "presentation_icon_url",
+                  type: "text",
+                  inputmode: "url",
+                  maxlength: "2048",
+                  autocomplete: "off",
+                  placeholder: "/api/cms/icon?kind=icon-192",
+                  "data-notification-presentation-control": "",
+                }),
+              ),
+              dom("label", {},
+                "In-app tone",
+                dom("select", { name: "presentation_tone", "data-notification-presentation-control": "" },
+                  dom("option", { value: "" }, "Automatic from severity"),
+                  dom("option", { value: "neutral" }, "Neutral"),
+                  dom("option", { value: "info" }, "Info"),
+                  dom("option", { value: "success" }, "Success"),
+                  dom("option", { value: "warning" }, "Warning"),
+                  dom("option", { value: "error" }, "Error"),
+                ),
+              ),
+              dom("label", { class: "organization-notification-test__presentation-wide" },
+                "Image alt text",
+                dom("input", {
+                  name: "presentation_image_alt",
+                  type: "text",
+                  maxlength: "200",
+                  autocomplete: "off",
+                  placeholder: "Describe the notification image",
+                  "data-notification-presentation-control": "",
+                }),
+              ),
+            ),
+            dom("div", { class: "organization-notification-test__presentation-actions" },
+              dom("div", { class: "organization-notification-test__presentation-heading" },
+                dom("strong", {}, "Action buttons"),
+                dom("span", { class: "section-muted" },
+                  "Up to three. IDs must be unique; navigation URLs stay on this app's origin.",
+                ),
+              ),
+              ...[1, 2, 3].map((number) => dom("div", {
+                  class: "organization-notification-test__presentation-action",
+                  "data-notification-presentation-action": number - 1,
+                },
+                  dom("strong", {}, `Action ${number}`),
+                  dom("div", { class: "grid-two organization-notification-test__presentation-action-grid" },
+                    dom("label", {},
+                      "ID",
+                      dom("input", {
+                        name: `presentation_action_${number}_id`,
+                        type: "text",
+                        maxlength: "64",
+                        autocomplete: "off",
+                        placeholder: "open",
+                        "data-notification-presentation-control": "",
+                      }),
+                    ),
+                    dom("label", {},
+                      "Label",
+                      dom("input", {
+                        name: `presentation_action_${number}_label`,
+                        type: "text",
+                        maxlength: "80",
+                        autocomplete: "off",
+                        placeholder: "Open",
+                        "data-notification-presentation-control": "",
+                      }),
+                    ),
+                    dom("label", {},
+                      "URL",
+                      dom("input", {
+                        name: `presentation_action_${number}_url`,
+                        type: "text",
+                        inputmode: "url",
+                        maxlength: "2048",
+                        autocomplete: "off",
+                        placeholder: "/",
+                        "data-notification-presentation-control": "",
+                      }),
+                    ),
+                    dom("label", {},
+                      "Icon URL",
+                      dom("input", {
+                        name: `presentation_action_${number}_icon_url`,
+                        type: "text",
+                        inputmode: "url",
+                        maxlength: "2048",
+                        autocomplete: "off",
+                        placeholder: "/path/to/action-icon.png",
+                        "data-notification-presentation-control": "",
+                      }),
+                    ),
+                  ),
+                )),
+            ),
+            dom("details", { class: "organization-notification-test__presentation-json" },
+              dom("summary", {}, "Advanced presentation JSON"),
+              dom("label", {},
+                "Presentation JSON",
+                dom("textarea", { name: "presentation_json", rows: "10", spellcheck: "false" }),
+              ),
+              dom("div", { class: "inline-actions" },
+                dom("button", { type: "button", class: "secondary", "data-notification-presentation-apply-json": "" },
+                  "Apply JSON to fields",
+                ),
+                dom("button", { type: "button", class: "secondary", "data-notification-presentation-clear": "" },
+                  "Clear presentation",
+                ),
+              ),
+              dom("span", { class: "section-muted" },
+                "The JSON editor uses the engine's exact presentation contract for advanced or negative tests.",
+              ),
+            ),
+          ),
+          dom("div", { class: "grid-two", "data-notification-basic-content": "" },
+            dom("label", {},
+              "Subject",
+              dom("input", { name: "subject", type: "text", maxlength: "140", autocomplete: "off" }),
+            ),
+            dom("label", {},
+              "Message",
+              dom("textarea", { name: "body", rows: "2", maxlength: "320" }),
+            ),
+          ),
+          dom("div", { class: "inline-actions form-actions" },
+            dom("button", { type: "button", class: "secondary", "data-notification-test-refresh": "" }, "Refresh status"),
+            dom("button", { type: "submit" }, "Send test"),
+          ),
+        );
         const subjectInput = form.elements.namedItem("subject");
         if (subjectInput instanceof HTMLInputElement) {
           subjectInput.value = platformNotificationTestSubject;
@@ -18920,25 +19201,46 @@ function createPlatformOrganizationForm(activeOrganization: PlatformOrganization
   const draftSettings = activeOrganization?.settings_json ?? getDefaultPlatformOrganizationSettings();
   return createElement("form", (form) => {
     form.className = "form-card organization-config-form";
-    form.innerHTML = `
-      <div class="section-title-wrap">
-        <h3>${activeOrganization ? "Edit organization config" : "Create organization config"}</h3>
-        <p class="section-muted">Store non-secret app repository and Terraform defaults for app creation.</p>
-      </div>
-      <div class="grid-two">
-        <label>Organization key<input name="organization_key" required placeholder="suncoast" /></label>
-        <label>Name<input name="name" required placeholder="Suncoast Systems" /></label>
-        <label>Status<select name="status"></select></label>
-        <label>Default domain<input name="default_domain" required placeholder="suncoast.systems" /></label>
-        <label>Default cloud provider<select name="default_cloud_provider"></select></label>
-      </div>
-      <label>Description<textarea name="description" rows="2"></textarea></label>
-      <label>Settings JSON<textarea name="settings_json" rows="8" spellcheck="false"></textarea></label>
-      <div class="inline-actions form-actions">
-        <button type="submit">${activeOrganization ? "Save config" : "Create config"}</button>
-        <button class="secondary" type="button" data-new-org>New config</button>
-      </div>
-    `;
+    form.append(
+      dom("div", { class: "section-title-wrap" },
+        dom("h3", {}, activeOrganization ? "Edit organization config" : "Create organization config"),
+        dom("p", { class: "section-muted" }, "Store non-secret app repository and Terraform defaults for app creation."),
+      ),
+      dom("div", { class: "grid-two" },
+        dom("label", {},
+          "Organization key",
+          dom("input", { name: "organization_key", required: "", placeholder: "suncoast" }),
+        ),
+        dom("label", {},
+          "Name",
+          dom("input", { name: "name", required: "", placeholder: "Suncoast Systems" }),
+        ),
+        dom("label", {},
+          "Status",
+          dom("select", { name: "status" }),
+        ),
+        dom("label", {},
+          "Default domain",
+          dom("input", { name: "default_domain", required: "", placeholder: "suncoast.systems" }),
+        ),
+        dom("label", {},
+          "Default cloud provider",
+          dom("select", { name: "default_cloud_provider" }),
+        ),
+      ),
+      dom("label", {},
+        "Description",
+        dom("textarea", { name: "description", rows: "2" }),
+      ),
+      dom("label", {},
+        "Settings JSON",
+        dom("textarea", { name: "settings_json", rows: "8", spellcheck: "false" }),
+      ),
+      dom("div", { class: "inline-actions form-actions" },
+        dom("button", { type: "submit" }, activeOrganization ? "Save config" : "Create config"),
+        dom("button", { class: "secondary", type: "button", "data-new-org": "" }, "New config"),
+      ),
+    );
 
     fillPlatformSelect(
       form,
@@ -19551,72 +19853,129 @@ function createPlatformManagementPage(): HTMLElement {
 
     return createElement("form", (form) => {
       form.className = "form-card organization-app-form";
-      form.innerHTML = `
-        <div class="section-title-wrap">
-          <h3>${isEditingApp ? "Edit application" : "Create application"}</h3>
-          <p class="section-muted">${isLockedForDeployment ? "This app is deploying. Changes are locked until the active operation finishes." : "Realm controls both the site boundary and Keycloak realm. Domain and cloud provider are inherited from the organization."}</p>
-        </div>
-        <div class="grid-two">
-          <label>App name<input name="app_key" required placeholder="customer-portal" /></label>
-          <label>Realm<select name="keycloak_realm"></select></label>
-          <label>Display name<input name="display_name" placeholder="Customer Portal" /></label>
-          <label>App status<select name="status"></select></label>
-          <label>Deployment strategy<select name="deployment_strategy"></select></label>
-          <div class="organization-app-form__readonly">
-            <span>Domain (from organization)</span>
-            <strong data-readonly-value="domain">-</strong>
-            <input name="domain" type="hidden" />
-          </div>
-          <label>TFE project<input name="terraform_project" placeholder="Platform Apps" /></label>
-          <label>Production subdomain<input name="production_subdomain" placeholder="customer-portal" /></label>
-          <label>Preview subdomain<input name="preview_subdomain" placeholder="customer-portal-preview" /></label>
-          <div class="organization-app-form__readonly">
-            <span>Production hostname</span>
-            <strong data-readonly-value="production_hostname">-</strong>
-            <input name="production_hostname" type="hidden" />
-          </div>
-          <div class="organization-app-form__readonly">
-            <span>Preview hostname</span>
-            <strong data-readonly-value="preview_hostname">-</strong>
-            <input name="preview_hostname" type="hidden" />
-          </div>
-          <div class="organization-app-form__readonly">
-            <span>Production URL</span>
-            <strong data-readonly-value="production_url">-</strong>
-            <input name="production_url" type="hidden" />
-          </div>
-          <div class="organization-app-form__readonly">
-            <span>Preview URL</span>
-            <strong data-readonly-value="preview_url">-</strong>
-            <input name="preview_url" type="hidden" />
-          </div>
-          <label>Prod auth app slug<input name="app_auth_slug_production" placeholder="customer-portal" /></label>
-          <label>Preview auth app slug<input name="app_auth_slug_preview" placeholder="customer-portal-preview" /></label>
-          <label>Prod Terraform workspace<input name="terraform_workspace_production" placeholder="customer-portal" /></label>
-          <label>Preview Terraform workspace<input name="terraform_workspace_preview" placeholder="customer-portal-preview" /></label>
-          <label>GitHub repo<input name="template_source_repo" required placeholder="https://github.com/dotcomrow/cloudflare-shell-template-app.git" /></label>
-          <label>Prod Git ref<input name="template_ref" placeholder="prod" /></label>
-          <label>Pinned commit SHA<input name="template_commit_sha" placeholder="optional pinned commit" /></label>
-          <label>Cache refresh<select name="cache_refresh_enabled"></select></label>
-        </div>
-        <div class="organization-app-form__readonly organization-app-form__readonly--full">
-          <span>Production cache refresh URL</span>
-          <strong data-readonly-value="production_cache_refresh_url">-</strong>
-          <input name="production_cache_refresh_url" type="hidden" />
-        </div>
-        <div class="organization-app-form__readonly organization-app-form__readonly--full">
-          <span>Preview cache refresh URL</span>
-          <strong data-readonly-value="preview_cache_refresh_url">-</strong>
-          <input name="preview_cache_refresh_url" type="hidden" />
-        </div>
-        <label>App config JSON<textarea name="config_json" rows="5" spellcheck="false"></textarea></label>
-        <div class="inline-actions form-actions">
-          <button type="submit">${isEditingApp ? "Save and update app" : "Create and deploy app"}</button>
-          <button class="secondary" type="button" data-save-only>Save only</button>
-          <button class="secondary" type="button" data-derive>Derive URLs</button>
-          <button class="secondary" type="button" data-clear>${isEditingApp ? "Cancel edit" : "Clear"}</button>
-        </div>
-      `;
+      form.append(
+        dom("div", { class: "section-title-wrap" },
+          dom("h3", {}, isEditingApp ? "Edit application" : "Create application"),
+          dom("p", { class: "section-muted" },
+            isLockedForDeployment ? "This app is deploying. Changes are locked until the active operation finishes." : "Realm controls both the site boundary and Keycloak realm. Domain and cloud provider are inherited from the organization.",
+          ),
+        ),
+        dom("div", { class: "grid-two" },
+          dom("label", {},
+            "App name",
+            dom("input", { name: "app_key", required: "", placeholder: "customer-portal" }),
+          ),
+          dom("label", {},
+            "Realm",
+            dom("select", { name: "keycloak_realm" }),
+          ),
+          dom("label", {},
+            "Display name",
+            dom("input", { name: "display_name", placeholder: "Customer Portal" }),
+          ),
+          dom("label", {},
+            "App status",
+            dom("select", { name: "status" }),
+          ),
+          dom("label", {},
+            "Deployment strategy",
+            dom("select", { name: "deployment_strategy" }),
+          ),
+          dom("div", { class: "organization-app-form__readonly" },
+            dom("span", {}, "Domain (from organization)"),
+            dom("strong", { "data-readonly-value": "domain" }, "-"),
+            dom("input", { name: "domain", type: "hidden" }),
+          ),
+          dom("label", {},
+            "TFE project",
+            dom("input", { name: "terraform_project", placeholder: "Platform Apps" }),
+          ),
+          dom("label", {},
+            "Production subdomain",
+            dom("input", { name: "production_subdomain", placeholder: "customer-portal" }),
+          ),
+          dom("label", {},
+            "Preview subdomain",
+            dom("input", { name: "preview_subdomain", placeholder: "customer-portal-preview" }),
+          ),
+          dom("div", { class: "organization-app-form__readonly" },
+            dom("span", {}, "Production hostname"),
+            dom("strong", { "data-readonly-value": "production_hostname" }, "-"),
+            dom("input", { name: "production_hostname", type: "hidden" }),
+          ),
+          dom("div", { class: "organization-app-form__readonly" },
+            dom("span", {}, "Preview hostname"),
+            dom("strong", { "data-readonly-value": "preview_hostname" }, "-"),
+            dom("input", { name: "preview_hostname", type: "hidden" }),
+          ),
+          dom("div", { class: "organization-app-form__readonly" },
+            dom("span", {}, "Production URL"),
+            dom("strong", { "data-readonly-value": "production_url" }, "-"),
+            dom("input", { name: "production_url", type: "hidden" }),
+          ),
+          dom("div", { class: "organization-app-form__readonly" },
+            dom("span", {}, "Preview URL"),
+            dom("strong", { "data-readonly-value": "preview_url" }, "-"),
+            dom("input", { name: "preview_url", type: "hidden" }),
+          ),
+          dom("label", {},
+            "Prod auth app slug",
+            dom("input", { name: "app_auth_slug_production", placeholder: "customer-portal" }),
+          ),
+          dom("label", {},
+            "Preview auth app slug",
+            dom("input", { name: "app_auth_slug_preview", placeholder: "customer-portal-preview" }),
+          ),
+          dom("label", {},
+            "Prod Terraform workspace",
+            dom("input", { name: "terraform_workspace_production", placeholder: "customer-portal" }),
+          ),
+          dom("label", {},
+            "Preview Terraform workspace",
+            dom("input", { name: "terraform_workspace_preview", placeholder: "customer-portal-preview" }),
+          ),
+          dom("label", {},
+            "GitHub repo",
+            dom("input", {
+              name: "template_source_repo",
+              required: "",
+              placeholder: "https://github.com/dotcomrow/cloudflare-shell-template-app.git",
+            }),
+          ),
+          dom("label", {},
+            "Prod Git ref",
+            dom("input", { name: "template_ref", placeholder: "prod" }),
+          ),
+          dom("label", {},
+            "Pinned commit SHA",
+            dom("input", { name: "template_commit_sha", placeholder: "optional pinned commit" }),
+          ),
+          dom("label", {},
+            "Cache refresh",
+            dom("select", { name: "cache_refresh_enabled" }),
+          ),
+        ),
+        dom("div", { class: "organization-app-form__readonly organization-app-form__readonly--full" },
+          dom("span", {}, "Production cache refresh URL"),
+          dom("strong", { "data-readonly-value": "production_cache_refresh_url" }, "-"),
+          dom("input", { name: "production_cache_refresh_url", type: "hidden" }),
+        ),
+        dom("div", { class: "organization-app-form__readonly organization-app-form__readonly--full" },
+          dom("span", {}, "Preview cache refresh URL"),
+          dom("strong", { "data-readonly-value": "preview_cache_refresh_url" }, "-"),
+          dom("input", { name: "preview_cache_refresh_url", type: "hidden" }),
+        ),
+        dom("label", {},
+          "App config JSON",
+          dom("textarea", { name: "config_json", rows: "5", spellcheck: "false" }),
+        ),
+        dom("div", { class: "inline-actions form-actions" },
+          dom("button", { type: "submit" }, isEditingApp ? "Save and update app" : "Create and deploy app"),
+          dom("button", { class: "secondary", type: "button", "data-save-only": "" }, "Save only"),
+          dom("button", { class: "secondary", type: "button", "data-derive": "" }, "Derive URLs"),
+          dom("button", { class: "secondary", type: "button", "data-clear": "" }, isEditingApp ? "Cancel edit" : "Clear"),
+        ),
+      );
 
       fillPlatformSelect(form, "keycloak_realm", PLATFORM_REALMS, activeApp.keycloak_realm);
       fillPlatformSelect(form, "status", PLATFORM_APP_STATUSES, activeApp.status);
@@ -23748,42 +24107,42 @@ function createAuthGatewayPage(): HTMLElement {
 
     const accountForm = createElement("form", (formElement) => {
       formElement.className = "form-card";
-      formElement.innerHTML = `
-        <div class="grid-two">
-          <label>
-            Username
-            <input name="username" required placeholder="operator-1" />
-          </label>
-          <label>
-            Display Name
-            <input name="displayName" required placeholder="Operator One" />
-          </label>
-          <label>
-            Email
-            <input name="email" required type="email" placeholder="operator@internal" />
-          </label>
-          <label>
-            Role
-            <input name="role" required placeholder="Administrator" />
-          </label>
-          <label>
-            Status
-            <select name="status"></select>
-          </label>
-          <label>
-            Last active
-            <input name="lastActive" placeholder="2026-06-03T00:00:00Z" />
-          </label>
-        </div>
-        <label>
-          Notes
-          <textarea name="notes" rows="3" placeholder="Team, scope, owner notes"></textarea>
-        </label>
-        <div class="inline-actions form-actions">
-          <button type="submit">Save account</button>
-          <button class="secondary" type="button" data-reset-form>Cancel</button>
-        </div>
-      `;
+      formElement.append(
+        dom("div", { class: "grid-two" },
+          dom("label", {},
+            "Username",
+            dom("input", { name: "username", required: "", placeholder: "operator-1" }),
+          ),
+          dom("label", {},
+            "Display Name",
+            dom("input", { name: "displayName", required: "", placeholder: "Operator One" }),
+          ),
+          dom("label", {},
+            "Email",
+            dom("input", { name: "email", required: "", type: "email", placeholder: "operator@internal" }),
+          ),
+          dom("label", {},
+            "Role",
+            dom("input", { name: "role", required: "", placeholder: "Administrator" }),
+          ),
+          dom("label", {},
+            "Status",
+            dom("select", { name: "status" }),
+          ),
+          dom("label", {},
+            "Last active",
+            dom("input", { name: "lastActive", placeholder: "2026-06-03T00:00:00Z" }),
+          ),
+        ),
+        dom("label", {},
+          "Notes",
+          dom("textarea", { name: "notes", rows: "3", placeholder: "Team, scope, owner notes" }),
+        ),
+        dom("div", { class: "inline-actions form-actions" },
+          dom("button", { type: "submit" }, "Save account"),
+          dom("button", { class: "secondary", type: "button", "data-reset-form": "" }, "Cancel"),
+        ),
+      );
 
       const statusSelect = formElement.querySelector<HTMLSelectElement>("select[name='status']");
       if (statusSelect) {
@@ -23986,42 +24345,45 @@ function createAuthGatewayPage(): HTMLElement {
 
     const appForm = createElement("form", (formElement) => {
       formElement.className = "form-card";
-      formElement.innerHTML = `
-        <div class="section-title-wrap">
-          <h3>${activeAuthGatewayApp ? "Update auth app" : "Create auth app"}</h3>
-        </div>
-        <div class="grid-two">
-          <label>
-            Slug
-            <input name="auth_app_slug" required placeholder="mfe-internal-app" />
-          </label>
-          <label>
-            Display name
-            <input name="auth_app_display_name" required placeholder="Internal Application" />
-          </label>
-          <label>
-            Base URL
-            <input name="auth_app_base_url" required placeholder="https://internal.example" />
-          </label>
-          <label>
-            Enabled
-            <select name="auth_app_enabled"></select>
-          </label>
-          <label>
-            Module key
-            <input name="auth_app_module_key" placeholder="mfe-internal-app" />
-          </label>
-        </div>
-        <label>
-          Base URLs (one per line or comma-separated)
-          <textarea name="auth_app_base_urls" rows="4" placeholder="https://internal.example
-https://internal.example.backup"></textarea>
-        </label>
-        <div class="inline-actions form-actions">
-          <button type="submit">Save auth app</button>
-          <button class="secondary" type="button" data-reset-auth-form>Clear</button>
-        </div>
-      `;
+      formElement.append(
+        dom("div", { class: "section-title-wrap" },
+          dom("h3", {}, activeAuthGatewayApp ? "Update auth app" : "Create auth app"),
+        ),
+        dom("div", { class: "grid-two" },
+          dom("label", {},
+            "Slug",
+            dom("input", { name: "auth_app_slug", required: "", placeholder: "mfe-internal-app" }),
+          ),
+          dom("label", {},
+            "Display name",
+            dom("input", { name: "auth_app_display_name", required: "", placeholder: "Internal Application" }),
+          ),
+          dom("label", {},
+            "Base URL",
+            dom("input", { name: "auth_app_base_url", required: "", placeholder: "https://internal.example" }),
+          ),
+          dom("label", {},
+            "Enabled",
+            dom("select", { name: "auth_app_enabled" }),
+          ),
+          dom("label", {},
+            "Module key",
+            dom("input", { name: "auth_app_module_key", placeholder: "mfe-internal-app" }),
+          ),
+        ),
+        dom("label", {},
+          "Base URLs (one per line or comma-separated)",
+          dom("textarea", {
+            name: "auth_app_base_urls",
+            rows: "4",
+            placeholder: "https://internal.example\nhttps://internal.example.backup",
+          }),
+        ),
+        dom("div", { class: "inline-actions form-actions" },
+          dom("button", { type: "submit" }, "Save auth app"),
+          dom("button", { class: "secondary", type: "button", "data-reset-auth-form": "" }, "Clear"),
+        ),
+      );
 
       const enabledSelect = formElement.querySelector<HTMLSelectElement>("select[name='auth_app_enabled']");
       if (enabledSelect) {
@@ -24209,29 +24571,31 @@ function createMfeManagementPage(): HTMLElement {
       }),
       createElement("div", (toolbar) => {
         toolbar.className = "form-card module-browser-toolbar";
-        toolbar.innerHTML = `
-          <div class="section-title-wrap">
-            <h3>Module browser</h3>
-            <p class="section-muted">${formatPaginationRange(moduleOffset, state.mfeCatalog.length, moduleTotal, "module(s)")}</p>
-          </div>
-          <div class="grid-two">
-            <label>
-              Search module key / provider / component
-              <input name="query" type="search" placeholder="example-mfe" />
-            </label>
-            <label>
-              Channel
-              <select name="channel"></select>
-            </label>
-            <label>
-              Page size
-              <select name="page_size"></select>
-            </label>
-          </div>
-          <div class="inline-actions form-actions">
-            <button type="button" data-refresh>Reload modules</button>
-          </div>
-        `;
+        toolbar.append(
+          dom("div", { class: "section-title-wrap" },
+            dom("h3", {}, "Module browser"),
+            dom("p", { class: "section-muted" },
+              formatPaginationRange(moduleOffset, state.mfeCatalog.length, moduleTotal, "module(s)"),
+            ),
+          ),
+          dom("div", { class: "grid-two" },
+            dom("label", {},
+              "Search module key / provider / component",
+              dom("input", { name: "query", type: "search", placeholder: "example-mfe" }),
+            ),
+            dom("label", {},
+              "Channel",
+              dom("select", { name: "channel" }),
+            ),
+            dom("label", {},
+              "Page size",
+              dom("select", { name: "page_size" }),
+            ),
+          ),
+          dom("div", { class: "inline-actions form-actions" },
+            dom("button", { type: "button", "data-refresh": "" }, "Reload modules"),
+          ),
+        );
 
         const queryInput = toolbar.querySelector<HTMLInputElement>("input[name='query']");
         const channelSelect = toolbar.querySelector<HTMLSelectElement>("select[name='channel']");
@@ -26206,7 +26570,7 @@ export function mountInternalOperationsMfe(
         removeTouchNavigationPortal();
         uninstallInteractionScrollCapture();
         if (appRoot) {
-          appRoot.innerHTML = "";
+          appRoot.replaceChildren();
         }
       persistMfeRegistryConfig();
       persistAuthGatewayConfig();
