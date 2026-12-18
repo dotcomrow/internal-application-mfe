@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { notificationTestRequestPreferences } from "../preview/notification-request-preferences";
+import { notificationTestRequestPreferences } from "../src/ui/notification-request-preferences";
 
 const senderPreferences = {
   primary_provider_key: "web-push:browser_push",

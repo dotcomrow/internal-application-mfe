@@ -1,5 +1,5 @@
-import { mountInternalOperationsMfe } from "../preview/main";
-import type { InternalOperationsAppHandle } from "../preview/main";
+import { mountInternalOperationsMfe } from "./ui/main";
+import type { InternalOperationsAppHandle } from "./ui/main";
 import type { CmsModuleStyleSpec, ModuleAsyncConfig, ModuleContext, ModuleFactory, ModuleRuntime } from "./contracts";
 
 type ModuleRecord = Record<string, unknown>;

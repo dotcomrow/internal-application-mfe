@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 
-const mainSource = await readFile(new URL("../preview/main.ts", import.meta.url), "utf8");
+const mainSource = await readFile(new URL("../src/ui/main.ts", import.meta.url), "utf8");
 const moduleSource = await readFile(new URL("../src/operations-module.ts", import.meta.url), "utf8");
-const styleSource = await readFile(new URL("../preview/styles.ts", import.meta.url), "utf8");
+const styleSource = await readFile(new URL("../src/ui/styles.ts", import.meta.url), "utf8");
 
 function sourceSection(source, start, end) {
   const startIndex = source.indexOf(start);
@@ -418,7 +418,7 @@ test("deferred restoration is limited to focused controls and cancelled by user 
 
 test("every programmatically-created button has an explicit type", () => {
   const sourceFile = ts.createSourceFile(
-    "preview/main.ts",
+    "src/ui/main.ts",
     mainSource,
     ts.ScriptTarget.Latest,
     true,

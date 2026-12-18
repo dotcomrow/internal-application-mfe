@@ -9,7 +9,7 @@ const runtimeSource = [
   entrySource,
   await readFile("src/contract-adapter.ts", "utf8"),
   await readFile("src/operations-module.ts", "utf8"),
-  await readFile("preview/main.ts", "utf8"),
+  await readFile("src/ui/main.ts", "utf8"),
 ].join("\n");
 
 assertValidModuleManifest(contractManifest);

@@ -16,7 +16,7 @@ Use this pattern for new MFEs and when migrating older views.
 
 ## Reference flow
 
-The System Status implementation in `preview/main.ts` is the reference example:
+The System Status implementation in `src/ui/main.ts` is the reference example:
 
 - `fetchVmStatsViaGraphQL` runs section requests in parallel and returns one combined snapshot.
 - `getSystemStatusInitialSnapshotSections` requests summary data plus the active detail tab.
