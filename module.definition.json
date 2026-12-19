@@ -628,6 +628,40 @@
           "notification_context": { "type": ["object", "null"], "description": "Token-free routing context used by the deployment service for terminal notifications.", "additionalProperties": true }
         }
       },
+      "android_store_request": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["app_id", "mode"],
+        "additionalProperties": false,
+        "properties": {
+          "app_id": { "type": "string", "format": "uuid" },
+          "mode": { "enum": ["list", "build", "sign", "upload"] }
+        }
+      },
+      "android_store_result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["runs"],
+        "additionalProperties": false,
+        "properties": {
+          "runs": {
+            "type": "array", "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": ["id", "mode", "status", "conclusion", "url"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "integer", "minimum": 1 },
+                "mode": { "enum": ["build", "sign", "upload"] },
+                "status": { "type": "string" },
+                "conclusion": { "type": ["string", "null"] },
+                "url": { "type": "string", "format": "uri" },
+                "created_at": { "type": "string", "format": "date-time" }
+              }
+            }
+          }
+        }
+      },
       "platform_app_result": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://schemas.suncoast.systems/platform-app-operation.result.schema.json",

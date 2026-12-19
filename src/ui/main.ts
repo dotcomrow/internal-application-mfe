@@ -19742,6 +19742,11 @@ function createPlatformManagementPage(): HTMLElement {
         }),
       );
 
+      if (app.keycloak_realm === "internal" && app.app_key === "internal"
+          && app.preview_hostname === "internal-preview.suncoast.systems") {
+        panel.append(createAndroidStoreReleasePanel(app));
+      }
+
       if (app.last_error) {
         panel.append(
           createElement("p", (notice) => {
@@ -19751,6 +19756,75 @@ function createPlatformManagementPage(): HTMLElement {
         );
       }
     });
+  }
+
+  function createAndroidStoreReleasePanel(app: PlatformApp): HTMLElement {
+    const panel = createElement("section", (element) => {
+      element.className = "form-card";
+      element.setAttribute("aria-label", "Store releases");
+    });
+    const status = createElement("p", (element) => {
+      element.className = "section-muted";
+      element.setAttribute("role", "status");
+      element.textContent = "Google Play · Internal Preview · Internal testing";
+    });
+    const runs = createElement("ul", (element) => {
+      element.setAttribute("aria-label", "Recent Google Play builds");
+    });
+    const actions = createElement("div", (element) => {
+      element.className = "inline-actions";
+    });
+    const modes = [
+      ["build", "Build Android bundle"], ["sign", "Sign first Play bundle"],
+      ["upload", "Submit to Internal testing"], ["list", "Refresh store builds"],
+    ] as const;
+    const buttons = modes.map(([mode, label]) => createElement("button", (button) => {
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        if (mode === "upload" && !window.confirm("Submit an Android build to Google Play Internal testing for Suncoast Internal Preview?")) return;
+        for (const control of buttons) control.disabled = true;
+        status.textContent = mode === "list" ? "Checking Google Play builds…" : "Requesting the Android build…";
+        try {
+          const requestId = crypto.randomUUID();
+          const receipt = await submitPlatformContractOperation({
+            type: "internal.platform.app-android-release",
+            version: "1.0.0",
+            idempotencyKey: requestId,
+            payload: { app_id: app.id, mode },
+            resource: { kind: "platform.app", id: app.id, displayName: "Internal Preview" },
+          });
+          const result = asRecord(receipt.result);
+          const items = Array.isArray(result?.runs) ? result.runs : [];
+          runs.replaceChildren();
+          for (const item of items) {
+            const run = asRecord(item);
+            const id = run?.id;
+            if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+            runs.append(createElement("li", (row) => {
+              const result = asString(run?.conclusion || run?.status);
+              row.append(createElement("a", (link) => {
+                link.href = `https://github.com/dotcomrow/cloudflare-shell-template-app/actions/runs/${id}`;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.textContent = `Build ${id}`;
+              }), ` · ${asString(run?.mode)} · ${result}`);
+            }));
+          }
+          status.textContent = mode === "list"
+            ? (items.length ? "Recent GitHub builds" : "No Google Play builds yet.")
+            : "Build requested. Open the GitHub run for the artifact and upload result.";
+        } catch (error) {
+          status.textContent = formatPlatformManagementError(error, "Could not complete the Android store request.");
+        } finally {
+          for (const control of buttons) control.disabled = false;
+        }
+      });
+    }));
+    actions.append(...buttons);
+    panel.append(createElement("h4", (heading) => { heading.textContent = "Store releases"; }), status, actions, runs);
+    return panel;
   }
 
   function createPlatformAppFact(label: string, value: string): HTMLElement {

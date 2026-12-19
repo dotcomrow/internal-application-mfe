@@ -128,6 +128,7 @@ for (const [type, operationName] of [
   }
 }
 for (const [type, operationName, safety, requiresConfirmation, requestSchemaKey, resultSchemaKey] of [
+  ["internal.platform.app-android-release", "platform.app.android-release", "idempotent-write", false, "android_store_request", "android_store_result"],
   ["internal.platform.app-deployment.queue", "platform.app.deploy", "idempotent-write", false, "platform_app_request", "platform_app_result"],
   ["internal.platform.app-destroy.queue", "platform.app.destroy", "destructive", true, "platform_app_request", "platform_app_result"],
   ["internal.platform.notification.queue", "platform.notification.queue", "idempotent-write", false, "platform_notification_request", "platform_notification_result"],
