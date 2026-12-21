@@ -2,6 +2,8 @@
 // Mobile-first shell with compact navigation and CRUD for auth gateway accounts + MFE inventory.
 
 import { INTERNAL_OPERATIONS_UI_STYLES } from "./styles";
+import { createElement, dom } from "./dom";
+import { createAndroidStoreReleasePanel } from "./android-store-releases";
 import { setEmailPreview } from "./email-preview";
 import { billingChannel, createBillingPagesEditor, type BillingPage, type BillingSettings } from "./billing-pages";
 import {
@@ -3637,6 +3639,7 @@ let platformManagementStatusPollHandle: number | null = null;
 const platformOperationOpenDetailKeys = new Set<string>();
 let editingPlatformAppId: string | null = null;
 let selectedPlatformAppDetailId: string | null = null;
+let androidStoreReleasePanel: (ReturnType<typeof createAndroidStoreReleasePanel> & { appId: string }) | undefined;
 let editingPlatformOrganizationId: string | null = null;
 let creatingPlatformOrganization = false;
 let platformOperationInFlightKey: string | null = null;
@@ -7516,6 +7519,7 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   contractNotificationsActiveReported = false;
 
   if (changed && previous) {
+    androidStoreReleasePanel = undefined;
     void invalidateContractAdministrativeCaches("auth_snapshot_changed");
     if (activeContractRuntime) {
       void hydrateContractStorage(activeContractRuntime, activeMountRawProps);
@@ -8649,31 +8653,6 @@ function setPlatformManagementConfigFromProps(rawProps: unknown): void {
     platformManagementError = null;
   }
   persistPlatformManagementConfig();
-}
-
-function createElement<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  init?: (element: HTMLElementTagNameMap[K]) => void,
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (init) {
-    init(element);
-  }
-  return element;
-}
-
-function dom<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  attributes: Record<string, string | number | boolean> = {},
-  ...children: Array<Node | string>
-): HTMLElementTagNameMap[K] {
-  return createElement(tag, (element) => {
-    for (const [name, value] of Object.entries(attributes)) {
-      if (value === false) continue;
-      element.setAttribute(name, value === true ? "" : String(value));
-    }
-    element.append(...children);
-  });
 }
 
 function saveState(): void {
@@ -19468,7 +19447,7 @@ function createPlatformManagementPage(): HTMLElement {
         render();
       });
       card.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") {
+        if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) {
           return;
         }
         event.preventDefault();
@@ -19533,6 +19512,19 @@ function createPlatformManagementPage(): HTMLElement {
                 render();
               });
             }),
+            ...(isAndroidStoreReleaseApp(app) ? [createElement("button", (button) => {
+              button.type = "button";
+              button.className = "secondary store-release-shortcut";
+              button.textContent = "Android releases";
+              button.addEventListener("click", () => {
+                selectedPlatformAppDetailId = app.id;
+                platformDeploymentsPanel = "workspace";
+                render();
+                window.requestAnimationFrame(() => {
+                  if (selectedPlatformAppDetailId === app.id) androidStoreReleasePanel?.heading.focus();
+                });
+              });
+            })] : []),
             createElement("button", (button) => {
               button.type = "button";
               button.textContent = isLockedForDeployment ? "Locked" : isEditing ? "Editing" : "Edit";
@@ -19653,6 +19645,7 @@ function createPlatformManagementPage(): HTMLElement {
             }),
           );
         }),
+        ...(isAndroidStoreReleaseApp(app) ? [getAndroidStoreReleasePanel(app)] : []),
         createElement("div", (facts) => {
           facts.className = "organization-app-detail__facts";
           facts.append(
@@ -19742,11 +19735,6 @@ function createPlatformManagementPage(): HTMLElement {
         }),
       );
 
-      if (app.keycloak_realm === "internal" && app.app_key === "internal"
-          && app.preview_hostname === "internal-preview.suncoast.systems") {
-        panel.append(createAndroidStoreReleasePanel(app));
-      }
-
       if (app.last_error) {
         panel.append(
           createElement("p", (notice) => {
@@ -19758,73 +19746,29 @@ function createPlatformManagementPage(): HTMLElement {
     });
   }
 
-  function createAndroidStoreReleasePanel(app: PlatformApp): HTMLElement {
-    const panel = createElement("section", (element) => {
-      element.className = "form-card";
-      element.setAttribute("aria-label", "Store releases");
-    });
-    const status = createElement("p", (element) => {
-      element.className = "section-muted";
-      element.setAttribute("role", "status");
-      element.textContent = "Google Play · Internal Preview · Internal testing";
-    });
-    const runs = createElement("ul", (element) => {
-      element.setAttribute("aria-label", "Recent Google Play builds");
-    });
-    const actions = createElement("div", (element) => {
-      element.className = "inline-actions";
-    });
-    const modes = [
-      ["build", "Build Android bundle"], ["sign", "Sign first Play bundle"],
-      ["upload", "Submit to Internal testing"], ["list", "Refresh store builds"],
-    ] as const;
-    const buttons = modes.map(([mode, label]) => createElement("button", (button) => {
-      button.type = "button";
-      button.className = "secondary";
-      button.textContent = label;
-      button.addEventListener("click", async () => {
-        if (mode === "upload" && !window.confirm("Submit an Android build to Google Play Internal testing for Suncoast Internal Preview?")) return;
-        for (const control of buttons) control.disabled = true;
-        status.textContent = mode === "list" ? "Checking Google Play builds…" : "Requesting the Android build…";
-        try {
-          const requestId = crypto.randomUUID();
+  function isAndroidStoreReleaseApp(app: PlatformApp): boolean {
+    return app.keycloak_realm === "internal" && app.app_key === "internal"
+      && app.preview_hostname === "internal-preview.suncoast.systems";
+  }
+
+  function getAndroidStoreReleasePanel(app: PlatformApp): HTMLElement {
+    if (androidStoreReleasePanel?.appId !== app.id) {
+      androidStoreReleasePanel = {
+        appId: app.id,
+        ...createAndroidStoreReleasePanel(async (mode) => {
           const receipt = await submitPlatformContractOperation({
             type: "internal.platform.app-android-release",
             version: "1.0.0",
-            idempotencyKey: requestId,
+            idempotencyKey: crypto.randomUUID(),
             payload: { app_id: app.id, mode },
             resource: { kind: "platform.app", id: app.id, displayName: "Internal Preview" },
           });
-          const result = asRecord(receipt.result);
-          const items = Array.isArray(result?.runs) ? result.runs : [];
-          runs.replaceChildren();
-          for (const item of items) {
-            const run = asRecord(item);
-            const id = run?.id;
-            if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
-            runs.append(createElement("li", (row) => {
-              const result = asString(run?.conclusion || run?.status);
-              row.append(createElement("a", (link) => {
-                link.href = `https://github.com/dotcomrow/cloudflare-shell-template-app/actions/runs/${id}`;
-                link.target = "_blank";
-                link.rel = "noopener noreferrer";
-                link.textContent = `Build ${id}`;
-              }), ` · ${asString(run?.mode)} · ${result}`);
-            }));
-          }
-          status.textContent = mode === "list"
-            ? (items.length ? "Recent GitHub builds" : "No Google Play builds yet.")
-            : "Build requested. Open the GitHub run for the artifact and upload result.";
-        } catch (error) {
-          status.textContent = formatPlatformManagementError(error, "Could not complete the Android store request.");
-        } finally {
-          for (const control of buttons) control.disabled = false;
-        }
-      });
-    }));
-    actions.append(...buttons);
-    panel.append(createElement("h4", (heading) => { heading.textContent = "Store releases"; }), status, actions, runs);
-    return panel;
+          return receipt.result;
+        }, (error) => formatPlatformManagementError(error, "Could not complete the Android store request.")),
+      };
+    }
+    if (!androidStoreReleasePanel.element.isConnected) void androidStoreReleasePanel.refresh();
+    return androidStoreReleasePanel.element;
   }
 
   function createPlatformAppFact(label: string, value: string): HTMLElement {
@@ -26176,6 +26120,7 @@ export function mountInternalOperationsMfe(
   }
   assertRequiredContractCapabilities(contractRuntime);
   billingPagesEditor = undefined;
+  androidStoreReleasePanel = undefined;
   applyPreviewStyles();
   appRoot = host;
   activeContractRuntime = contractRuntime;
@@ -26242,6 +26187,7 @@ export function mountInternalOperationsMfe(
         contractPreferencesHydratedIdentityKey = null;
         contractStorageWriteChains.clear();
         activeMountRawProps = undefined;
+        androidStoreReleasePanel = undefined;
         uninstallContractExperienceBridge();
         uninstallContractAuthBridge();
         activeContractRuntime = undefined;

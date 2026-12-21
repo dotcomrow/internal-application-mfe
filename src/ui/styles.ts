@@ -3152,6 +3152,85 @@ button:disabled {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.store-releases {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: clamp(0.75rem, 2.5vw, 1rem);
+  background: var(--app-surface-2);
+}
+.store-release-header,
+.store-release-action,
+.store-release-run {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.store-releases :is(h4, h5, p) {
+  margin: 0;
+}
+.store-release-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.5rem;
+}
+.store-release-action,
+.store-release-run {
+  align-content: start;
+  border: 1px solid var(--app-border);
+  border-radius: 9px;
+  background: var(--app-surface);
+  padding: 0.7rem;
+}
+.store-release-action {
+  grid-template-rows: auto 1fr auto;
+}
+.store-release-action button {
+  justify-self: start;
+}
+.store-release-history-header,
+.store-release-run__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.65rem;
+}
+.store-release-history {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.store-release-run .inline-actions {
+  gap: 0.25rem 0.8rem;
+}
+.store-release-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--app-brand);
+  text-underline-offset: 0.17em;
+}
+.store-release-link--download {
+  font-weight: 700;
+}
+.store-release-shortcut,
+.store-releases button,
+.store-release-earlier summary {
+  min-height: 44px;
+}
+.store-release-earlier summary {
+  align-content: center;
+  cursor: pointer;
+}
+.store-release-link:focus-visible,
+.store-release-earlier summary:focus-visible,
+.store-release-header h4:focus-visible {
+  outline: 2px solid var(--app-brand-strong);
+  outline-offset: 3px;
+}
 @media (max-width: 900px) {
   .organization-management-grid {
     grid-template-columns: 1fr;
