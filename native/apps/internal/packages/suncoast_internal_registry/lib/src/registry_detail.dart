@@ -6,12 +6,14 @@ class _RegistryDetail extends StatefulWidget {
     required this.collection,
     required this.registryKey,
     required this.previewRegistry,
+    required this.allowProductionPromotion,
   });
 
   final ModuleServices services;
   final RegistryCollection collection;
   final String registryKey;
   final bool previewRegistry;
+  final bool allowProductionPromotion;
 
   @override
   State<_RegistryDetail> createState() => _RegistryDetailState();
@@ -262,6 +264,7 @@ class _RegistryDetailState extends State<_RegistryDetail> {
   ) {
     final channel = row['channel'];
     final toProduction =
+        widget.allowProductionPromotion &&
         !widget.previewRegistry &&
         channel == 'preview' &&
         _can(detail, 'mfe.promote-production');

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_flutter_shell/suncoast_flutter_shell.dart';
 import 'package:suncoast_internal/compiled_modules.dart';
 import 'package:suncoast_internal/main.dart';
+import 'package:suncoast_internal_registry/suncoast_internal_registry.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 class _RegistryShell implements ShellServices {
@@ -143,7 +144,12 @@ class _RegistryShell implements ShellServices {
   }
 }
 
-Future<void> _open(WidgetTester tester, _RegistryShell shell, String id) async {
+Future<void> _open(
+  WidgetTester tester,
+  _RegistryShell shell,
+  String id, {
+  bool production = false,
+}) async {
   await tester.binding.setSurfaceSize(const Size(320, 800));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
@@ -151,7 +157,18 @@ Future<void> _open(WidgetTester tester, _RegistryShell shell, String id) async {
       shell: shell,
       initiallySignedIn: true,
       profile: internalProfile,
-      registeredModules: internalModules,
+      registeredModules: {
+        ...internalModules,
+        if (production)
+          'internal.mfes': (
+            label: 'MFEs',
+            build: (services) => InternalRegistry(
+              services: services,
+              collection: RegistryCollection.modules,
+              allowProductionPromotion: true,
+            ),
+          ),
+      },
       configuration: {
         'version': 1,
         'modules': [
@@ -312,7 +329,7 @@ void main() {
     tester,
   ) async {
     final shell = _RegistryShell()..writeAllowed = true;
-    await _open(tester, shell, 'mfes');
+    await _open(tester, shell, 'mfes', production: true);
     await tester.tap(find.text('signal.research'));
     await tester.pumpAndSettle();
     final promote = find.text('Promote to Production');
@@ -343,5 +360,16 @@ void main() {
       'source_channel': 'preview',
       'target_channel': 'prod',
     });
+  });
+
+  testWidgets('Internal Preview cannot show the production promotion action', (
+    tester,
+  ) async {
+    final shell = _RegistryShell()..productionPromotionAllowed = true;
+    await _open(tester, shell, 'mfes');
+    await tester.tap(find.text('signal.research'));
+    await tester.pumpAndSettle();
+    expect(find.text('preview-only-release'), findsOneWidget);
+    expect(find.text('Promote to Production'), findsNothing);
   });
 }

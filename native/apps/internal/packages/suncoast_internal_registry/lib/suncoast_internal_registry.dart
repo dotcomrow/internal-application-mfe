@@ -30,11 +30,13 @@ class InternalRegistry extends StatefulWidget {
     required this.services,
     required this.collection,
     this.showPreviewRegistry = false,
+    this.allowProductionPromotion = false,
   });
 
   final ModuleServices services;
   final RegistryCollection collection;
   final bool showPreviewRegistry;
+  final bool allowProductionPromotion;
 
   @override
   State<InternalRegistry> createState() => _InternalRegistryState();
@@ -224,6 +226,7 @@ class _InternalRegistryState extends State<InternalRegistry> {
           collection: widget.collection,
           registryKey: key,
           previewRegistry: _previewRegistry,
+          allowProductionPromotion: widget.allowProductionPromotion,
         ),
       ),
     );
