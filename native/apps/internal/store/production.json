@@ -1,6 +1,15 @@
 {
   "app": "internal",
   "release_channel": "production",
+  "web": {
+    "client": "flutter"
+  },
+  "flutter": {
+    "display_name": "Suncoast Internal",
+    "app_host": "internal.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal"
+  },
   "ios": {
     "project": "native/apple/ios/App.xcodeproj",
     "scheme": "Suncoast",
