@@ -1,0 +1,27 @@
+name: Stage the pinned shared Flutter shell
+description: Prepare the shared Flutter and Android libraries for this Internal app checkout
+inputs:
+  token:
+    description: Read-only GitHub token for the shared shell repository
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read the app's shell revision
+      id: revision
+      shell: bash
+      run: |
+        revision=$(cat native/apps/internal/shared-shell-revision)
+        [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+        printf 'ref=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      with:
+        repository: dotcomrow/cloudflare-shell-template-app
+        ref: ${{ steps.revision.outputs.ref }}
+        token: ${{ inputs.token }}
+        path: .suncoast-shell
+        persist-credentials: false
+    - name: Stage the shared libraries
+      shell: bash
+      run: bash scripts/stage-shared-flutter.sh
+    - uses: ./.suncoast-shell/.github/actions/setup-native-flutter

@@ -1,0 +1,101 @@
+name: Internal Flutter checks
+
+on:
+  pull_request:
+    branches: [prod]
+  merge_group:
+    branches: [prod]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/stage-shared-flutter
+        with:
+          token: ${{ secrets.SUNCOAST_SHARED_SHELL_READ_TOKEN }}
+      - name: Analyze and test the app
+        working-directory: native/apps/internal
+        run: |
+          flutter pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test packages
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+  build:
+    name: Internal build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-latest
+            command: flutter build appbundle --no-pub
+            artifact: native/apps/internal/build/app/outputs/bundle/release/app-release.aab
+          - platform: ios
+            runner: macos-26
+            command: flutter build ios --simulator --no-codesign --no-pub
+            artifact: native/apps/internal/build/ios/iphonesimulator/Runner.app
+          - platform: macos
+            runner: macos-26
+            command: flutter build macos --debug --no-pub
+            artifact: native/apps/internal/build/macos/Build/Products/Debug/*.app
+          - platform: web
+            runner: ubuntu-latest
+            command: |
+              flutter build web --base-href /flutter/ --no-pub --no-web-resources-cdn --pwa-strategy=none
+              node --check build/web/flutter_bootstrap.js
+            artifact: native/apps/internal/build/web
+          - platform: windows
+            runner: windows-2025
+            command: flutter build windows --no-pub
+            artifact: native/apps/internal/build/windows/x64/runner/Release
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: ./.github/actions/stage-shared-flutter
+        with:
+          token: ${{ secrets.SUNCOAST_SHARED_SHELL_READ_TOKEN }}
+      - name: Compile with the shared shell
+        working-directory: native/apps/internal
+        run: |
+          flutter pub get --enforce-lockfile
+          ${{ matrix.command }}
+      - name: Verify the legacy Android pilot
+        if: matrix.platform == 'android'
+        working-directory: native/apps/internal/legacy-android
+        run: ./gradlew --no-daemon :reply:check :app:check
+      - name: Retain the unsigned app
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: internal-flutter-${{ matrix.platform }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 7
+
+  compatibility:
+    name: Internal native compatibility
+    if: always()
+    needs: [checks, build]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHECKS: ${{ needs.checks.result }}
+          BUILD: ${{ needs.build.result }}
+        run: test "$CHECKS" = success && test "$BUILD" = success
