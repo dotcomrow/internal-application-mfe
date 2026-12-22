@@ -6,3 +6,6 @@ dev-dist
 !.env.local.example
 !.env.production.example
 .DS_Store
+/native/flutter/
+/.suncoast-shell/
+/native/apps/internal/legacy-android/reply/
