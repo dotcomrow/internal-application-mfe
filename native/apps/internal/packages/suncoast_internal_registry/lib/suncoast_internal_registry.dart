@@ -181,6 +181,8 @@ class _InternalRegistryState extends State<InternalRegistry> {
                 Text(
                   error is GraphqlFailure && error.kind == GraphqlError.denied
                       ? 'You do not have access to the registry.'
+                      : _previewRegistry
+                      ? 'The Preview registry is unavailable. Refresh to try again.'
                       : 'Unable to load the registry. Try refreshing.',
                 )
               else if (rawItems is! List || total is! int)

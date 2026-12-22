@@ -10,9 +10,11 @@ class _RegistryShell implements ShellServices {
   final requests = <Map<String, dynamic>>[];
   final operations = <String>[];
   final _receipts = <String, Map<String, dynamic>>{};
+  final _unavailableRequests = <String>{};
   bool accessDenied = false;
   bool writeAllowed = false;
   bool productionPromotionAllowed = false;
+  bool previewUnavailable = false;
   final writes = <Map<String, dynamic>>[];
 
   @override
@@ -41,6 +43,13 @@ class _RegistryShell implements ShellServices {
     final operation = input['operation'] as String;
     operations.add(operation);
     final requestId = input['request_id'] as String;
+    if (previewUnavailable &&
+        operation == 'platform.registry.preview.inventory.read') {
+      _unavailableRequests.add(requestId);
+      return {
+        'publish_async_request': {'request_id': requestId},
+      };
+    }
     final modules = payload['collection'] == 'modules';
     if (operation == 'platform.registry.auth-app.update' ||
         operation == 'platform.registry.mfe.promote' ||
@@ -132,11 +141,14 @@ class _RegistryShell implements ShellServices {
   }) async* {
     expect(operationName, 'StreamPlatformOperation');
     final id = variables['operationId'] as String;
+    if (_unavailableRequests.contains(id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     yield {
       'graphql_client_async_messages': [
         {
           'request_id': id,
-          'status': 'succeeded',
+          'status': _unavailableRequests.contains(id) ? 'failed' : 'succeeded',
           'response_payload': _receipts[id],
         },
       ],
@@ -372,4 +384,37 @@ void main() {
     expect(find.text('preview-only-release'), findsOneWidget);
     expect(find.text('Promote to Production'), findsNothing);
   });
+
+  testWidgets(
+    'Preview registry can recover without falling back to production',
+    (tester) async {
+      final shell = _RegistryShell()
+        ..previewUnavailable = true
+        ..writeAllowed = true;
+      await _open(tester, shell, 'mfes');
+      await tester.tap(find.text('Preview registry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The Preview registry is unavailable. Refresh to try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('signal.research'), findsNothing);
+      expect(shell.operations, [
+        'platform.registry.inventory.read',
+        'platform.registry.preview.inventory.read',
+      ]);
+      expect(shell.writes, isEmpty);
+
+      shell.previewUnavailable = false;
+      await tester.tap(find.byTooltip('Refresh'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('signal.research'));
+      await tester.pumpAndSettle();
+      expect(shell.operations.last, 'platform.registry.preview.detail.read');
+      expect(find.byTooltip('Promote older-release'), findsOneWidget);
+      expect(find.text('Promote to Production'), findsNothing);
+    },
+  );
 }
