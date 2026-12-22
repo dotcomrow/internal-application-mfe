@@ -7,6 +7,7 @@ import 'app_configuration.dart';
 import 'app_editor.dart';
 import 'deployment_controls.dart';
 import 'deployment_details.dart';
+import 'deployment_secrets.dart';
 import 'organization_editor.dart';
 import 'platform.dart';
 import 'presentation.dart';
@@ -49,6 +50,18 @@ class _InternalOrganizationsState extends State<InternalOrganizations> {
       icon: const Icon(Icons.add),
       label: const Text('Create organization'),
     ),
+    heading: [
+      ListTile(
+        leading: const Icon(Icons.key_outlined),
+        title: const Text('Deployment secrets'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => DeploymentSecretsEditor(platform: _platform),
+          ),
+        ),
+      ),
+    ],
     rows: (organizations) => [
       for (final organization in organizations)
         Card(

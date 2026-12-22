@@ -43,6 +43,18 @@ class _EditorShell implements ShellServices {
     },
   };
   final organizationWrites = <Map<String, dynamic>>[];
+  final secretWrites = <Map<String, dynamic>>[];
+  final deploySecrets = <String, dynamic>{
+    'tfe_token': 'fixture-tfe-token',
+    'tfe_agent_pool_id': 'apool-fixture',
+    'tfe_organization': 'fixture-org',
+    'cloudflare_token': 'fixture-cloudflare-token',
+    'cloudflare_account_id': 'fixture-account',
+    'cloudflare_zone_id': 'fixture-zone',
+    'github_auth_mode': 'github_app',
+    'github_app_id': '10000',
+    'github_app_installation_id': '20000',
+  };
   final writes = <Map<String, dynamic>>[];
   final deployments = <Map<String, dynamic>>[];
   bool operationRunning = false;
@@ -92,7 +104,18 @@ class _EditorShell implements ShellServices {
     expect(operationName, 'PlatformManagementAction');
 
     Object? response;
-    if (document.contains('readitemsplatformorganizations')) {
+    if (document.contains('getplatformdeploysecrets')) {
+      response = {
+        'ok': true,
+        'configured_keys': [...deploySecrets.keys, 'github_app_private_key'],
+        ...deploySecrets,
+      };
+    } else if (document.contains('saveplatformdeploysecrets')) {
+      final body = input['body'] as Map<String, dynamic>;
+      secretWrites.add(body);
+      deploySecrets.addAll(body);
+      response = {'ok': true};
+    } else if (document.contains('readitemsplatformorganizations')) {
       final id = input['query']['filter[id][_eq]'];
       response = organizations.values
           .where((record) => id == null || record['id'] == id)
@@ -171,6 +194,41 @@ Future<void> _openEdit(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'updates deployment secrets from Organization without revealing saved values',
+    (tester) async {
+      final shell = _EditorShell();
+      await _open(tester, shell);
+      await _tap(tester, find.byTooltip('Open navigation menu'));
+      await _tap(tester, find.text('Organization'));
+      await _tap(tester, find.text('Deployment secrets'));
+      final tokenField = find.byKey(const ValueKey('cloudflare_token'));
+      final field = tester.widget<TextField>(tokenField);
+      expect(field.controller!.text, isEmpty);
+      expect(field.obscureText, isTrue);
+      expect(find.text('fixture-tfe-token'), findsNothing);
+      await tester.enterText(tokenField, 'replacement-cloudflare');
+      final save = find.widgetWithText(FilledButton, 'Save deployment secrets');
+      await tester.scrollUntilVisible(
+        save,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await _tap(tester, save);
+      final write = shell.secretWrites.single;
+      expect(write['cloudflare_token'], 'replacement-cloudflare');
+      expect(write['tfe_token'], 'fixture-tfe-token');
+      expect(write['github_auth_mode'], 'github_app');
+      expect(write['github_app_private_key'], isEmpty);
+      expect(find.text('Deployment secrets saved to Vault.'), findsOneWidget);
+    },
+  );
+
   testWidgets('creates and edits organization settings from phone layout', (
     tester,
   ) async {
