@@ -100,10 +100,12 @@ final class RuntimeRun {
     if (run == null || _text(run['id']).isEmpty) {
       throw const GraphqlFailure();
     }
-    return RuntimeRun(
-      RuntimeResult(run),
-      _records(body['steps']).map(RuntimeResult.new).toList(),
-    );
+    final steps = _records(body['steps']).map(RuntimeResult.new).toList()
+      ..sort((left, right) {
+        final order = left.order.compareTo(right.order);
+        return order == 0 ? left.name.compareTo(right.name) : order;
+      });
+    return RuntimeRun(RuntimeResult(run), steps);
   }
 
   final RuntimeResult header;
@@ -118,12 +120,15 @@ final class RuntimeResult {
 
   final Map<String, dynamic> row;
 
-  String get name => _text(row['name'], _text(row['step_key']));
+  String get stepKey => _text(row['step_key']);
+  String get name => _text(row['name'], stepKey);
+  num get order => _duration(row['sort']) ?? 0;
   String get status => _text(row['status'], 'unknown');
   String get severity => _text(row['severity'], 'unknown');
   String get summary => _text(row['summary']);
   String get error => _text(row['error']);
   num? get durationMs => _duration(row['duration_ms']);
+  DateTime? get startedAt => DateTime.tryParse(_text(row['started_at']));
 }
 
 Map<String, dynamic>? _record(Object? value) =>

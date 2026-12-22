@@ -253,11 +253,14 @@ final class InternalPlatform {
     );
   }
 
+  static const _deploymentFields =
+      'id,app_id.id,operation_type,status,requested_at,started_at,finished_at,date_created';
+
   Future<List<DeploymentRecord>> loadDeployments(String appId) async {
     final rows = await _readInventory(
       'gravitee_directus_api_readitemsplatformappoperations',
       {
-        'fields': 'id,app_id.id,operation_type,status,requested_at,started_at,finished_at,date_created',
+        'fields': _deploymentFields,
         'filter[app_id][_eq]': appId,
         'sort': '-date_created',
         'limit': 30,
@@ -266,6 +269,50 @@ final class InternalPlatform {
     return [
       for (final row in rows)
         if (_appId(row['app_id']) == appId) DeploymentRecord.fromRow(row),
+    ];
+  }
+
+  Future<DeploymentRecord> loadDeployment(String appId, String id) async {
+    final rows = await _readInventory(
+      'gravitee_directus_api_readitemsplatformappoperations',
+      {
+        'fields':
+            '$_deploymentFields,execution_provider,terraform_workspace,'
+            'terraform_run_id,error_message',
+        'filter[app_id][_eq]': appId,
+        'filter[id][_eq]': id,
+        'limit': 1,
+      },
+    );
+    final row = rows
+        .where((row) => _appId(row['app_id']) == appId && row['id'] == id)
+        .firstOrNull;
+    if (row == null) throw const GraphqlFailure();
+    return DeploymentRecord.fromRow(row);
+  }
+
+  Future<List<DeploymentStep>> loadDeploymentSteps(
+    String appId,
+    String operationId,
+  ) async {
+    final rows = await _readInventory(
+      'gravitee_directus_api_readitemsplatformappoperationsteps',
+      {
+        'fields':
+            'app_id.id,operation_id.id,step_key,step_label,status,sequence,'
+            'message,error_message,started_at,finished_at,duration_ms',
+        'filter[app_id][_eq]': appId,
+        'filter[operation_id][_eq]': operationId,
+        'sort': 'sequence,date_created',
+        'limit': 100,
+      },
+    );
+    return [
+      for (final row in rows)
+        if (_appId(row['app_id']) == appId &&
+            _appId(row['operation_id']) == operationId &&
+            _text(row['step_key']).isNotEmpty)
+          DeploymentStep(row),
     ];
   }
 
@@ -353,6 +400,12 @@ final class DeploymentRecord {
     this.date, {
     required this.id,
     this.finished = false,
+    this.startedAt,
+    this.finishedAt,
+    this.provider = '',
+    this.workspace = '',
+    this.runId = '',
+    this.error = '',
   });
 
   factory DeploymentRecord.fromRow(Map<String, dynamic> row) =>
@@ -365,6 +418,12 @@ final class DeploymentRecord {
             _date(row['date_created']),
         id: _text(row['id']),
         finished: _date(row['finished_at']) != null,
+        startedAt: _date(row['started_at']),
+        finishedAt: _date(row['finished_at']),
+        provider: _text(row['execution_provider']),
+        workspace: _text(row['terraform_workspace']),
+        runId: _text(row['terraform_run_id']),
+        error: _text(row['error_message']),
       );
 
   final String type;
@@ -372,10 +431,31 @@ final class DeploymentRecord {
   final DateTime? date;
   final String id;
   final bool finished;
+  final DateTime? startedAt;
+  final DateTime? finishedAt;
+  final String provider;
+  final String workspace;
+  final String runId;
+  final String error;
 
   bool get active => !finished && const {'queued', 'running'}.contains(status);
   bool get isDeployment =>
       const {'create', 'update', 'redeploy'}.contains(type);
+}
+
+final class DeploymentStep {
+  const DeploymentStep(this.row);
+
+  final Map<String, dynamic> row;
+
+  String get label => _text(row['step_label'], _text(row['step_key']));
+  String get status => _text(row['status'], 'unknown');
+  String get message => _text(row['message']);
+  String get error => _text(row['error_message']);
+  DateTime? get startedAt => _date(row['started_at']);
+  DateTime? get finishedAt => _date(row['finished_at']);
+  num? get durationMs =>
+      row['duration_ms'] is num ? row['duration_ms'] as num : null;
 }
 
 enum StoreMode { list, build, sign, upload }

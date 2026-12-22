@@ -70,6 +70,7 @@ class _MonitoringShell implements ShellServices {
                     {'id': 'storage'},
                     {'id': 'logs'},
                     {'id': 'services'},
+                    {'id': 'processes'},
                   ],
                 },
               ],
@@ -96,11 +97,25 @@ class _MonitoringShell implements ShellServices {
                     'name': 'Example service',
                     'status': 'running',
                   },
+                  if (input['state'] == 'all')
+                    {
+                      'id': 'old.service',
+                      'name': 'Stopped service',
+                      'status': 'stopped',
+                    },
                 ],
-              if (input['sections'] == 'logs' && input['range'] == 'all')
+              if (input['sections'] == 'logs')
                 'logFiles': [
                   {'path': '/var/log/example.log'},
+                  if (input['range'] == 'all') {'path': '/var/log/old.log'},
                 ],
+              if (input['sections'] == 'processes') ...{
+                'processCount': 25,
+                'processes': [
+                  {'command': 'Cache worker', 'cpuPercent': 2},
+                  {'command': 'Queue worker', 'cpuPercent': 20, 'pid': 10},
+                ],
+              },
               if (input['file'] == '/var/log/example.log')
                 'logFileContents': {
                   '/var/log/example.log': [
@@ -191,8 +206,12 @@ void main() {
       expect(shell.statsInputs.last, {
         'system_id': 'preview-host',
         'sections': 'logs',
-        'range': 'all',
+        'range': 'today',
       });
+      expect(find.text('/var/log/old.log'), findsNothing);
+      await _tap(tester, 'All dates');
+      expect(shell.statsInputs.last['range'], 'all');
+      expect(find.text('/var/log/old.log'), findsOneWidget);
       await _tap(tester, '/var/log/example.log');
       expect(shell.statsInputs.last, {
         'system_id': 'preview-host',
@@ -208,7 +227,15 @@ void main() {
       expect(shell.statsInputs.last['range'], 'all');
       await tester.pageBack();
       await tester.pumpAndSettle();
+      await _tap(tester, 'Today');
       await _tap(tester, 'Services');
+      expect(shell.statsInputs.last['state'], 'running');
+      expect(find.text('Stopped service'), findsNothing);
+      await _tap(tester, 'All services');
+      expect(shell.statsInputs.last['state'], 'all');
+      expect(find.text('Stopped service'), findsOneWidget);
+      await _tap(tester, 'Running services');
+      expect(shell.statsInputs.last['state'], 'running');
       await _tap(tester, 'Example service');
       expect(shell.statsInputs.last, {
         'system_id': 'preview-host',
@@ -218,6 +245,16 @@ void main() {
         'lines': 200,
       });
       expect(find.text('Test journal entry'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Processes');
+      expect(shell.statsInputs.last['sections'], 'processes');
+      expect(find.text('Running processes  25'), findsOneWidget);
+      expect(find.text('20% CPU'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Queue worker')).dy,
+        lessThan(tester.getTopLeft(find.text('Cache worker')).dy),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

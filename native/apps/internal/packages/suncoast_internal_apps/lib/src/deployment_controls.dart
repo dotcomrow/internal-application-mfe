@@ -5,6 +5,7 @@ import 'package:suncoast_ui/suncoast_ui.dart';
 
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+import 'deployment_details.dart';
 import 'platform.dart';
 import 'presentation.dart';
 
@@ -279,12 +280,10 @@ class _DeploymentControlsState extends State<DeploymentControls> {
                 if (_history.isEmpty && _confirmedState)
                   const ListTile(title: Text('No deployments to show.')),
                 for (final row in _history)
-                  ListTile(
-                    title: Text(statusLabel(row.type)),
-                    subtitle: row.date == null
-                        ? null
-                        : Text(shortTime(context, row.date!)),
-                    trailing: operationStatus(row.status),
+                  DeploymentHistoryTile(
+                    app: _app,
+                    operation: row,
+                    platform: widget.platform,
                   ),
               ],
             ),

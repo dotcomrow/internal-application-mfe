@@ -6,6 +6,7 @@ import 'package:suncoast_ui/suncoast_ui.dart';
 import 'app_configuration.dart';
 import 'app_editor.dart';
 import 'deployment_controls.dart';
+import 'deployment_details.dart';
 import 'organization_editor.dart';
 import 'platform.dart';
 import 'presentation.dart';
@@ -223,15 +224,10 @@ class _AppDetailsState extends State<_AppDetails> {
           failure: 'Deployment history could not be loaded.',
           rows: (operations) => [
             for (final operation in operations)
-              ListTile(
-                title: Text(statusLabel(operation.type)),
-                subtitle: Text(
-                  [
-                    statusLabel(operation.status),
-                    if (operation.date case final time?)
-                      shortTime(context, time),
-                  ].join(' · '),
-                ),
+              DeploymentHistoryTile(
+                app: app,
+                operation: operation,
+                platform: platform,
               ),
           ],
         ),
