@@ -11,6 +11,7 @@ class _RegistryShell implements ShellServices {
   final _receipts = <String, Map<String, dynamic>>{};
   bool accessDenied = false;
   bool writeAllowed = false;
+  bool productionPromotionAllowed = false;
   final writes = <Map<String, dynamic>>[];
 
   @override
@@ -40,9 +41,15 @@ class _RegistryShell implements ShellServices {
     operations.add(operation);
     final requestId = input['request_id'] as String;
     final modules = payload['collection'] == 'modules';
-    if (input['operation'] == 'platform.registry.auth-app.update' ||
-        input['operation'] == 'platform.registry.mfe.promote') {
-      expect(writeAllowed, isTrue);
+    if (operation == 'platform.registry.auth-app.update' ||
+        operation == 'platform.registry.mfe.promote' ||
+        operation == 'platform.registry.mfe.promote-production') {
+      expect(
+        operation == 'platform.registry.mfe.promote-production'
+            ? productionPromotionAllowed
+            : writeAllowed,
+        isTrue,
+      );
       writes.add(payload);
       _receipts[requestId] = {'ok': true};
       return {
@@ -53,14 +60,17 @@ class _RegistryShell implements ShellServices {
         operation == 'platform.registry.preview.detail.read') {
       _receipts[requestId] = modules
           ? {
-              if (writeAllowed) 'allowed_actions': ['mfe.promote'],
+              'allowed_actions': [
+                if (writeAllowed) 'mfe.promote',
+                if (productionPromotionAllowed) 'mfe.promote-production',
+              ],
               'versions': [
                 {
                   'module_version': 'older-release',
                   'channel': 'prod',
                   'published_at': '2026-12-20T14:00:00Z',
                 },
-                if (writeAllowed)
+                if (writeAllowed || productionPromotionAllowed)
                   {
                     'module_version': 'preview-only-release',
                     'channel': 'preview',
@@ -296,5 +306,42 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('No Auth apps found.'), findsNothing);
+  });
+
+  testWidgets('Production promotion requires authorization and confirmation', (
+    tester,
+  ) async {
+    final shell = _RegistryShell()..writeAllowed = true;
+    await _open(tester, shell, 'mfes');
+    await tester.tap(find.text('signal.research'));
+    await tester.pumpAndSettle();
+    final promote = find.text('Promote to Production');
+    expect(promote, findsNothing);
+    shell.productionPromotionAllowed = true;
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    expect(promote, findsOneWidget);
+    await tester.ensureVisible(promote);
+    await tester.tap(promote);
+    await tester.pumpAndSettle();
+    expect(find.text('Promote to Production?'), findsOneWidget);
+    expect(shell.writes, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(shell.writes, isEmpty);
+    await tester.tap(promote);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Promote'));
+    await tester.pumpAndSettle();
+    expect(
+      shell.operations,
+      contains('platform.registry.mfe.promote-production'),
+    );
+    expect(shell.writes.single, {
+      'module_key': 'signal.research',
+      'module_version': 'preview-only-release',
+      'source_channel': 'preview',
+      'target_channel': 'prod',
+    });
   });
 }

@@ -81,4 +81,13 @@ abstract final class InternalCommands {
     moduleKey: 'internal.mfes',
     resourceKind: 'platform.registry.mfe',
   );
+
+  static const registryMfeProductionPromotion = PlatformCommand(
+    'platform.registry.mfe.promote-production',
+    'internal.platform.registry.mfe.promote-production',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 2),
+    moduleKey: 'internal.mfes',
+    resourceKind: 'platform.registry.mfe',
+  );
 }

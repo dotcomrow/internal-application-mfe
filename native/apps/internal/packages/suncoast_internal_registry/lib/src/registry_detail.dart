@@ -99,13 +99,15 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     );
   }
 
-  Future<void> _promote(String version) async {
+  Future<void> _promote(String version, {required bool toProduction}) async {
+    final destination = toProduction ? 'Production' : 'Preview';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Promote to Preview?'),
+        title: Text('Promote to $destination?'),
         content: Text(
-          'Promote ${widget.registryKey} version $version to Preview.',
+          'Promote ${widget.registryKey} version $version to $destination.'
+          '${toProduction ? ' This updates the active production release.' : ''}',
         ),
         actions: [
           TextButton(
@@ -120,19 +122,23 @@ class _RegistryDetailState extends State<_RegistryDetail> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    await _write(InternalCommands.registryMfePromotion, {
-      'module_key': widget.registryKey,
-      'module_version': version,
-      'source_channel': 'prod',
-      'target_channel': 'preview',
-    }, 'Release promoted to Preview.');
+    await _write(
+      toProduction
+          ? InternalCommands.registryMfeProductionPromotion
+          : InternalCommands.registryMfePromotion,
+      {
+        'module_key': widget.registryKey,
+        'module_version': version,
+        'source_channel': toProduction ? 'preview' : 'prod',
+        'target_channel': toProduction ? 'prod' : 'preview',
+      },
+      'Release promoted to $destination.',
+    );
   }
 
   bool _can(Map<String, dynamic> data, String action) {
     final capabilities = data['allowed_actions'];
-    return widget.previewRegistry &&
-        capabilities is List &&
-        capabilities.contains(action);
+    return capabilities is List && capabilities.contains(action);
   }
 
   @override
@@ -204,7 +210,9 @@ class _RegistryDetailState extends State<_RegistryDetail> {
       if (urls is List)
         for (final url in urls.whereType<String>())
           if (url != item['base_url']) _DetailField('Additional URL', url),
-      if (_can(data, 'auth-app.update') && item['updated_at'] is String)
+      if (widget.previewRegistry &&
+          _can(data, 'auth-app.update') &&
+          item['updated_at'] is String)
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: FilledButton(
@@ -225,7 +233,7 @@ class _RegistryDetailState extends State<_RegistryDetail> {
       if (versions.isEmpty) const Text('No releases found.'),
       for (final row in versions.whereType<Map<String, dynamic>>())
         if (row['module_version'] case final String version)
-          _releaseTile(context, row, version, _can(data, 'mfe.promote')),
+          _releaseTile(context, row, version, data),
       Wrap(
         spacing: 12,
         children: [
@@ -250,30 +258,50 @@ class _RegistryDetailState extends State<_RegistryDetail> {
     BuildContext context,
     Map<String, dynamic> row,
     String version,
-    bool allowPromotion,
+    Map<String, dynamic> detail,
   ) {
     final channel = row['channel'];
-    final promotable = allowPromotion && channel == 'prod';
+    final toProduction =
+        !widget.previewRegistry &&
+        channel == 'preview' &&
+        _can(detail, 'mfe.promote-production');
+    final toPreview =
+        widget.previewRegistry &&
+        channel == 'prod' &&
+        _can(detail, 'mfe.promote');
     return Card(
-      child: ListTile(
-        title: Text(version),
-        subtitle: Text(
-          [
-            if (channel == 'preview') 'Preview',
-            if (channel == 'prod') 'Production',
-            if (row['published_at'] case final String timestamp)
-              if (DateTime.tryParse(timestamp) case final DateTime date)
-                MaterialLocalizations.of(context)
-                    .formatShortDate(date.toLocal()),
-          ].join(' · '),
-        ),
-        trailing: promotable
-            ? IconButton(
-                tooltip: 'Promote $version',
-                onPressed: () => _promote(version),
-                icon: const Icon(Icons.swap_horiz),
-              )
-            : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            title: Text(version),
+            subtitle: Text(
+              [
+                if (channel == 'preview') 'Preview',
+                if (channel == 'prod') 'Production',
+                if (row['published_at'] case final String timestamp)
+                  if (DateTime.tryParse(timestamp) case final DateTime date)
+                    MaterialLocalizations.of(context)
+                        .formatShortDate(date.toLocal()),
+              ].join(' · '),
+            ),
+            trailing: toPreview
+                ? IconButton(
+                    tooltip: 'Promote $version',
+                    onPressed: () => _promote(version, toProduction: false),
+                    icon: const Icon(Icons.swap_horiz),
+                  )
+                : null,
+          ),
+          if (toProduction)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: OutlinedButton(
+                onPressed: () => _promote(version, toProduction: true),
+                child: const Text('Promote to Production'),
+              ),
+            ),
+        ],
       ),
     );
   }
