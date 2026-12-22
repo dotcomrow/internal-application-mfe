@@ -5,6 +5,50 @@ import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 import 'app_configuration.dart';
 
+const deploymentSecretFields = <String, ({String label, bool sensitive})>{
+  'tfe_token': (label: 'Terraform Cloud token', sensitive: true),
+  'tfe_agent_pool_id': (
+    label: 'Terraform Cloud agent pool ID',
+    sensitive: false,
+  ),
+  'tfe_organization': (label: 'Terraform Cloud organization', sensitive: false),
+  'cloudflare_token': (label: 'Cloudflare API token', sensitive: true),
+  'cloudflare_account_id': (label: 'Cloudflare account ID', sensitive: false),
+  'cloudflare_zone_id': (label: 'Cloudflare zone ID', sensitive: false),
+  'github_token': (label: 'GitHub token', sensitive: true),
+  'github_app_id': (label: 'GitHub App ID', sensitive: false),
+  'github_app_installation_id': (
+    label: 'GitHub App installation ID',
+    sensitive: false,
+  ),
+  'github_app_private_key': (label: 'GitHub App private key', sensitive: true),
+};
+
+const commonDeploymentSecretKeys = [
+  'tfe_token',
+  'tfe_agent_pool_id',
+  'tfe_organization',
+  'cloudflare_token',
+  'cloudflare_account_id',
+  'cloudflare_zone_id',
+];
+
+typedef DeploymentSecretsInfo = ({
+  String mode,
+  Set<String> configured,
+  Map<String, String> identifiers,
+});
+
+String _secretField(Object? value) => value is String ? value.trim() : '';
+
+String _secretMode(Map values) =>
+    values['github_auth_mode'] == 'github_app' ? 'github_app' : 'token';
+
+Set<String> _configuredSecrets(Map values) => {
+  for (final key in (values['configured_keys'] as List? ?? const []))
+    if (key is String && deploymentSecretFields.containsKey(key)) key,
+};
+
 final class InternalPlatform {
   const InternalPlatform(this.services);
 
@@ -47,6 +91,87 @@ final class InternalPlatform {
       for (final row in rows)
         if (AppOrganization(row).id.isNotEmpty) AppOrganization(row),
     ];
+  }
+
+  Future<Map> _readDeploymentSecrets() async {
+    final result = _unwrapResult(
+      await _action(
+        'gravitee_platform_deploy_api_getplatformdeploysecrets',
+        {},
+      ),
+    );
+    if (result?['ok'] != true) throw const GraphqlFailure();
+    return result!;
+  }
+
+  Future<DeploymentSecretsInfo> loadDeploymentSecrets() async {
+    final values = await _readDeploymentSecrets();
+    return (
+      mode: _secretMode(values),
+      configured: _configuredSecrets(values),
+      identifiers: {
+        for (final field in deploymentSecretFields.entries)
+          if (!field.value.sensitive)
+            field.key: _secretField(values[field.key]),
+      },
+    );
+  }
+
+  Future<void> saveDeploymentSecrets({
+    required String originalMode,
+    required String mode,
+    required Map<String, String> changes,
+  }) async {
+    final current = await _readDeploymentSecrets();
+    if (_secretMode(current) != originalMode) {
+      throw const AppEditorFailure(
+        'GitHub authentication changed. Reopen Deployment secrets before saving.',
+      );
+    }
+    final requiredKeys = {
+      ...commonDeploymentSecretKeys,
+      if (mode == 'github_app') ...[
+        'github_app_id',
+        'github_app_installation_id',
+        'github_app_private_key',
+      ] else
+        'github_token',
+    };
+    final configured = _configuredSecrets(current);
+    final body = <String, String>{
+      'github_auth_mode': mode,
+      for (final key in deploymentSecretFields.keys)
+        key: requiredKeys.contains(key)
+            ? _secretField(changes[key] ?? current[key])
+            : '',
+    };
+    final missing = [
+      for (final key in requiredKeys)
+        if (body[key]!.isEmpty &&
+            !(key == 'github_app_private_key' && configured.contains(key)))
+          deploymentSecretFields[key]!.label,
+    ];
+    if (missing.isNotEmpty) {
+      throw AppEditorFailure('Enter ${missing.join(', ')} before saving.');
+    }
+    if (!body['tfe_agent_pool_id']!.startsWith('apool-')) {
+      throw const AppEditorFailure(
+        'Terraform Cloud agent pool ID must start with apool-.',
+      );
+    }
+    final saved = _unwrapResult(
+      await _action('gravitee_platform_deploy_api_saveplatformdeploysecrets', {
+        'body': body,
+      }),
+    );
+    if (saved?['ok'] != true) throw const GraphqlFailure();
+    final verified = await _readDeploymentSecrets();
+    if (_secretMode(verified) != mode ||
+        !_configuredSecrets(verified).containsAll(requiredKeys)) {
+      throw const AppEditorFailure(
+        'Could not verify the saved configuration. Reload before retrying.',
+      );
+    }
   }
 
   Future<AppOrganization?> findOrganization(String id) async {
