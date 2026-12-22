@@ -30,11 +30,13 @@ class InternalRegistry extends StatefulWidget {
     required this.services,
     required this.collection,
     this.showPreviewRegistry = false,
+    this.allowProductionPromotion = false,
   });
 
   final ModuleServices services;
   final RegistryCollection collection;
   final bool showPreviewRegistry;
+  final bool allowProductionPromotion;
 
   @override
   State<InternalRegistry> createState() => _InternalRegistryState();
@@ -179,6 +181,8 @@ class _InternalRegistryState extends State<InternalRegistry> {
                 Text(
                   error is GraphqlFailure && error.kind == GraphqlError.denied
                       ? 'You do not have access to the registry.'
+                      : _previewRegistry
+                      ? 'The Preview registry is unavailable. Refresh to try again.'
                       : 'Unable to load the registry. Try refreshing.',
                 )
               else if (rawItems is! List || total is! int)
@@ -224,6 +228,7 @@ class _InternalRegistryState extends State<InternalRegistry> {
           collection: widget.collection,
           registryKey: key,
           previewRegistry: _previewRegistry,
+          allowProductionPromotion: widget.allowProductionPromotion,
         ),
       ),
     );
