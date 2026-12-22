@@ -111,7 +111,20 @@ Map<String, dynamic> _result(String id, String summary) => {
     'duration_ms': 730,
   },
   'steps': [
-    {'name': 'Service check', 'status': 'succeeded', 'severity': 'healthy'},
+    {
+      'name': 'Routing check',
+      'step_key': 'check-route',
+      'sort': 20,
+      'status': 'succeeded',
+      'severity': 'healthy',
+    },
+    {
+      'name': 'Service check',
+      'step_key': 'check-service',
+      'sort': 10,
+      'status': 'succeeded',
+      'severity': 'healthy',
+    },
   ],
 };
 
@@ -161,6 +174,18 @@ void main() {
     expect(shell.detailLookups, ['prior-run']);
     expect(find.text('Last result'), findsOneWidget);
     expect(find.text('Service check'), findsOneWidget);
+    expect(find.text('check-service'), findsOneWidget);
+    final results = tester.widgetList<Text>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            ['Service check', 'Routing check'].contains(widget.data),
+      ),
+    );
+    expect(results.map((text) => text.data), [
+      'Service check',
+      'Routing check',
+    ]);
   });
 
   testWidgets(

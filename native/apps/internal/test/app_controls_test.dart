@@ -17,6 +17,7 @@ class _ControlShell implements ShellServices {
   String? activeStoreMode;
   var storeRunStatus = 'queued';
   var receiptReads = 0;
+  var stepReads = 0;
   bool fallBackToReceiptRead = false;
 
   @override
@@ -96,6 +97,34 @@ class _ControlShell implements ShellServices {
       };
     }
     final query = input['query'] as Map;
+    if (document.contains(
+      'gravitee_directus_api_readitemsplatformappoperationsteps',
+    )) {
+      stepReads++;
+      expect(query['filter[app_id][_eq]'], _appId);
+      expect(query['filter[operation_id][_eq]'], 'deployment-id');
+      return {
+        'platformManagementAction': {
+          'data': [
+            {
+              'app_id': {'id': _appId},
+              'operation_id': {'id': 'deployment-id'},
+              'step_key': 'apply',
+              'step_label': 'Apply infrastructure changes',
+              'status': 'failed',
+              'duration_ms': 4500,
+              'error_message': 'secret=private-value Bearer private-token',
+            },
+            {
+              'app_id': {'id': _appId},
+              'operation_id': {'id': 'unrelated-deployment'},
+              'step_key': 'unrelated',
+              'step_label': 'Unrelated deployment step',
+            },
+          ],
+        },
+      };
+    }
     if (document.contains(
       'gravitee_directus_api_readitemsplatformappoperations',
     )) {
@@ -299,6 +328,30 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
     expect(shell.requestedModes, ['list', 'build', 'list', 'list']);
   });
+
+  testWidgets(
+    'deployment details scope and redact diagnostics at phone width',
+    (tester) async {
+      final shell = _ControlShell();
+      await _openDetails(tester, shell, 320);
+      expect(shell.stepReads, 0);
+      final operation = find.text('Update');
+      await tester.ensureVisible(operation);
+      await tester.tap(operation);
+      await tester.pumpAndSettle();
+      expect(find.text('Update details'), findsOneWidget);
+      expect(shell.stepReads, 1);
+      expect(find.text('Unrelated deployment step'), findsNothing);
+      final step = find.text('Apply infrastructure changes');
+      await tester.ensureVisible(step);
+      await tester.tap(step);
+      await tester.pumpAndSettle();
+      expect(find.text('Failed'), findsOneWidget);
+      expect(find.text('4.5 s'), findsOneWidget);
+      expect(find.text('secret=[redacted] Bearer [redacted]'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   test('designer colors and typography can replace Suncoast defaults', () {
     final colors = ColorScheme.fromSeed(seedColor: Colors.deepOrange);

@@ -145,6 +145,7 @@ enum _Section {
   health('Health', 'quick,storage,sessions'),
   storage('Storage', 'storage'),
   services('Services', 'services'),
+  processes('Processes', 'processes'),
   ports('Ports', 'ports'),
   hardware('Hardware', 'hardware'),
   logs('Logs', 'logs');
@@ -167,13 +168,35 @@ class _SystemDetails extends StatefulWidget {
 
 class _SystemDetailsState extends State<_SystemDetails> {
   _Section _section = _Section.health;
+  bool _runningServices = true;
+  bool _logsToday = true;
   late final _reports = {_section: _get(_section)};
 
   Future<SystemReport> _get(_Section section) => widget.service.report(
     widget.system,
     section.sections,
-    options: section == _Section.logs ? const {'range': 'all'} : const {},
+    options: switch (section) {
+      _Section.services => {'state': _runningServices ? 'running' : 'all'},
+      _Section.logs => {'range': _logsToday ? 'today' : 'all'},
+      _ => const {},
+    },
   );
+
+  void _setServiceState(bool running) {
+    if (_runningServices == running) return;
+    setState(() {
+      _runningServices = running;
+      _reports[_Section.services] = _get(_Section.services);
+    });
+  }
+
+  void _setLogRange(bool today) {
+    if (_logsToday == today) return;
+    setState(() {
+      _logsToday = today;
+      _reports[_Section.logs] = _get(_Section.logs);
+    });
+  }
 
   void _openLogs(String target, {bool journal = false}) {
     unawaited(
@@ -182,6 +205,7 @@ class _SystemDetailsState extends State<_SystemDetails> {
           builder: (_) => _LogDetails(
             target: target,
             journal: journal,
+            today: _logsToday,
             service: widget.service,
             system: widget.system,
           ),
@@ -217,6 +241,24 @@ class _SystemDetailsState extends State<_SystemDetails> {
                   ),
             ],
           ),
+          if (_section == _Section.services)
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Running services'),
+                  selected: _runningServices,
+                  onSelected: (_) => _setServiceState(true),
+                ),
+                ChoiceChip(
+                  label: const Text('All services'),
+                  selected: !_runningServices,
+                  onSelected: (_) => _setServiceState(false),
+                ),
+              ],
+            ),
+          if (_section == _Section.logs)
+            _LogRange(today: _logsToday, onChanged: _setLogRange),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
@@ -252,6 +294,22 @@ class _SystemDetailsState extends State<_SystemDetails> {
                       ),
                       _Metrics(report),
                       _Reading(
+                        '1-minute load',
+                        report.metric('loadAverage', 'system'),
+                      ),
+                      _Reading(
+                        'Swap (%)',
+                        report.metric('swapPercent', 'system'),
+                      ),
+                      _Reading(
+                        'Network in (Mbps)',
+                        report.metric('networkInMbps', 'system'),
+                      ),
+                      _Reading(
+                        'Network out (Mbps)',
+                        report.metric('networkOutMbps', 'system'),
+                      ),
+                      _Reading(
                         'Database sessions',
                         report.metric('dbSessions', 'sessions'),
                       ),
@@ -273,6 +331,7 @@ class _SystemDetailsState extends State<_SystemDetails> {
                       report,
                       (service) => _openLogs(service, journal: true),
                     ),
+                    _Section.processes => _processes(report),
                     _Section.ports => _ports(report),
                     _Section.hardware => _hardware(report),
                     _Section.logs => _logFiles(
@@ -294,12 +353,14 @@ class _LogDetails extends StatefulWidget {
   const _LogDetails({
     required this.target,
     required this.journal,
+    required this.today,
     required this.service,
     required this.system,
   });
 
   final String target;
   final bool journal;
+  final bool today;
   final SystemsService service;
   final MonitoredSystem system;
 
@@ -309,7 +370,7 @@ class _LogDetails extends StatefulWidget {
 
 class _LogDetailsState extends State<_LogDetails> {
   late Future<SystemReport> _report = _load();
-  late bool _today = widget.journal;
+  late bool _today = widget.today;
 
   Future<SystemReport> _load() => widget.service.report(
     widget.system,
@@ -356,16 +417,7 @@ class _LogDetailsState extends State<_LogDetails> {
               Wrap(
                 spacing: 8,
                 children: [
-                  ChoiceChip(
-                    label: const Text('Today'),
-                    selected: _today,
-                    onSelected: (_) => _setRange(true),
-                  ),
-                  ChoiceChip(
-                    label: const Text('All dates'),
-                    selected: !_today,
-                    onSelected: (_) => _setRange(false),
-                  ),
+                  _LogRange(today: _today, onChanged: _setRange),
                   TextButton.icon(
                     onPressed: state.connectionState != ConnectionState.done
                         ? null
@@ -385,17 +437,7 @@ class _LogDetailsState extends State<_LogDetails> {
                 SelectionArea(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final line in lines)
-                        Text(
-                          line is String
-                              ? line
-                              : text(
-                                  record(line)?['message'],
-                                  text(record(line)?['line']),
-                                ),
-                        ),
-                    ],
+                    children: [for (final line in lines) _LogLine(line)],
                   ),
                 ),
             ],
@@ -404,6 +446,65 @@ class _LogDetailsState extends State<_LogDetails> {
       ),
     ),
   );
+}
+
+class _LogRange extends StatelessWidget {
+  const _LogRange({required this.today, required this.onChanged});
+
+  final bool today;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    children: [
+      ChoiceChip(
+        label: const Text('Today'),
+        selected: today,
+        onSelected: (_) => onChanged(true),
+      ),
+      ChoiceChip(
+        label: const Text('All dates'),
+        selected: !today,
+        onSelected: (_) => onChanged(false),
+      ),
+    ],
+  );
+}
+
+class _LogLine extends StatelessWidget {
+  const _LogLine(this.value);
+
+  final Object? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = this.value;
+    final line = record(value);
+    final timestamp = text(line?['timestamp'], text(line?['time']));
+    final severity = text(line?['severity'], text(line?['level']));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (timestamp.isNotEmpty || severity.isNotEmpty)
+            Text(
+              [
+                if (timestamp.isNotEmpty) timestamp,
+                if (severity.isNotEmpty) _label(severity),
+              ].join(' · '),
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          Text(
+            value is String
+                ? value
+                : text(line?['message'], text(line?['line'])),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 List<Widget> _storageRows(SystemReport report) => _rows(
@@ -425,7 +526,14 @@ List<Widget> _services(SystemReport report, void Function(String) open) =>
       final id = text(row['id'], text(row['name']));
       return ListTile(
         title: Text(text(row['name'], id.isEmpty ? 'Service' : id)),
-        subtitle: Text(text(row['description'])),
+        subtitle: Text(
+          [
+            if (row['pid'] case final num pid when pid > 0)
+              'PID ${pid.toInt()}',
+            if (text(row['command']).isNotEmpty) text(row['command']),
+            if (text(row['description']).isNotEmpty) text(row['description']),
+          ].join('\n'),
+        ),
         trailing: _HealthChip(text(row['status'], 'unknown')),
         onTap: id.isEmpty ? null : () => open(id),
       );
@@ -439,10 +547,51 @@ List<Widget> _ports(SystemReport report) => _rows(
       '${text(row['protocol']).toUpperCase()} ${row['port'] ?? ''}'.trim(),
     ),
     subtitle: Text(
-      text(row['serviceId'], text(row['processName'], 'Process unavailable')),
+      [
+        if (text(row['localAddress'], text(row['local_address'])).isNotEmpty)
+          text(row['localAddress'], text(row['local_address'])),
+        text(row['serviceId'], text(row['processName'], 'Process unavailable')),
+        if (row['pid'] case final num pid when pid > 0) 'PID ${pid.toInt()}',
+      ].join(' · '),
     ),
   ),
 );
+
+List<Widget> _processes(SystemReport report) {
+  num? cpu(Map<String, dynamic> row) =>
+      _metricValue(row['cpuPercent'] ?? row['cpu_pct'] ?? row['cpu']);
+  final processes = report.rows('processes')
+    ..sort((left, right) => (cpu(right) ?? 0).compareTo(cpu(left) ?? 0));
+  return [
+    _Reading('Running processes', report.metric('processCount', 'processes')),
+    ..._rows(processes.take(8).toList(), 'No processes were returned.', (row) {
+      final command = text(row['command'], text(row['name'], 'Process'));
+      final memory =
+          row['memoryPercent'] ?? row['mem_pct'] ?? row['memory_pct'];
+      return ListTile(
+        title: Text(command),
+        subtitle: Text(
+          [
+            if (row['pid'] case final num pid) 'PID ${pid.toInt()}',
+            if (row['ppid'] case final num parent) 'PPID ${parent.toInt()}',
+            if (text(row['user']) case final user when user.isNotEmpty) user,
+            if (text(row['state']) case final state when state.isNotEmpty)
+              state,
+            'Memory ${_percentage(memory)}',
+            if (text(row['elapsed']) case final elapsed when elapsed.isNotEmpty)
+              'Elapsed $elapsed',
+          ].join(' · '),
+        ),
+        trailing: Text('${_percentage(cpu(row))} CPU'),
+      );
+    }),
+  ];
+}
+
+num? _metricValue(Object? value) {
+  final number = value is num ? value : num.tryParse(text(value));
+  return number != null && number.isFinite ? number : null;
+}
 
 List<Widget> _hardware(SystemReport report) {
   final hardware = record(report.snapshot['hardware']);
@@ -483,6 +632,15 @@ List<Widget> _logFiles(SystemReport report, void Function(String) open) =>
       final file = text(row['path'], text(row['file']));
       return ListTile(
         title: Text(file.isEmpty ? 'Log file' : file),
+        subtitle: Text(
+          [
+            if ((row['sizeBytes'] ?? row['size_bytes']) case final num size
+                when size >= 0)
+              '${size.toInt()} bytes',
+            if (text(row['modifiedAt'], text(row['modified_at'])).isNotEmpty)
+              text(row['modifiedAt'], text(row['modified_at'])),
+          ].join(' · '),
+        ),
         trailing: const Icon(Icons.chevron_right),
         onTap: file.isEmpty ? null : () => open(file),
       );

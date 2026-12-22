@@ -57,20 +57,25 @@ test build to verify the live controls and permissions before broader rollout.
 The legacy Internal app is the reference for feature coverage. Keep its root
 route during the migration and exercise the Flutter client at `/flutter/`.
 
-| Area | Flutter migration |
-| --- | --- |
-| Apps | Inventory, draft editing, deployment controls, history, and Internal Preview Android releases are implemented. Compare app retirement, authentication registration, release scopes, and remaining store workflows against the web controls. |
-| Organization | Register `internal.organizations` in the Directus module list for each environment that enables organization creation and editing. Check that Apps uses the saved defaults. |
-| Runtime | Register `internal.runtime` in Directus to enable canary summaries, latest run details, and manual canary runs. Verify the summary and run receipt against the existing Runtime page. |
-| Overview | Register `internal.overview` for live Apps, Runtime, and Systems totals and recent deployments. Legacy account and registry activity remains with the Auth and MFEs migration. |
-| Systems | Register `internal.systems` for monitored hosts, health, storage, hardware, services, ports, and file and service logs. Compare collector results with the legacy view. Its diagnostic history and advanced filters remain to be ported. |
-| Billing, Billing pages | Port cloud spending, application offers, processor configuration, and billing rules. |
-| Auth, MFEs | Port account and app management, registry version selection, publication, and environment promotion. |
-| Notifications, Communications | Port delivery tests, templates, previews, senders, and campaigns. Check actionable notifications on installed clients. |
-| Preferences and PWA tools | Port user preferences and the sync, operations, and realtime diagnostics that administrators use. |
+| Area | Available in Flutter | Remaining cutover work |
+| --- | --- | --- |
+| Apps | App inventory, draft creation and editing, deploy/update/cancel, deployment history and step diagnostics, and Internal Preview Android build and release controls. | Port retirement, authentication registration and reconciliation, and remaining store workflows. Compare run links, structured operation output, and release scopes. |
+| Organization | Organization creation and editing with defaults used by the Apps draft form. | Compare platform defaults and their effect on newly created apps against the legacy forms. |
+| Runtime | Canary summary, latest run details and steps, manual runs, and operation receipt recovery. | Compare summary counts, ordering, disabled checks, and error states against live legacy results. |
+| Overview | Apps, Runtime, and Systems totals and recent deployments. | Port internal and external account totals, MFE counts by channel, registry activity, and quick links. |
+| Systems | Host health, storage, hardware, ports, running/all service filters, top processes, and today/all-date filters for log inventories, log files, and service journals. | Port diagnostic history and compare collector details, per-service process metrics, and log controls with the legacy views. |
+| Auth | Registration inventory and details, with editing scoped to the Preview registry. | Port account management and the remaining registration lifecycle, including production workflows with their existing access controls. |
+| MFEs | Inventory, release history, version details, and promotion to the Preview registry. | Port build and publication controls, release notes and assets, and production promotion with its existing access controls. |
+| Billing | | Port cloud spending and billing administration. |
+| Billing pages | | Port application offers, processor configuration, and billing rules. |
+| Notifications | | Port delivery tests and notification administration. Verify actionable notifications on installed clients. |
+| Templates | | Port the communications editor, channel previews, sender configuration, and campaigns. |
+| Preferences | | Port Internal preferences. Device management lives in the Keycloak profile. |
+| Sync Lab, Operations Lab, Realtime Lab | | Port the existing sync, platform operation, and realtime diagnostics. |
 
-Before changing the default browser route, verify these workflows with the
-same roles in Internal Preview on phone and desktop layouts. Verify bookmarks,
+Before changing the default browser route, verify individual workflows on
+every page, including the pages already available in Flutter, with the same
+roles in Internal Preview on phone and desktop layouts. Verify bookmarks,
 Google sign-in return paths, shared GraphQL operations, and unfinished work
 after reconnecting. Keep the previous release available for rollback during
 the preview cutover. Remove the legacy frontend after the default Flutter

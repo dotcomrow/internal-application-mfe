@@ -335,6 +335,8 @@ class _ResultCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title, style: Theme.of(context).textTheme.titleMedium),
+          if (result.stepKey.isNotEmpty && result.stepKey != title)
+            Text(result.stepKey),
           Wrap(
             spacing: 8,
             children: [
@@ -344,6 +346,8 @@ class _ResultCard extends StatelessWidget {
           ),
           if (result.durationMs case final duration?)
             Text('Duration ${_duration(duration)}'),
+          if (result.startedAt case final time?)
+            Text('Started ${_time(context, time)}'),
           if (requestId.isNotEmpty) SelectableText('Request $requestId'),
           if (result.summary.isNotEmpty) Text(result.summary),
           if (result.error.isNotEmpty && result.error != result.summary)
