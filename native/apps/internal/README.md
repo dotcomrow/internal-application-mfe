@@ -66,7 +66,7 @@ route during the migration and exercise the Flutter client at `/flutter/`.
 | Systems | Host health, storage, hardware, ports, running/all service filters, top processes, and today/all-date filters for log inventories, log files, and service journals. | Port diagnostic history and compare collector details, per-service process metrics, and log controls with the legacy views. |
 | Auth | Registration inventory and details, with editing scoped to the Preview registry. | Port account management and the remaining registration lifecycle, including production workflows with their existing access controls. |
 | MFEs | Inventory, release history, version details, and authorized promotion. | Compare the release metadata and links with the legacy view. Verify production promotion in Internal prod. Keep Preview ready for a Preview registry when one is configured. |
-| Billing | | Port cloud spending and billing administration. |
+| Billing | Provider and service spending, forecast, monthly budget, costs by component, and report filters. | Enable `internal.billing` in Directus and compare live reports with the legacy view. Reporting filters apply while the screen is open. |
 | Billing pages | Environment-scoped offer list and editor, subscription plans, fulfillment rules and dry preview, and Stripe setup. | Enable `internal.billing-pages` in each app’s Directus module configuration. Verify offer creation and editing on Flutter web and an installed phone using a Preview draft. Verify production reads separately. |
 | Notifications | | Port delivery tests and notification administration. Verify actionable notifications on installed clients. |
 | Templates | | Port the communications editor, channel previews, sender configuration, and campaigns. |

@@ -1,5 +1,7 @@
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+import 'monitoring_data.dart';
+
 final class SystemsService {
   const SystemsService(this.services);
 
@@ -95,12 +97,3 @@ final class SystemReport {
 
   List<Map<String, dynamic>> rows(String key) => records(snapshot[key]);
 }
-
-Map<String, dynamic>? record(Object? value) =>
-    value is Map<String, dynamic> ? value : null;
-
-List<Map<String, dynamic>> records(Object? value) =>
-    value is List ? value.whereType<Map<String, dynamic>>().toList() : const [];
-
-String text(Object? value, [String fallback = '']) =>
-    value is String && value.trim().isNotEmpty ? value.trim() : fallback;
