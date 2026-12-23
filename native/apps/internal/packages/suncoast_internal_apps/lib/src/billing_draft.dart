@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'app_configuration.dart';
 
@@ -30,18 +29,6 @@ final _priceId = RegExp(r'^price_[A-Za-z0-9]+$');
 final _portalId = RegExp(r'^bpc_[A-Za-z0-9]+$');
 
 String billingText(Object? value) => value is String ? value : '';
-
-String billingUuid() {
-  final random = Random.secure();
-  final bytes = List.generate(16, (_) => random.nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  final hex = bytes
-      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-      .join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
-      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-}
 
 List<String> billingGroups(String text) {
   final groups = text

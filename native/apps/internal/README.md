@@ -69,7 +69,7 @@ route during the migration and exercise the Flutter client at `/flutter/`.
 | Billing | Provider and service spending, forecast, monthly budget, costs by component, and report filters. | Enable `internal.billing` in Directus and compare live reports with the legacy view. Reporting filters apply while the screen is open. |
 | Billing pages | Environment-scoped offer list and editor, subscription plans, fulfillment rules and dry preview, and Stripe setup. | Enable `internal.billing-pages` in each app’s Directus module configuration. Verify offer creation and editing on Flutter web and an installed phone using a Preview draft. Verify production reads separately. |
 | Notifications | | Port delivery tests and notification administration. Verify actionable notifications on installed clients. |
-| Communications | Search and browse templates, inspect their channel and version details, and preview server-compiled email text, browser push, and SMS. | Enable `internal.communications` in Directus. Port template editing, visual email previews, sender configuration, and campaigns. |
+| Communications | Search and browse templates, inspect their channel and version details, edit drafts and existing templates, reorder content blocks, and render visual email, browser push, and SMS samples. | Enable `internal.communications` in Directus. Port sender configuration and campaigns. Visual email previews display image alternative text in place of remote images. |
 | Preferences | | Port Internal preferences. Device management lives in the Keycloak profile. |
 | Sync Lab, Operations Lab, Realtime Lab | | Port the existing sync, platform operation, and realtime diagnostics. |
 
