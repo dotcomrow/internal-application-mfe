@@ -1,13 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'app_configuration.dart';
+import 'campaign_schedule.dart';
 import 'communications_editor.dart';
 import 'communications_preview.dart';
 import 'platform.dart';
 import 'presentation.dart';
+import 'record_id.dart';
+
+part 'communications_configuration.dart';
 
 const _templateStatuses = {
   '': 'All statuses',
@@ -17,17 +23,57 @@ const _templateStatuses = {
   'archived': 'Archived',
 };
 
-class InternalCommunications extends StatefulWidget {
+class InternalCommunications extends StatelessWidget {
   const InternalCommunications({super.key, required this.services});
 
   final ModuleServices services;
 
   @override
-  State<InternalCommunications> createState() => _InternalCommunicationsState();
+  Widget build(BuildContext context) {
+    final platform = InternalPlatform(services);
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          const TabBar(
+            tabs: [
+              Tab(text: 'Templates'),
+              Tab(text: 'Senders'),
+              Tab(text: 'Campaigns'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                _Templates(platform: platform),
+                _ConfigurationList(
+                  platform: platform,
+                  kind: CommunicationsConfigurationKind.sender,
+                ),
+                _ConfigurationList(
+                  platform: platform,
+                  kind: CommunicationsConfigurationKind.campaign,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _InternalCommunicationsState extends State<InternalCommunications> {
-  late final _platform = InternalPlatform(widget.services);
+class _Templates extends StatefulWidget {
+  const _Templates({required this.platform});
+
+  final InternalPlatform platform;
+
+  @override
+  State<_Templates> createState() => _TemplatesState();
+}
+
+class _TemplatesState extends State<_Templates> {
+  InternalPlatform get _platform => widget.platform;
   final _search = TextEditingController();
   final _scroll = ScrollController();
   String _appliedSearch = '';
@@ -105,7 +151,6 @@ class _InternalCommunicationsState extends State<InternalCommunications> {
   Widget build(BuildContext context) => _CommunicationsList(
     controller: _scroll,
     children: [
-      Text('Templates', style: Theme.of(context).textTheme.headlineSmall),
       TextField(
         controller: _search,
         enabled: !_loading,
