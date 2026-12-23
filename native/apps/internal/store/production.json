@@ -1,6 +1,15 @@
 {
   "app": "internal",
   "release_channel": "production",
+  "android": {
+    "project": "native/apps/internal/legacy-android",
+    "module": ":app",
+    "package_id": "systems.suncoast.internal",
+    "bundle": "app/build/outputs/bundle/release/app-release.aab",
+    "track": "internal",
+    "key_alias": "upload",
+    "client": "flutter"
+  },
   "web": {
     "client": "flutter"
   },
