@@ -5,6 +5,8 @@ import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 import 'app_configuration.dart';
 
+part 'billing_configuration_api.dart';
+
 const deploymentSecretFields = <String, ({String label, bool sensitive})>{
   'tfe_token': (label: 'Terraform Cloud token', sensitive: true),
   'tfe_agent_pool_id': (
