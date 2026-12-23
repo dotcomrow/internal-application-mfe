@@ -40,6 +40,9 @@ Widget _internalMfes(ModuleServices services) => InternalRegistry(
   allowProductionPromotion: _internalSlug == 'internal',
 );
 
+Widget _internalCommunications(ModuleServices services) =>
+    InternalCommunications(services: services);
+
 Widget _internalCloudBilling(ModuleServices services) =>
     InternalCloudBilling(services: services);
 
@@ -61,6 +64,10 @@ const internalModules = <String, CompiledModule>{
   'internal.systems': (label: 'Systems', build: _internalSystems),
   'internal.auth': (label: 'Auth', build: _internalAuth),
   'internal.mfes': (label: 'MFEs', build: _internalMfes),
+  'internal.communications': (
+    label: 'Communications',
+    build: _internalCommunications,
+  ),
   'internal.billing': (label: 'Billing', build: _internalCloudBilling),
   'internal.billing-pages': (
     label: 'Billing pages',
