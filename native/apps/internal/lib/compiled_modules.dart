@@ -6,6 +6,8 @@ import 'package:suncoast_internal_registry/suncoast_internal_registry.dart';
 import 'package:suncoast_internal_runtime/suncoast_internal_runtime.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+import 'operations_lab.dart';
+
 const _internalSlug = String.fromEnvironment(
   'SUNCOAST_APP_SLUG',
   defaultValue: 'internal-preview',
@@ -53,6 +55,9 @@ Widget _internalBillingPages(ModuleServices services) => InternalBillingPages(
       : BillingChannel.preview,
 );
 
+Widget _internalOperations(ModuleServices services) =>
+    InternalOperationsLab(services: services);
+
 const internalModules = <String, CompiledModule>{
   'internal.apps': (label: 'Apps', build: _internalApps),
   'internal.organizations': (
@@ -73,4 +78,5 @@ const internalModules = <String, CompiledModule>{
     label: 'Billing pages',
     build: _internalBillingPages,
   ),
+  'internal.operations': (label: 'Operations', build: _internalOperations),
 };

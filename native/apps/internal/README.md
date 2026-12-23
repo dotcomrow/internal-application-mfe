@@ -71,7 +71,8 @@ route during the migration and exercise the Flutter client at `/flutter/`.
 | Notifications | | Port delivery tests and notification administration. Verify actionable notifications on installed clients. |
 | Communications | Search and edit templates, edit structured email content, and render delivery samples. Manage sender profiles and save campaign schedules with an explicit time zone, template, sender, audience, and recurrence. Visual email previews show image alternative text. | Verify saved settings in both environments. Campaign dispatch and delivery need separate verification. Port template publication/archive and version controls, and advanced data, options, assets, stylesheets, and metadata. Match the legacy theme controls, drag and drop, layout undo/redo, and automatic delivery previews. Compare channel preview styling and SMS character counts. |
 | Preferences | | Port Internal preferences. Device management lives in the Keycloak profile. |
-| Sync Lab, Operations Lab, Realtime Lab | | Port the existing sync, platform operation, and realtime diagnostics. |
+| Operations Lab | Run Echo success, delayed cancellation, and expected failure probes. View live operation receipts, history, and results. | Add `internal.operations` to the Directus module configuration after deployment and verify an Echo trace on an installed device. |
+| Sync Lab and Realtime Lab | | Port the existing sync and realtime diagnostics. |
 
 Track shared device capabilities in the [shell parity inventory](https://github.com/dotcomrow/cloudflare-shell-template-app/blob/prod/docs/flutter-shell-parity.md).
 During each screen migration, record reusable behavior there and keep business
