@@ -22,5 +22,8 @@ const internalProfile = NativeProfile(
   webCallbackPath: '/flutter/',
 );
 
-Future<void> main() =>
-    runSuncoastApp(profile: internalProfile, modules: internalModules);
+Future<void> main() => runSuncoastApp(
+  profile: internalProfile,
+  modules: internalModules,
+  visualReplayReviewed: true,
+);
