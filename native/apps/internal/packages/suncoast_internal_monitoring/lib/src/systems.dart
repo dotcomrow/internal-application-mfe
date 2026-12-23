@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'monitoring_data.dart';
 import 'systems_service.dart';
 
 class InternalSystems extends StatefulWidget {

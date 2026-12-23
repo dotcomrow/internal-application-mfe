@@ -7,6 +7,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  intl: ^0.20.3
   material_ui: ^1.1.0
   suncoast_internal_apps:
     path: ../suncoast_internal_apps
