@@ -6,6 +6,7 @@ import 'package:suncoast_ui/suncoast_ui.dart';
 
 import 'app_configuration.dart';
 import 'communications_preview.dart';
+import 'email_layout_editor.dart';
 import 'platform.dart';
 import 'presentation.dart';
 import 'record_id.dart';
@@ -19,6 +20,8 @@ const _blockTypes = {
   'divider': 'Divider',
   'spacer': 'Spacer',
 };
+
+enum _BlockAction { settings, duplicate, moveUp, moveDown, remove }
 
 const _messageClasses = {
   'transactional': 'Transactional',
@@ -76,7 +79,7 @@ class _NotificationTemplateEditorState
   };
   late final _blocks = [
     for (final item in _documentBlocks(_original?.editorDocument['blocks']))
-      if (item is Map<String, dynamic>) item,
+      if (item is Map<String, dynamic>) {...item},
   ];
   late String _messageClass = _original?.messageClass ?? 'transactional';
   TemplatePreviewChannel? _selectedChannel;
@@ -129,7 +132,9 @@ class _NotificationTemplateEditorState
     final document = {
       ...?_original?.editorDocument,
       'version': _original?.editorDocument['version'] ?? 1,
-      'blocks': _blocks,
+      'blocks': [
+        for (final block in _blocks) {...block},
+      ],
       if (theme.isNotEmpty ||
           _original?.editorDocument.containsKey('theme') == true)
         'theme': theme,
@@ -314,16 +319,19 @@ class _NotificationTemplateEditorState
                         _preview = null;
                       }),
               ),
-              _field('subject_template', 'Email subject'),
-              _field('preheader_template', 'Email preheader'),
-              _field('title_template', 'Push title'),
+              if (_channels.contains('browser_push'))
+                _field('title_template', 'Push title'),
               const SizedBox(height: 12),
-              Text(
-                'Content blocks',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              for (var index = 0; index < _blocks.length; index++)
-                _blockCard(index),
+              if (_channels.contains('email'))
+                _emailLayout()
+              else ...[
+                Text(
+                  'Content blocks',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                for (var index = 0; index < _blocks.length; index++)
+                  _blockCard(index),
+              ],
               Align(
                 alignment: Alignment.centerLeft,
                 child: OutlinedButton.icon(
@@ -336,11 +344,24 @@ class _NotificationTemplateEditorState
                 title: const Text('Fallback content'),
                 children: [
                   for (final key in [
+                    if (!_channels.contains('email')) ...[
+                      'subject_template',
+                      'preheader_template',
+                    ],
+                    if (!_channels.contains('browser_push')) 'title_template',
                     'body_template',
                     'text_template',
                     'html_template',
                   ])
-                    _field(key, _templateFields[key]!, multiline: true),
+                    _field(
+                      key,
+                      _templateFields[key]!,
+                      multiline: const {
+                        'body_template',
+                        'text_template',
+                        'html_template',
+                      }.contains(key),
+                    ),
                 ],
               ),
               ExpansionTile(
@@ -402,8 +423,14 @@ class _NotificationTemplateEditorState
                   error,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-              if (_preview case final preview?)
+              if (_preview case final preview?) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Delivery preview',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 CommunicationsPreviewCard(preview: preview),
+              ],
             ],
           ),
         ),
@@ -418,61 +445,136 @@ class _NotificationTemplateEditorState
         decoration: InputDecoration(labelText: label),
         minLines: multiline ? 2 : 1,
         maxLines: multiline ? 8 : 1,
-        onChanged: (_) => _markEdited(),
+        onChanged: (_) {
+          if (key == 'theme') {
+            setState(() => _preview = null);
+          } else {
+            _markEdited();
+          }
+        },
       );
+
+  Widget _emailLayout() {
+    Map<String, dynamic> settings = const {};
+    try {
+      settings = _object('theme', 'Theme');
+    } on AppEditorFailure {
+      // The draft validates the theme before requesting a delivery preview.
+    }
+    final colors = EmailLayoutColors(settings);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Email layout', style: Theme.of(context).textTheme.titleMedium),
+        EmailLayoutEditor(
+          theme: colors,
+          subject: _field('subject_template', 'Email subject'),
+          preheader: _field('preheader_template', 'Email preheader'),
+          blocks: [
+            for (var index = 0; index < _blocks.length; index++)
+              _emailBlock(index, colors),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _emailBlock(int index, EmailLayoutColors colors) {
+    final block = _blocks[index];
+    final type = '${block['type'] ?? ''}';
+    final label = _blockTypes[type] ?? statusLabel(type);
+    return EditableEmailBlock(
+      key: ObjectKey(block),
+      block: block,
+      label: label,
+      theme: colors,
+      actions: _blockMenu(index, type),
+      onTextChanged: _busy
+          ? null
+          : (value) {
+              _writeBlockText(block, value);
+              _markEdited();
+            },
+    );
+  }
 
   Widget _blockCard(int index) {
     final block = _blocks[index];
     final type = '${block['type'] ?? ''}';
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ListTile(
-              title: Text(_blockTypes[type] ?? statusLabel(type)),
-              subtitle: Text(
-                '${block['text'] ?? block['alt'] ?? ''}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: _busy || !_blockTypes.containsKey(type)
-                  ? null
-                  : () => unawaited(_editBlock(index: index)),
-            ),
-            Wrap(
-              children: [
-                IconButton(
-                  tooltip: 'Move block up',
-                  icon: const Icon(Icons.arrow_upward),
-                  onPressed: _busy || index == 0
-                      ? null
-                      : () => _moveBlock(index, -1),
-                ),
-                IconButton(
-                  tooltip: 'Move block down',
-                  icon: const Icon(Icons.arrow_downward),
-                  onPressed: _busy || index == _blocks.length - 1
-                      ? null
-                      : () => _moveBlock(index, 1),
-                ),
-                IconButton(
-                  tooltip: 'Remove block',
-                  icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                          _blocks.removeAt(index);
-                          _preview = null;
-                        }),
-                ),
-              ],
-            ),
-          ],
+      key: ObjectKey(block),
+      child: ListTile(
+        title: Text(_blockTypes[type] ?? statusLabel(type)),
+        subtitle: Text(
+          block['alt'] is String
+              ? block['alt'] as String
+              : emailBlockText(block),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
         ),
+        onTap: _busy || !_blockTypes.containsKey(type)
+            ? null
+            : () => unawaited(_editBlock(index: index)),
+        trailing: _blockMenu(index, type),
       ),
     );
+  }
+
+  Widget _blockMenu(int index, String type) => PopupMenuButton<_BlockAction>(
+    tooltip: '${_blockTypes[type] ?? statusLabel(type)} options',
+    enabled: !_busy,
+    itemBuilder: (_) => [
+      if (_blockTypes.containsKey(type))
+        const PopupMenuItem(
+          value: _BlockAction.settings,
+          child: Text('Block settings'),
+        ),
+      const PopupMenuItem(
+        value: _BlockAction.duplicate,
+        child: Text('Duplicate block'),
+      ),
+      PopupMenuItem(
+        value: _BlockAction.moveUp,
+        enabled: index > 0,
+        child: const Text('Move block up'),
+      ),
+      PopupMenuItem(
+        value: _BlockAction.moveDown,
+        enabled: index < _blocks.length - 1,
+        child: const Text('Move block down'),
+      ),
+      const PopupMenuItem(
+        value: _BlockAction.remove,
+        child: Text('Remove block'),
+      ),
+    ],
+    onSelected: (action) {
+      switch (action) {
+        case _BlockAction.settings:
+          unawaited(_editBlock(index: index));
+        case _BlockAction.duplicate:
+          setState(() {
+            _blocks.insert(index + 1, {..._blocks[index], 'id': newRecordId()});
+            _preview = null;
+          });
+        case _BlockAction.moveUp:
+          _moveBlock(index, -1);
+        case _BlockAction.moveDown:
+          _moveBlock(index, 1);
+        case _BlockAction.remove:
+          setState(() {
+            _blocks.removeAt(index);
+            _preview = null;
+          });
+      }
+    },
+  );
+}
+
+void _writeBlockText(Map<String, dynamic> block, String value) {
+  block['text'] = value;
+  for (final alias in const ['body', 'heading', 'label']) {
+    if (block.containsKey(alias)) block[alias] = value;
   }
 }
 
@@ -495,13 +597,13 @@ class _ContentBlockDialogState extends State<_ContentBlockDialog> {
   late final _original = widget.original;
   late String _type = '${_original?['type'] ?? 'paragraph'}';
   late final _content = TextEditingController(
-    text:
-        '${_original?['text'] ?? _original?['body'] ?? _original?['heading'] ?? _original?['label'] ?? ''}',
+    text: emailBlockText(_original ?? const {}),
   );
   late final _url = TextEditingController(
     text: '${_original?['url'] ?? _original?['src'] ?? ''}',
   );
   late final _alt = TextEditingController(text: '${_original?['alt'] ?? ''}');
+  late double _height = emailSpacerHeight(_original ?? const {}).toDouble();
 
   @override
   void dispose() {
@@ -549,6 +651,17 @@ class _ContentBlockDialogState extends State<_ContentBlockDialog> {
             controller: _url,
             decoration: const InputDecoration(labelText: 'URL'),
           ),
+        if (_type == 'spacer') ...[
+          Text('Height: ${_height.round()} px'),
+          Slider(
+            value: _height,
+            min: 8,
+            max: 96,
+            divisions: 88,
+            label: '${_height.round()} px',
+            onChanged: (value) => setState(() => _height = value),
+          ),
+        ],
         if (_type == 'image')
           TextField(
             controller: _alt,
@@ -562,23 +675,21 @@ class _ContentBlockDialogState extends State<_ContentBlockDialog> {
         child: const Text('Back'),
       ),
       FilledButton(
-        onPressed: () => Navigator.of(context).pop({
-          ...?_original,
-          'id': _original?['id'] ?? newRecordId(),
-          'type': _type,
-          if (_hasText) ...{
-            'text': _content.text,
-            if (_original?.containsKey('body') == true) 'body': _content.text,
-            if (_original?.containsKey('heading') == true)
-              'heading': _content.text,
-            if (_original?.containsKey('label') == true) 'label': _content.text,
-          },
-          if (_hasUrl) ...{
-            'url': _url.text,
-            if (_original?.containsKey('src') == true) 'src': _url.text,
-          },
-          if (_type == 'image') 'alt': _alt.text,
-        }),
+        onPressed: () {
+          final block = <String, dynamic>{
+            ...?_original,
+            'id': _original?['id'] ?? newRecordId(),
+            'type': _type,
+            if (_hasUrl) ...{
+              'url': _url.text,
+              if (_original?.containsKey('src') == true) 'src': _url.text,
+            },
+            if (_type == 'image') 'alt': _alt.text,
+            if (_type == 'spacer') 'height': _height.round(),
+          };
+          if (_hasText) _writeBlockText(block, _content.text);
+          Navigator.of(context).pop(block);
+        },
         child: const Text('Apply block'),
       ),
     ],

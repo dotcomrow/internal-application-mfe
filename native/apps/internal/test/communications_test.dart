@@ -266,6 +266,59 @@ void main() {
     expect(block['text'], 'Sample content');
   });
 
+  testWidgets('edits the phone email layout before rendering a draft', (
+    tester,
+  ) async {
+    final shell = _CommunicationsShell();
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(shell));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Signal welcome'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit template'));
+    await tester.pumpAndSettle();
+
+    final page = find.byType(Scrollable).first;
+    final subject = find.widgetWithText(TextField, 'Email subject');
+    await tester.scrollUntilVisible(subject, 240, scrollable: page);
+    await tester.enterText(subject, 'Hello {{first_name}}');
+    final block = find.widgetWithText(TextFormField, 'Paragraph text');
+    await tester.scrollUntilVisible(block, 240, scrollable: page);
+    await tester.enterText(block, 'Your new report, {{first_name}}');
+    await tester.pumpAndSettle();
+    expect(shell.previewBodies, isEmpty);
+    expect(shell.writes, isEmpty);
+
+    await tester.ensureVisible(find.text('Desktop'));
+    await tester.tap(find.text('Desktop'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your new report, {{first_name}}'), findsOneWidget);
+
+    final preview = find.text('Preview draft');
+    await tester.scrollUntilVisible(preview, 240, scrollable: page);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+
+    final rendered = shell.previewBodies.single;
+    expect(rendered['subject_template'], 'Hello {{first_name}}');
+    expect(rendered['sample_parameters_json'], {'first_name': 'Taylor'});
+    expect(rendered['editor_document_json']['blocks'], [
+      {
+        'id': 'existing-block',
+        'type': 'paragraph',
+        'text': 'Your new report, {{first_name}}',
+        'align': 'center',
+      },
+    ]);
+    expect(
+      shell.record['editor_document_json']['blocks'][0]['text'],
+      'Existing content',
+    );
+    expect(shell.writes, isEmpty);
+    expect(find.text('Delivery preview'), findsOneWidget);
+  });
+
   testWidgets('checks for a newer save before updating a template', (
     tester,
   ) async {

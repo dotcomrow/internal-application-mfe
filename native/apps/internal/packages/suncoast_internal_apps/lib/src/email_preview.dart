@@ -13,7 +13,6 @@ class EmailPreview extends StatefulWidget {
 }
 
 class _EmailPreviewState extends State<EmailPreview> {
-  bool _desktop = false;
   late String? _layout = buildEmailPreviewLayout(widget.htmlSource);
 
   @override
@@ -28,8 +27,7 @@ class _EmailPreviewState extends State<EmailPreview> {
   Widget build(BuildContext context) {
     final layout = _layout;
     if (layout == null) return const Text('Visual layout is unavailable.');
-    final viewport = SizedBox(
-      width: _desktop ? 680 : 360,
+    return EmailPreviewViewport(
       child: ColoredBox(
         color: Colors.white,
         child: HtmlWidget(
@@ -42,6 +40,23 @@ class _EmailPreviewState extends State<EmailPreview> {
         ),
       ),
     );
+  }
+}
+
+class EmailPreviewViewport extends StatefulWidget {
+  const EmailPreviewViewport({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<EmailPreviewViewport> createState() => _EmailPreviewViewportState();
+}
+
+class _EmailPreviewViewportState extends State<EmailPreviewViewport> {
+  bool _desktop = false;
+
+  @override
+  Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -61,13 +76,17 @@ class _EmailPreviewState extends State<EmailPreview> {
           ],
         ),
         const SizedBox(height: 8),
-        if (_desktop)
-          SingleChildScrollView(
+        LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: viewport,
-          )
-        else
-          Align(alignment: Alignment.centerLeft, child: viewport),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: _desktop ? 680 : constraints.maxWidth,
+              ),
+              child: SizedBox(width: _desktop ? 680 : 360, child: widget.child),
+            ),
+          ),
+        ),
       ],
     );
   }
