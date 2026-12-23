@@ -60,18 +60,24 @@ route during the migration and exercise the Flutter client at `/flutter/`.
 | Area | Available in Flutter | Remaining cutover work |
 | --- | --- | --- |
 | Apps | App inventory, draft creation and editing, deploy/update/cancel, deployment history and step diagnostics, and Internal Preview Android build and release controls. | Port retirement, authentication registration and reconciliation, and remaining store workflows. Compare run links, structured operation output, and release scopes. |
-| Organization | Organization creation and editing with defaults used by the Apps draft form. | Compare platform defaults and their effect on newly created apps against the legacy forms. |
+| Organization | Organization creation and editing with defaults used by the Apps draft form, plus Deployment secrets. | Compare platform defaults and their effect on newly created apps against the legacy forms. |
 | Runtime | Canary summary, latest run details and steps, manual runs, and operation receipt recovery. | Compare summary counts, ordering, disabled checks, and error states against live legacy results. |
 | Overview | Apps, Runtime, and Systems totals and recent deployments. | Port internal and external account totals, MFE counts by channel, registry activity, and quick links. |
 | Systems | Host health, storage, hardware, ports, running/all service filters, top processes, and today/all-date filters for log inventories, log files, and service journals. | Port diagnostic history and compare collector details, per-service process metrics, and log controls with the legacy views. |
 | Auth | Registration inventory and details, with editing scoped to the Preview registry. | Port account management and the remaining registration lifecycle, including production workflows with their existing access controls. |
-| MFEs | Inventory, release history, version details, and promotion to the Preview registry. | Port build and publication controls, release notes and assets, and production promotion with its existing access controls. |
+| MFEs | Inventory, release history, version details, and authorized promotion. | Compare the release metadata and links with the legacy view. Verify production promotion in Internal prod. Keep Preview ready for a Preview registry when one is configured. |
 | Billing | | Port cloud spending and billing administration. |
-| Billing pages | | Port application offers, processor configuration, and billing rules. |
+| Billing pages | Environment-scoped offer list and editor, subscription plans, fulfillment rules and dry preview, and Stripe setup. | Enable `internal.billing-pages` in each app’s Directus module configuration. Verify offer creation and editing on Flutter web and an installed phone using a Preview draft. Verify production reads separately. |
 | Notifications | | Port delivery tests and notification administration. Verify actionable notifications on installed clients. |
 | Templates | | Port the communications editor, channel previews, sender configuration, and campaigns. |
 | Preferences | | Port Internal preferences. Device management lives in the Keycloak profile. |
 | Sync Lab, Operations Lab, Realtime Lab | | Port the existing sync, platform operation, and realtime diagnostics. |
+
+Track shared device capabilities in the [shell parity inventory](https://github.com/dotcomrow/cloudflare-shell-template-app/blob/prod/docs/flutter-shell-parity.md).
+During each screen migration, record reusable behavior there and keep business
+rules, forms, and operation definitions in Internal. Relevant examples include
+shared notification delivery, secure device storage, connectivity, and resuming
+pending operations after the app closes.
 
 Before changing the default browser route, verify individual workflows on
 every page, including the pages already available in Flutter, with the same
