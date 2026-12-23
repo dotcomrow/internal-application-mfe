@@ -6,6 +6,7 @@ import 'app_configuration.dart';
 import 'billing_draft.dart';
 import 'platform.dart';
 import 'presentation.dart';
+import 'record_id.dart';
 
 class InternalBillingPages extends StatefulWidget {
   const InternalBillingPages({
@@ -130,7 +131,7 @@ class _BillingOfferEditorState extends State<_BillingOfferEditor> {
           : null;
       if (!mounted) return;
       final fields = _draft.values(stripeConfigured: settings != null);
-      if (_draft.id.isEmpty) _draft.id = billingUuid();
+      if (_draft.id.isEmpty) _draft.id = newRecordId();
       await widget.platform.saveBillingPage(
         widget.channel,
         id: _draft.id,

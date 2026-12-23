@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_flutter_shell/suncoast_flutter_shell.dart';
 import 'package:suncoast_internal/compiled_modules.dart';
 import 'package:suncoast_internal/main.dart';
+import 'package:suncoast_internal_apps/src/email_preview.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 const _template = {
@@ -20,6 +21,27 @@ const _template = {
 class _CommunicationsShell implements ShellServices {
   final listQueries = <Map<String, dynamic>>[];
   final previewBodies = <Map<String, dynamic>>[];
+  final writes = <Map<String, dynamic>>[];
+  final record = <String, dynamic>{
+    ..._template,
+    'samples_ignored': 'unrequested field',
+    'sample_parameters_json': '{"first_name":"Taylor"}',
+    'required_parameters_json': ['first_name'],
+    'subject_template': 'Welcome {{first_name}}',
+    'body_template': 'Example template body',
+    'editor_document_json': {
+      'version': 1,
+      'theme': {'accent_color': '#1769e0'},
+      'blocks': [
+        {
+          'id': 'existing-block',
+          'type': 'paragraph',
+          'text': 'Existing content',
+          'align': 'center',
+        },
+      ],
+    },
+  };
   bool rejectPreview = false;
   bool paginate = false;
 
@@ -53,19 +75,11 @@ class _CommunicationsShell implements ShellServices {
     )) {
       final query = input['query'] as Map<String, dynamic>;
       if (query['filter[id][_eq]'] case final String id) {
-        expect(id, 'signal-template');
         expect(query['limit'], 1);
         return {
           'platformManagementAction': {
             'data': [
-              {
-                ..._template,
-                'samples_ignored': 'unrequested field',
-                'sample_parameters_json': '{"first_name":"Taylor"}',
-                'required_parameters_json': ['first_name'],
-                'subject_template': 'Welcome {{first_name}}',
-                'body_template': 'Example template body',
-              },
+              if (id == record['id']) {...record},
             ],
           },
         };
@@ -84,11 +98,31 @@ class _CommunicationsShell implements ShellServices {
         (25, true) => [
           {..._template, 'id': 'id-25', 'name': 'Template 25'},
         ],
-        _ => [_template],
+        _ => [record],
       };
       return {
         'platformManagementAction': {
           'body': jsonEncode({'data': records}),
+        },
+      };
+    }
+
+    if (document.contains(
+          'gravitee_directus_api_updatesingleitemsplatformnotificationtemplates',
+        ) ||
+        document.contains(
+          'gravitee_directus_api_createitemsplatformnotificationtemplates',
+        )) {
+      final body = input['body'] as Map<String, dynamic>;
+      final id = (input['path'] as Map?)?['id'] ?? body['id'];
+      if (input['path'] != null) {
+        expect(id, record['id']);
+        record.addAll(body);
+      }
+      writes.add({...body});
+      return {
+        'platformManagementAction': {
+          'data': {'id': id},
         },
       };
     }
@@ -113,7 +147,10 @@ class _CommunicationsShell implements ShellServices {
           'text': channel == 'email'
               ? 'Your first report is ready.'
               : 'Your report is ready.',
-          'html': '<script>not rendered</script>',
+          'html': channel == 'email'
+              ? '<div style="background-color:#f4f7fb"><p>Rendered email body.</p></div>'
+                    '<script>not rendered</script>'
+              : '',
           'sms_segment_count': channel == 'sms' ? 1 : 0,
           'warnings': [if (channel == 'sms') 'Review required parameters.'],
         },
@@ -136,6 +173,123 @@ Widget _app(_CommunicationsShell shell) => SuncoastApp(
 );
 
 void main() {
+  test('visual email retains layout while removing active content and remote resources', () {
+    final result = buildEmailPreviewLayout('''
+      <body style="background-color:#f4f7fb">
+        <table><tr><td style="color:#1769e0;background:url(https://example.invalid/pixel)">
+          <a href="https://example.invalid/private" style="font-weight:700">Call to action</a>
+          <img src="https://example.invalid/tracker" alt="Product logo">
+          <script>executable content</script>
+          <iframe src="https://example.invalid/embed"></iframe>
+        </td></tr></table>
+      </body>
+    ''')!;
+    expect(result, contains('background-color:#f4f7fb'));
+    expect(result, contains('<table>'));
+    expect(result, contains('color:#1769e0'));
+    expect(result, contains('Call to action'));
+    expect(result, contains('Image: Product logo'));
+    expect(result, isNot(contains('example.invalid')));
+    expect(result, isNot(contains('executable')));
+    expect(result, isNot(contains('<script')));
+    expect(result, isNot(contains('<iframe')));
+  });
+
+  testWidgets('saves changes to a live template after confirmation', (
+    tester,
+  ) async {
+    final shell = _CommunicationsShell();
+    await tester.binding.setSurfaceSize(const Size(1000, 1300));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(shell));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Signal welcome'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit template'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Name'),
+      'Signal welcome draft copy',
+    );
+    await tester.ensureVisible(find.text('Save template'));
+    await tester.tap(find.text('Save template'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save the live template?'), findsOneWidget);
+    expect(shell.writes, isEmpty);
+
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    expect(shell.writes.single, {'name': 'Signal welcome draft copy'});
+    expect(shell.record['status'], 'active');
+    expect(shell.record['editor_document_json'], contains('blocks'));
+    expect(shell.previewBodies, isEmpty);
+  });
+
+  testWidgets('creates a draft with a content block', (tester) async {
+    final shell = _CommunicationsShell();
+    await tester.binding.setSurfaceSize(const Size(1000, 1300));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(shell));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New template'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Template key'),
+      'signal.test-draft',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Name'),
+      'Example draft',
+    );
+    await tester.tap(find.text('Add content block'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Block text'),
+      'Sample content',
+    );
+    await tester.tap(find.text('Apply block'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save draft'));
+    await tester.tap(find.text('Save draft'));
+    await tester.pumpAndSettle();
+
+    final created = shell.writes.single;
+    expect(created['id'], isA<String>());
+    expect(created['status'], 'draft');
+    expect(created['notification_key'], 'signal.test-draft');
+    final document = created['editor_document_json'] as Map;
+    final block = (document['blocks'] as List).single as Map;
+    expect(block['id'], isA<String>());
+    expect(block['type'], 'paragraph');
+    expect(block['text'], 'Sample content');
+  });
+
+  testWidgets('checks for a newer save before updating a template', (
+    tester,
+  ) async {
+    final shell = _CommunicationsShell();
+    await tester.binding.setSurfaceSize(const Size(1000, 1300));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(shell));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Signal welcome'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit template'));
+    await tester.pumpAndSettle();
+
+    shell.record['name'] = 'A newer saved version';
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'My edit');
+    await tester.ensureVisible(find.text('Save template'));
+    await tester.tap(find.text('Save template'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('This template changed'), findsOneWidget);
+    expect(shell.writes, isEmpty);
+  });
+
   testWidgets('browses and previews an authorized template on a phone', (
     tester,
   ) async {
@@ -170,10 +324,16 @@ void main() {
     });
     expect(shell.previewBodies.single.containsKey('samples_ignored'), isFalse);
     expect(find.text('Welcome Taylor'), findsOneWidget);
-    expect(find.text('Your first report is ready.'), findsOneWidget);
+    expect(find.text('Mobile'), findsOneWidget);
+    expect(find.text('Desktop'), findsOneWidget);
+    expect(find.text('Plain-text version'), findsOneWidget);
+    expect(
+      find.text('Rendered email body.', findRichText: true),
+      findsOneWidget,
+    );
     expect(find.textContaining('<script>'), findsNothing);
 
-    await tester.tap(find.text('Email text'));
+    await tester.tap(find.text('Email'));
     await tester.pumpAndSettle();
     expect(find.text('Browser push'), findsNothing);
     await tester.tap(find.text('SMS').last);

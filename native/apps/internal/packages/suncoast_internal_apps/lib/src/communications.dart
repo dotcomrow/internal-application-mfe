@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 import 'package:suncoast_ui/suncoast_ui.dart';
 
+import 'communications_editor.dart';
+import 'communications_preview.dart';
 import 'platform.dart';
 import 'presentation.dart';
 
@@ -81,14 +83,22 @@ class _InternalCommunicationsState extends State<InternalCommunications> {
     unawaited(_load(offset: 0));
   }
 
-  void _open(NotificationTemplate item) {
-    unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => _TemplateDetails(platform: _platform, item: item),
-        ),
+  Future<void> _open(NotificationTemplate item) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _TemplateDetails(platform: _platform, item: item),
       ),
     );
+    if (mounted && changed == true) await _load(offset: _offset);
+  }
+
+  Future<void> _create() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => NotificationTemplateEditor(platform: _platform),
+      ),
+    );
+    if (mounted && saved == true) await _load(offset: 0);
   }
 
   @override
@@ -123,6 +133,11 @@ class _InternalCommunicationsState extends State<InternalCommunications> {
             ],
             onChanged: _loading ? null : (value) => _applyFilters(value ?? ''),
           ),
+          FilledButton.icon(
+            onPressed: _loading ? null : () => unawaited(_create()),
+            icon: const Icon(Icons.add),
+            label: const Text('New template'),
+          ),
           TextButton.icon(
             onPressed: _loading
                 ? null
@@ -147,7 +162,7 @@ class _InternalCommunicationsState extends State<InternalCommunications> {
                 [item.key, item.locale, statusLabel(item.status)].join(' · '),
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => _open(item),
+              onTap: () => unawaited(_open(item)),
             ),
           ),
       if (!_loading && _error == null && (_offset > 0 || _hasNext))
@@ -224,6 +239,18 @@ class _TemplateDetailsState extends State<_TemplateDetails> {
     }
   }
 
+  Future<void> _edit(NotificationTemplate template) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => NotificationTemplateEditor(
+          platform: widget.platform,
+          original: template,
+        ),
+      ),
+    );
+    if (mounted && saved == true) Navigator.of(context).pop(true);
+  }
+
   Future<void> _render() async {
     final template = _template;
     final channel = _channel;
@@ -268,6 +295,14 @@ class _TemplateDetailsState extends State<_TemplateDetails> {
               child: const Text('Retry'),
             ),
           ] else if (template != null) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _rendering ? null : () => unawaited(_edit(template)),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Edit template'),
+              ),
+            ),
             SelectableText(template.key),
             Wrap(
               spacing: 8,
@@ -326,50 +361,11 @@ class _TemplateDetailsState extends State<_TemplateDetails> {
             const LinearProgressIndicator(semanticsLabel: 'Rendering preview'),
           if (_previewError case final error?)
             Text(appActionError(error, 'Could not render the preview.')),
-          if (preview != null) _PreviewCard(preview: preview),
+          if (preview != null) CommunicationsPreviewCard(preview: preview),
         ],
       ),
     );
   }
-}
-
-class _PreviewCard extends StatelessWidget {
-  const _PreviewCard({required this.preview});
-
-  final NotificationTemplatePreview preview;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (preview.heading.isNotEmpty)
-            SelectableText(
-              preview.heading,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          if (preview.text.isNotEmpty)
-            SelectableText(preview.text)
-          else
-            const Text('This preview has no plain-text body.'),
-          if (preview.hasEmailLayout)
-            const Text('Open the web editor for the full email layout.'),
-          if (preview.smsSegments case final segments?)
-            Text('$segments ${segments == 1 ? 'SMS segment' : 'SMS segments'}'),
-          if (preview.warnings.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Preview warnings',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            for (final warning in preview.warnings) Text(warning),
-          ],
-        ],
-      ),
-    ),
-  );
 }
 
 class _CommunicationsList extends StatelessWidget {

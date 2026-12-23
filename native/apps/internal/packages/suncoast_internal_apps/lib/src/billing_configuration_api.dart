@@ -57,7 +57,7 @@ extension InternalBilling on InternalPlatform {
     if (current != null &&
         current['id'] == id &&
         fields.entries.every(
-          (field) => _billingValueEquals(current[field.key], field.value),
+          (field) => _jsonValueEquals(current[field.key], field.value),
         )) {
       return;
     }
@@ -71,8 +71,8 @@ extension InternalBilling on InternalPlatform {
             current['id'] != id ||
             fields.keys.any(
               (key) =>
-                  !_billingValueEquals(current[key], original[key]) &&
-                  !_billingValueEquals(current[key], fields[key]),
+                  !_jsonValueEquals(current[key], original[key]) &&
+                  !_jsonValueEquals(current[key], fields[key]),
             ))) {
       throw const AppEditorFailure(
         'This billing page changed. Reopen it before saving.',
@@ -139,13 +139,12 @@ extension InternalBilling on InternalPlatform {
   }
 }
 
-bool _billingValueEquals(Object? left, Object? right) {
+bool _jsonValueEquals(Object? left, Object? right) {
   if (left is Map && right is Map) {
     return left.length == right.length &&
         left.keys.every(
           (key) =>
-              right.containsKey(key) &&
-              _billingValueEquals(left[key], right[key]),
+              right.containsKey(key) && _jsonValueEquals(left[key], right[key]),
         );
   }
   if (left is List && right is List) {
@@ -153,7 +152,7 @@ bool _billingValueEquals(Object? left, Object? right) {
         List.generate(
           left.length,
           (index) => index,
-        ).every((index) => _billingValueEquals(left[index], right[index]));
+        ).every((index) => _jsonValueEquals(left[index], right[index]));
   }
   return left == right;
 }

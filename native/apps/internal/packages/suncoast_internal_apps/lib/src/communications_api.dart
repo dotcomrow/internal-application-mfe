@@ -1,7 +1,7 @@
 part of 'platform.dart';
 
 enum TemplatePreviewChannel {
-  email('email', 'Email text'),
+  email('email', 'Email'),
   browserPush('browser_push', 'Browser push'),
   sms('sms', 'SMS');
 
@@ -51,7 +51,10 @@ extension InternalCommunicationsApi on InternalPlatform {
     );
   }
 
-  Future<NotificationTemplate> readNotificationTemplate(String id) async {
+  Future<NotificationTemplate> readNotificationTemplate(String id) async =>
+      await _findNotificationTemplate(id) ?? (throw const GraphqlFailure());
+
+  Future<NotificationTemplate?> _findNotificationTemplate(String id) async {
     final rows = await _readInventory(_templateAction, {
       'fields': [
         _templateMetadata,
@@ -64,8 +67,57 @@ extension InternalCommunicationsApi on InternalPlatform {
       'limit': 1,
     });
     final row = rows.where((row) => row['id'] == id).firstOrNull;
-    if (row == null) throw const GraphqlFailure();
-    return NotificationTemplate(row);
+    return row == null ? null : NotificationTemplate(row);
+  }
+
+  Future<void> saveNotificationTemplate(
+    NotificationTemplate draft, {
+    required NotificationTemplate? original,
+  }) async {
+    final fields = {
+      for (final key in _templateEditableFields)
+        if (original == null || !_templateValueEquals(key, original, draft))
+          key: draft._record[key],
+    };
+    if (fields.isEmpty) return;
+
+    final current = await _findNotificationTemplate(draft.id);
+    if (current != null &&
+        fields.keys.every((key) => _templateValueEquals(key, current, draft))) {
+      if (original != null || current.status == 'draft') return;
+    }
+
+    if (original == null
+        ? current != null
+        : current == null ||
+              current.status != original.status ||
+              fields.keys.any(
+                (key) =>
+                    !_templateValueEquals(key, original, current) &&
+                    !_templateValueEquals(key, current, draft),
+              )) {
+      throw const AppEditorFailure(
+        'This template changed. Reopen it to review the saved version.',
+      );
+    }
+
+    final saved = await _action(
+      original == null
+          ? 'gravitee_directus_api_createitemsplatformnotificationtemplates'
+          : 'gravitee_directus_api_updatesingleitemsplatformnotificationtemplates',
+      {
+        if (original != null) 'path': {'id': draft.id},
+        'body': {
+          if (original == null) ...{
+            'id': draft.id,
+            'status': 'draft',
+            'template_version': 1,
+          },
+          ...fields,
+        },
+      },
+    );
+    if (_recordItem(saved)?['id'] != draft.id) throw const GraphqlFailure();
   }
 
   Future<NotificationTemplatePreview> previewNotificationTemplate(
@@ -85,6 +137,33 @@ extension InternalCommunicationsApi on InternalPlatform {
 
 const notificationTemplatePageSize = 25;
 
+const _templateEditableFields = [
+  'notification_key',
+  'name',
+  'description',
+  'locale',
+  'channels_json',
+  'message_class',
+  ..._templateTextFields,
+  'editor_document_json',
+  'required_parameters_json',
+  'sample_parameters_json',
+];
+
+bool _templateValueEquals(
+  String key,
+  NotificationTemplate left,
+  NotificationTemplate right,
+) {
+  if (key == 'message_class') return left.messageClass == right.messageClass;
+  if (key == 'locale') return left.locale == right.locale;
+  final a = left._record[key];
+  final b = right._record[key];
+  return key.endsWith('_json')
+      ? _jsonValueEquals(_structured(a), _structured(b))
+      : _jsonValueEquals(a ?? '', b ?? '');
+}
+
 final class NotificationTemplate {
   const NotificationTemplate(this._record);
 
@@ -99,6 +178,24 @@ final class NotificationTemplate {
   String get messageClass => _text(_record['message_class'], 'transactional');
   int? get version => int.tryParse('${_record['template_version']}');
   DateTime? get updatedAt => _date(_record['date_updated']);
+
+  String sourceText(String key) =>
+      _record[key] is String ? _record[key] as String : '';
+
+  Map<String, dynamic> get sampleParameters =>
+      switch (_structured(_record['sample_parameters_json'])) {
+        final Map<String, dynamic> parameters => parameters,
+        _ => const {},
+      };
+
+  Map<String, dynamic> get editorDocument =>
+      switch (_structured(_record['editor_document_json'])) {
+        final Map<String, dynamic> document => document,
+        _ => const {},
+      };
+
+  Object get requiredParameterData =>
+      _structured(_record['required_parameters_json']) ?? const <String>[];
 
   List<String> get channelKeys =>
       _strings(_structured(_record['channels_json']));
@@ -120,15 +217,9 @@ final class NotificationTemplate {
     for (final field in _templateTextFields)
       field: _record[field] is String ? _record[field] : '',
     'message_class': messageClass,
-    if (_structured(_record['editor_document_json'])
-        case final Map<String, dynamic> editor)
-      'editor_document_json': editor,
-    'sample_parameters_json': switch (_structured(
-      _record['sample_parameters_json'],
-    )) {
-      final Map<String, dynamic> parameters => parameters,
-      _ => <String, dynamic>{},
-    },
+    if (editorDocument['blocks'] case final List blocks when blocks.isNotEmpty)
+      'editor_document_json': editorDocument,
+    'sample_parameters_json': sampleParameters,
   };
 }
 
@@ -138,14 +229,16 @@ final class NotificationTemplatePreview {
     required this.text,
     required this.warnings,
     required this.smsSegments,
-    required this.hasEmailLayout,
+    required this.emailHtml,
   });
 
   final String heading;
   final String text;
   final List<String> warnings;
   final int? smsSegments;
-  final bool hasEmailLayout;
+  final String emailHtml;
+
+  bool get hasEmailLayout => emailHtml.isNotEmpty;
 
   factory NotificationTemplatePreview.fromResult(
     Object? value,
@@ -173,9 +266,9 @@ final class NotificationTemplatePreview {
                   row['sms_segment_count'] is int
               ? row['sms_segment_count'] as int
               : null,
-          hasEmailLayout:
-              channel == TemplatePreviewChannel.email &&
-              _text(row['html']).isNotEmpty,
+          emailHtml: channel == TemplatePreviewChannel.email
+              ? _text(row['html'])
+              : '',
         );
       }
       value = row['preview'] ?? row['body'] ?? row['data'] ?? row['response'];
