@@ -14,6 +14,7 @@ dependencies:
     path: ../../../../flutter/packages/suncoast_module_contract
   suncoast_ui:
     path: ../../../../flutter/packages/suncoast_ui
+  timezone: 0.11.2
   url_launcher: ^6.3.3
   suncoast_internal_operations:
     path: ../suncoast_internal_operations
