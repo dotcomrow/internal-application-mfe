@@ -18,8 +18,9 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    _ = feedback.receive(response)
-    completionHandler()
+    if !feedback.receive(response, completion: completionHandler) {
+      completionHandler()
+    }
   }
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

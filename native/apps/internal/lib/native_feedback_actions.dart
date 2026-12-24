@@ -90,6 +90,7 @@ class _NativeFeedbackActionsState extends State<NativeFeedbackActions>
   );
   final _tracking = OperationTracking();
   bool _sending = false;
+  bool _drainRequested = false;
 
   bool get _supported =>
       !kIsWeb &&
@@ -117,12 +118,21 @@ class _NativeFeedbackActionsState extends State<NativeFeedbackActions>
   }
 
   Future<void> _drain() async {
-    if (!mounted || _sending) return;
+    if (!mounted) return;
+    if (_sending) {
+      _drainRequested = true;
+      return;
+    }
     _sending = true;
     try {
       while (mounted) {
+        _drainRequested = false;
         final value = await _channel.invokeMethod<Object?>('nextReply');
-        if (!mounted || value == null) return;
+        if (!mounted) return;
+        if (value == null) {
+          if (_drainRequested) continue;
+          return;
+        }
         final reply = NativeFeedbackReply.read(value, widget.releaseChannel);
         if (reply == null) {
           await _channel.invokeMethod<void>('discardReply');
