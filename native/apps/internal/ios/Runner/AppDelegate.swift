@@ -60,14 +60,25 @@ import UserNotifications
         guard let self = self, self.pushSession == session, allowed else {
           return result(false)
         }
-        result(true)
-        let timeout = DispatchWorkItem { [weak self] in
-          guard let self = self, self.pushSession == session else { return }
-          self.pushChannel?.invokeMethod("registrationFailed", arguments: nil)
+        center.delegate = self
+        self.feedback.registerCategory(on: center) { [weak self] ready in
+          DispatchQueue.main.async {
+            guard let self = self, self.pushSession == session else {
+              return result(false)
+            }
+            guard ready else {
+              return result(FlutterError(code: "reply_actions_unavailable", message: nil, details: nil))
+            }
+            result(true)
+            let timeout = DispatchWorkItem { [weak self] in
+              guard let self = self, self.pushSession == session else { return }
+              self.pushChannel?.invokeMethod("registrationFailed", arguments: nil)
+            }
+            self.registrationTimeout = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: timeout)
+            UIApplication.shared.registerForRemoteNotifications()
+          }
         }
-        self.registrationTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: timeout)
-        UIApplication.shared.registerForRemoteNotifications()
       }
     }
     center.getNotificationSettings { settings in
@@ -105,6 +116,18 @@ import UserNotifications
     guard pushSession != nil else { return }
     registrationTimeout?.cancel()
     pushChannel?.invokeMethod("registrationFailed", arguments: nil)
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if feedback.canReply(to: notification) {
+      completionHandler([.banner, .list])
+    } else {
+      super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
+    }
   }
 
   override func userNotificationCenter(
