@@ -135,9 +135,7 @@ import UserNotifications
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    if feedback.receive(response) {
-      completionHandler()
-    } else {
+    if !feedback.receive(response, completion: completionHandler) {
       super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
     }
   }

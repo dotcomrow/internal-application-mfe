@@ -10,7 +10,7 @@ final class NativeFeedbackInbox {
   private static let category = "SUNCOAST_SIGNAL_FEEDBACK"
   private static let action = "SUNCOAST_SIGNAL_FEEDBACK_REPLY"
   private let lifetime: TimeInterval = 15 * 60
-  private var replies: [(values: [String: String], received: TimeInterval)] = []
+  private var replies: [(values: [String: String], received: TimeInterval, finish: () -> Void)] = []
   private var channel: FlutterMethodChannel?
 
   func registerCategory(
@@ -56,11 +56,11 @@ final class NativeFeedbackInbox {
         result(self.replies.first?.values)
       case "acknowledgeReply":
         if let id = call.arguments as? String, self.replies.first?.values["requestId"] == id {
-          self.replies.removeFirst()
+          self.replies.removeFirst().finish()
         }
         result(nil)
       case "discardReply":
-        if !self.replies.isEmpty { self.replies.removeFirst() }
+        if !self.replies.isEmpty { self.replies.removeFirst().finish() }
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -72,7 +72,7 @@ final class NativeFeedbackInbox {
     notification.request.content.categoryIdentifier == Self.category
   }
 
-  func receive(_ response: UNNotificationResponse) -> Bool {
+  func receive(_ response: UNNotificationResponse, completion: @escaping () -> Void) -> Bool {
     let content = response.notification.request.content
     guard response.actionIdentifier == Self.action,
           canReply(to: response.notification),
@@ -90,8 +90,19 @@ final class NativeFeedbackInbox {
       self.removeExpired()
       guard self.replies.count < 8,
             !self.replies.contains(where: { $0.values["requestId"] == values["requestId"] })
-      else { return }
-      self.replies.append((values, ProcessInfo.processInfo.systemUptime))
+      else {
+        completion()
+        return
+      }
+      var pendingCompletion: (() -> Void)? = completion
+      let finish = {
+        let callback = pendingCompletion
+        pendingCompletion = nil
+        callback?()
+      }
+      self.replies.append((values, ProcessInfo.processInfo.systemUptime, finish))
+      // Give Flutter time to acknowledge the reply without holding the OS action indefinitely.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 12) { finish() }
       self.channel?.invokeMethod("replyReady", arguments: nil)
     }
     return true
@@ -99,6 +110,8 @@ final class NativeFeedbackInbox {
 
   private func removeExpired() {
     let oldest = ProcessInfo.processInfo.systemUptime - lifetime
-    replies.removeAll { $0.received < oldest }
+    while let first = replies.first, first.received < oldest {
+      replies.removeFirst().finish()
+    }
   }
 }

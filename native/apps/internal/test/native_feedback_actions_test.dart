@@ -1,4 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_internal/native_feedback_actions.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
@@ -88,5 +93,57 @@ void main() {
       }, 'preview'),
       isNull,
     );
+  });
+
+  testWidgets('rechecks the inbox when Reply arrives during an empty read', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel('systems.suncoast.internal/feedback-replies');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final shell = _Shell();
+    final staleRead = Completer<Object?>();
+    final acknowledged = <Object?>[];
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'nextReply':
+          reads++;
+          if (reads == 1) return staleRead.future;
+          if (reads == 2) return _sample('production');
+          return null;
+        case 'acknowledgeReply':
+          acknowledged.add(call.arguments);
+          return null;
+        default:
+          fail('Unexpected native reply call: ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NativeFeedbackActions(
+            services: shell,
+            releaseChannel: 'production',
+            child: const Text('Internal'),
+          ),
+        ),
+      ),
+    );
+    expect(reads, 1);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('replyReady')),
+      (_) {},
+    );
+    staleRead.complete(null);
+    await tester.pumpAndSettle();
+
+    expect(shell.input?['handler'], 'signal-production-feedback-staff');
+    expect(acknowledged, [_id]);
+    expect(find.text('Reply sent to Signal.'), findsOneWidget);
   });
 }
