@@ -77,6 +77,12 @@ class _ApplePushEnrollmentState extends State<ApplePushEnrollment>
       } else {
         setState(() => _registering = false);
       }
+    } on PlatformException catch (error) {
+      _failed(
+        error.code == 'reply_actions_unavailable'
+            ? 'Could not prepare the iPhone Reply action. Try again.'
+            : 'Could not enroll this iPhone. Try again.',
+      );
     } catch (_) {
       _failed('Could not enroll this iPhone. Try again.');
     }

@@ -13,7 +13,10 @@ final class NativeFeedbackInbox {
   private var replies: [(values: [String: String], received: TimeInterval)] = []
   private var channel: FlutterMethodChannel?
 
-  func registerCategory(on center: UNUserNotificationCenter) {
+  func registerCategory(
+    on center: UNUserNotificationCenter,
+    completion: ((Bool) -> Void)? = nil
+  ) {
     let reply = UNTextInputNotificationAction(
       identifier: Self.action,
       title: "Reply",
@@ -28,6 +31,15 @@ final class NativeFeedbackInbox {
       var categories = current.filter { $0.identifier != Self.category }
       categories.insert(category)
       center.setNotificationCategories(categories)
+      if let completion = completion {
+        center.getNotificationCategories { registered in
+          completion(registered.contains { category in
+            category.identifier == Self.category && category.actions.contains {
+              $0.identifier == Self.action && $0 is UNTextInputNotificationAction
+            }
+          })
+        }
+      }
     }
   }
 
@@ -56,10 +68,14 @@ final class NativeFeedbackInbox {
     }
   }
 
+  func canReply(to notification: UNNotification) -> Bool {
+    notification.request.content.categoryIdentifier == Self.category
+  }
+
   func receive(_ response: UNNotificationResponse) -> Bool {
     let content = response.notification.request.content
     guard response.actionIdentifier == Self.action,
-          content.categoryIdentifier == Self.category,
+          canReply(to: response.notification),
           let response = response as? UNTextInputNotificationResponse,
           let feedback = content.userInfo["signal_feedback"] as? [String: Any],
           feedback["version"] as? Int == 1,
