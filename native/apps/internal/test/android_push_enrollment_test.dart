@@ -49,12 +49,13 @@ class _Services implements ModuleServices {
 }
 
 void main() {
-  testWidgets('enrolls Android through GraphQL after notification permission', (
+  testWidgets('confirms Android enrollment only after native acceptance', (
     tester,
   ) async {
     final services = _Services();
     const channel = MethodChannel('systems.suncoast.internal/android-push');
     final calls = <String>[];
+    var nativeAccepted = false;
     const install = '12345678-1234-4234-9234-123456789012';
     const fid = 'c234567890123456789012';
     final messenger =
@@ -65,6 +66,7 @@ void main() {
         'alreadyEnrolled' => false,
         'requestPermission' => true,
         'register' => {'installationId': install, 'firebaseId': fid},
+        'accept' => nativeAccepted,
         _ => null,
       };
     });
@@ -90,6 +92,15 @@ void main() {
       'register',
       'accept',
     ]);
+    expect(
+      find.text('Could not enroll this device. Try again.'),
+      findsOneWidget,
+    );
+
+    nativeAccepted = true;
+    await tester.tap(find.text('Enable'));
+    await tester.pumpAndSettle();
+    expect(calls.skip(4), ['requestPermission', 'register', 'accept']);
     expect(services.requests.map((request) => request['handler']).toSet(), {
       'native-notification-devices-preview',
     });

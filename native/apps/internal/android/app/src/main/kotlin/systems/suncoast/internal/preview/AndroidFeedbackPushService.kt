@@ -21,6 +21,7 @@ import com.google.firebase.messaging.RemoteMessage
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.Executors
 import systems.suncoast.notifications.FeedbackReplyAction
 
 class InternalAndroidApplication : Application() {
@@ -36,6 +37,7 @@ internal object AndroidFeedbackPush {
     private const val INSTALLATION = "installation"
     private val fields = listOf("projectId", "senderId", "appId", "apiKey", "packageId")
     private val idPattern = Regex("[A-Za-z0-9_-]{22}")
+    private val firebaseSettings = Executors.newSingleThreadExecutor()
 
     var channel: MethodChannel? = null
     private fun prefs(context: Context) = context.getSharedPreferences("android-notifications", Context.MODE_PRIVATE)
@@ -94,10 +96,30 @@ internal object AndroidFeedbackPush {
         }
     }
 
-    fun accept(context: Context, id: String) {
-        if (id == prefs(context).getString(INSTALLATION, null) && permitted(context)) {
-            prefs(context).edit().putBoolean(ACCEPTED, true).apply()
-            FirebaseMessaging.getInstance().isAutoInitEnabled = true
+    fun accept(context: Context, id: String, result: MethodChannel.Result) {
+        val appContext = context.applicationContext
+        val preferences = prefs(appContext)
+        firebaseSettings.execute {
+            if (id != preferences.getString(INSTALLATION, null) || !permitted(appContext)) {
+                result.success(false)
+                return@execute
+            }
+            val accepted = runCatching {
+                val messaging = FirebaseMessaging.getInstance()
+                // FID-mode auto-init can wait for Firebase Installations.
+                messaging.isAutoInitEnabled = true
+                val stillCurrent = synchronized(preferences) {
+                    val current = id == preferences.getString(INSTALLATION, null) && permitted(appContext)
+                    if (current) preferences.edit().putBoolean(ACCEPTED, true).apply()
+                    current
+                }
+                if (!stillCurrent) messaging.isAutoInitEnabled = false
+                stillCurrent
+            }
+            accepted.fold(
+                onSuccess = { result.success(it) },
+                onFailure = { result.error("registration", "Android could not enable push.", null) },
+            )
         }
     }
 
@@ -109,15 +131,27 @@ internal object AndroidFeedbackPush {
         }
     }
 
-    fun stop(context: Context) {
-        val preferences = prefs(context)
-        preferences.edit().remove(ACCEPTED).remove(INSTALLATION).apply()
-        context.getSystemService(NotificationManager::class.java).cancelAll()
+    fun stop(context: Context, result: MethodChannel.Result) {
+        val appContext = context.applicationContext
+        val preferences = prefs(appContext)
+        synchronized(preferences) {
+            preferences.edit().remove(ACCEPTED).remove(INSTALLATION).apply()
+        }
+        appContext.getSystemService(NotificationManager::class.java).cancelAll()
         PendingFeedbackReplies.clear()
-        if (FirebaseApp.getApps(context).none { it.name == FirebaseApp.DEFAULT_APP_NAME }) return
-        val messaging = FirebaseMessaging.getInstance()
-        messaging.isAutoInitEnabled = false
-        messaging.unregister().addOnCompleteListener { FirebaseInstallations.getInstance().delete() }
+        firebaseSettings.execute {
+            val stopped = runCatching {
+                if (FirebaseApp.getApps(appContext).any { it.name == FirebaseApp.DEFAULT_APP_NAME }) {
+                    val messaging = FirebaseMessaging.getInstance()
+                    messaging.isAutoInitEnabled = false
+                    messaging.unregister().addOnCompleteListener { FirebaseInstallations.getInstance().delete() }
+                }
+            }
+            stopped.fold(
+                onSuccess = { result.success(null) },
+                onFailure = { result.error("registration", "Android could not stop push.", null) },
+            )
+        }
     }
 }
 

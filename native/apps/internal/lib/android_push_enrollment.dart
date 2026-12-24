@@ -110,7 +110,9 @@ class _AndroidPushEnrollmentState extends State<AndroidPushEnrollment> {
     if (receipt['enrolled'] != true) {
       throw StateError('Android enrollment failed.');
     }
-    await _channel.invokeMethod<void>('accept', id);
+    if (await _channel.invokeMethod<bool>('accept', id) != true) {
+      throw StateError('The device could not confirm Android enrollment.');
+    }
     if (!mounted) return;
     final firstEnrollment = !_enrolled && _firebaseId == null;
     setState(() {
