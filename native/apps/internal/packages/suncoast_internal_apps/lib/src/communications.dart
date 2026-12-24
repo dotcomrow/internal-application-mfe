@@ -15,13 +15,7 @@ import 'record_id.dart';
 
 part 'communications_configuration.dart';
 
-const _templateStatuses = {
-  '': 'All statuses',
-  'active': 'Active',
-  'published': 'Published',
-  'draft': 'Draft',
-  'archived': 'Archived',
-};
+const _templateStatuses = {'': 'All statuses', ...notificationTemplateStatuses};
 
 class InternalCommunications extends StatelessWidget {
   const InternalCommunications({super.key, required this.services});

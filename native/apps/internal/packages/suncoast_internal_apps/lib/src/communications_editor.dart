@@ -62,6 +62,9 @@ class _NotificationTemplateEditorState
     'name': TextEditingController(text: _original?.name),
     'description': TextEditingController(text: _original?.description),
     'locale': TextEditingController(text: _original?.locale ?? 'en'),
+    'template_version': TextEditingController(
+      text: '${_original?.version ?? 1}',
+    ),
     for (final key in _templateFields.keys)
       key: TextEditingController(text: _original?.sourceText(key)),
     'required_parameters_json': TextEditingController(
@@ -82,6 +85,9 @@ class _NotificationTemplateEditorState
       if (item is Map<String, dynamic>) {...item},
   ];
   late String _messageClass = _original?.messageClass ?? 'transactional';
+  late String _status = _original?.status.isNotEmpty == true
+      ? _original!.status
+      : 'draft';
   TemplatePreviewChannel? _selectedChannel;
   bool _busy = false;
   String? _error;
@@ -118,6 +124,12 @@ class _NotificationTemplateEditorState
     if (saving && (notificationKey.isEmpty || name.isEmpty || locale.isEmpty)) {
       throw const AppEditorFailure('Enter the template key, name, and locale.');
     }
+    final version = int.tryParse(_read('template_version').trim());
+    if (saving && (version == null || version < 1 || version > 2147483647)) {
+      throw const AppEditorFailure(
+        'Enter a whole version number between 1 and 2147483647.',
+      );
+    }
     if (_channels.isEmpty) {
       throw const AppEditorFailure('Choose at least one delivery channel.');
     }
@@ -152,6 +164,8 @@ class _NotificationTemplateEditorState
       'locale': locale,
       'channels_json': _channels.toList(),
       'message_class': _messageClass,
+      'status': _status,
+      'template_version': version,
       for (final key in _templateFields.keys) key: _read(key),
       'editor_document_json': document,
       'required_parameters_json': required,
@@ -167,16 +181,7 @@ class _NotificationTemplateEditorState
     setState(() => _error = null);
     try {
       final draft = _draft(saving: true);
-      final status = _original?.status;
-      if (status == 'active' || status == 'published') {
-        final confirmed = await confirmSuncoastAction(
-          context,
-          title: 'Save the live template?',
-          message: 'Future messages can use the updated template.',
-          action: 'Save changes',
-        );
-        if (!mounted || !confirmed) return;
-      }
+      if (!await _confirmSave(draft.status) || !mounted) return;
       setState(() => _busy = true);
       await widget.platform.saveNotificationTemplate(
         draft,
@@ -192,6 +197,32 @@ class _NotificationTemplateEditorState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<bool> _confirmSave(String nextStatus) {
+    final previousStatus = _original?.status ?? 'draft';
+    final action = previousStatus == nextStatus
+        ? null
+        : switch (nextStatus) {
+            'published' => 'Publish template',
+            'active' => 'Activate template',
+            'archived' => 'Archive template',
+            'draft' => 'Move to draft',
+            _ => null,
+          };
+    if (action == null &&
+        previousStatus != 'active' &&
+        previousStatus != 'published') {
+      return Future.value(true);
+    }
+    return confirmSuncoastAction(
+      context,
+      title: action == null ? 'Save the live template?' : '$action?',
+      message: nextStatus == 'active' || nextStatus == 'published'
+          ? 'Future messages can use the updated template.'
+          : 'This template will be unavailable for future delivery.',
+      action: action ?? 'Save changes',
+    );
   }
 
   Future<void> _render(TemplatePreviewChannel channel) async {
@@ -270,6 +301,32 @@ class _NotificationTemplateEditorState
               _field('notification_key', 'Template key'),
               _field('name', 'Name'),
               _field('locale', 'Locale'),
+              DropdownButtonFormField<String>(
+                initialValue: _status,
+                decoration: const InputDecoration(labelText: 'Template status'),
+                items: [
+                  for (final entry in {
+                    ...notificationTemplateStatuses,
+                    if (!notificationTemplateStatuses.containsKey(_status))
+                      _status: statusLabel(_status),
+                  }.entries)
+                    DropdownMenuItem(
+                      value: entry.key,
+                      child: Text(entry.value),
+                    ),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _status = value ?? _status),
+              ),
+              TextField(
+                controller: _fields['template_version'],
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Template version',
+                ),
+              ),
               _field('description', 'Description', multiline: true),
               Wrap(
                 spacing: 8,
@@ -412,7 +469,9 @@ class _NotificationTemplateEditorState
                   FilledButton(
                     onPressed: _busy ? null : () => unawaited(_save()),
                     child: Text(
-                      _original == null ? 'Save draft' : 'Save template',
+                      _original == null && _status == 'draft'
+                          ? 'Save draft'
+                          : 'Save template',
                     ),
                   ),
                 ],
