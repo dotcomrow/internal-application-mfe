@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
 import 'android_push_enrollment.dart';
+import 'apple_push_enrollment.dart';
 
 final _topicId = RegExp(r'^[1-9][0-9]{0,11}$');
 final _requestId = RegExp(
@@ -178,18 +179,26 @@ class _NativeFeedbackActionsState extends State<NativeFeedbackActions>
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb ||
-        defaultTargetPlatform != TargetPlatform.android ||
-        !const bool.fromEnvironment(
-          'SUNCOAST_PUSH_NOTIFICATIONS',
-          defaultValue: true,
-        )) {
-      return widget.child;
-    }
-    return AndroidPushEnrollment(
-      services: widget.services,
-      releaseChannel: widget.releaseChannel,
-      child: widget.child,
-    );
+    if (kIsWeb) return widget.child;
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.android
+          when const bool.fromEnvironment(
+            'SUNCOAST_PUSH_NOTIFICATIONS',
+            defaultValue: true,
+          ) =>
+        AndroidPushEnrollment(
+          services: widget.services,
+          releaseChannel: widget.releaseChannel,
+          child: widget.child,
+        ),
+      TargetPlatform.iOS
+          when const bool.fromEnvironment('SUNCOAST_PUSH_NOTIFICATIONS') =>
+        ApplePushEnrollment(
+          services: widget.services,
+          releaseChannel: widget.releaseChannel,
+          child: widget.child,
+        ),
+      _ => widget.child,
+    };
   }
 }

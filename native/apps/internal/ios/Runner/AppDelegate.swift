@@ -5,6 +5,16 @@ import UserNotifications
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let feedback = NativeFeedbackInbox()
+  private var pushChannel: FlutterMethodChannel?
+  private var pushSession: UUID?
+  private var registrationTimeout: DispatchWorkItem?
+  private var pushInstallationId: String {
+    let key = "suncoast.applePush.installationId"
+    if let existing = UserDefaults.standard.string(forKey: key) { return existing }
+    let id = UUID().uuidString.lowercased()
+    UserDefaults.standard.set(id, forKey: key)
+    return id
+  }
 
   override func application(
     _ application: UIApplication,
@@ -18,7 +28,83 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    feedback.connect(engineBridge.applicationRegistrar.messenger())
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    feedback.connect(messenger)
+    let channel = FlutterMethodChannel(
+      name: "systems.suncoast.internal/apple-push", binaryMessenger: messenger
+    )
+    pushChannel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { return result(false) }
+      switch call.method {
+      case "register":
+        self.registerPush(requestPermission: call.arguments as? Bool == true, result: result)
+      case "stop":
+        self.pushSession = nil
+        self.registrationTimeout?.cancel()
+        UIApplication.shared.unregisterForRemoteNotifications()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func registerPush(requestPermission: Bool, result: @escaping FlutterResult) {
+    let session = UUID()
+    pushSession = session
+    registrationTimeout?.cancel()
+    let center = UNUserNotificationCenter.current()
+    let complete: (Bool) -> Void = { [weak self] allowed in
+      DispatchQueue.main.async {
+        guard let self = self, self.pushSession == session, allowed else {
+          return result(false)
+        }
+        result(true)
+        let timeout = DispatchWorkItem { [weak self] in
+          guard let self = self, self.pushSession == session else { return }
+          self.pushChannel?.invokeMethod("registrationFailed", arguments: nil)
+        }
+        self.registrationTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: timeout)
+        UIApplication.shared.registerForRemoteNotifications()
+      }
+    }
+    center.getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral:
+        complete(true)
+      case .notDetermined where requestPermission:
+        center.requestAuthorization(options: [.alert, .badge, .sound]) { granted, _ in
+          complete(granted)
+        }
+      default:
+        complete(false)
+      }
+    }
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+    guard pushSession != nil else { return }
+    registrationTimeout?.cancel()
+    pushChannel?.invokeMethod("registered", arguments: [
+      "installationId": pushInstallationId,
+      "apnsToken": deviceToken.map { String(format: "%02x", $0) }.joined(),
+    ])
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+    guard pushSession != nil else { return }
+    registrationTimeout?.cancel()
+    pushChannel?.invokeMethod("registrationFailed", arguments: nil)
   }
 
   override func userNotificationCenter(
