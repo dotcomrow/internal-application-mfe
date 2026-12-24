@@ -20,7 +20,11 @@
     "gateway_host": "login-internal.suncoast.systems",
     "gateway_app_slug": "internal-preview",
     "version": "1.0.0",
-    "client": "flutter"
+    "client": "flutter",
+    "export_compliance": {
+      "info_plist": "Runner/Info.plist",
+      "uses_non_exempt_encryption": false
+    }
   },
   "web": {
     "client": "flutter"
