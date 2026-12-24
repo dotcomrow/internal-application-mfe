@@ -27,7 +27,11 @@ import systems.suncoast.notifications.FeedbackReplyAction
 class InternalAndroidApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        AndroidFeedbackPush.restore(this)
+        @Suppress("DEPRECATION")
+        val settings = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
+        if (settings?.getBoolean("systems.suncoast.platform.push_notifications_enabled", true) != false) {
+            AndroidFeedbackPush.restore(this)
+        }
     }
 }
 

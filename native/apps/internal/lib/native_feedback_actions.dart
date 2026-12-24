@@ -178,7 +178,12 @@ class _NativeFeedbackActionsState extends State<NativeFeedbackActions>
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        !const bool.fromEnvironment(
+          'SUNCOAST_PUSH_NOTIFICATIONS',
+          defaultValue: true,
+        )) {
       return widget.child;
     }
     return AndroidPushEnrollment(
