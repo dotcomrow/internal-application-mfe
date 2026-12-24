@@ -33,6 +33,7 @@ class _AppEditorState extends State<AppEditor> {
   String _status = 'draft';
   String _strategy = 'terraform_cloud';
   bool _cacheRefresh = true;
+  bool? _createIosAssociations;
   bool _saving = false;
   String? _error;
   AppRecord? _savedApp;
@@ -118,6 +119,7 @@ class _AppEditorState extends State<AppEditor> {
         strategy: _strategy,
         cacheRefresh: _cacheRefresh,
         edited: _edited,
+        createIosAssociations: _createIosAssociations,
       );
       final deploy =
           _existing?.provisioned == true &&
@@ -305,6 +307,23 @@ class _AppEditorState extends State<AppEditor> {
                         'Preview subdomain',
                         hint: 'Defaults to app key-preview',
                       ),
+                      if (_creating)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Prepare iOS sign-in'),
+                          subtitle: const Text(
+                            'Create the preview and production sign-in associations using the organization’s Apple settings.',
+                          ),
+                          value:
+                              _createIosAssociations ??
+                              _organization?.preparesIosByDefault ??
+                              false,
+                          onChanged: _saving || _savedApp != null
+                              ? null
+                              : (value) => setState(() {
+                                  _createIosAssociations = value;
+                                }),
+                        ),
                       ExpansionTile(
                         initiallyExpanded:
                             _creating &&

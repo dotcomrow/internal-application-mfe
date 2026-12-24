@@ -11,6 +11,7 @@ import 'deployment_secrets.dart';
 import 'organization_editor.dart';
 import 'platform.dart';
 import 'presentation.dart';
+import 'store_listing.dart';
 import 'store_releases.dart';
 
 class InternalOrganizations extends StatefulWidget {
@@ -209,6 +210,31 @@ class _AppDetailsState extends State<_AppDetails> {
                         DeploymentControls(app: app, platform: platform),
                   ),
                 ),
+              ),
+            if (app.id.isNotEmpty)
+              ListTile(
+                enabled: !app.busy,
+                leading: const Icon(Icons.description_outlined),
+                title: const Text('Store listing'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: app.busy
+                    ? null
+                    : () async {
+                        final saved = await Navigator.of(context).push<bool>(
+                          MaterialPageRoute(
+                            builder: (_) => StoreListingEditor(
+                              app: app,
+                              platform: platform,
+                            ),
+                          ),
+                        );
+                        if (!context.mounted || saved != true) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Store listing saved in Directus.'),
+                          ),
+                        );
+                      },
               ),
             if (app.supportsStoreReleases)
               ListTile(
