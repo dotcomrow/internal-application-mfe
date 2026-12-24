@@ -11,6 +11,13 @@ enum TemplatePreviewChannel {
   final String label;
 }
 
+const notificationTemplateStatuses = {
+  'draft': 'Draft',
+  'published': 'Published',
+  'active': 'Active',
+  'archived': 'Archived',
+};
+
 const _templateAction =
     'gravitee_directus_api_readitemsplatformnotificationtemplates';
 const _templateMetadata =
@@ -84,7 +91,7 @@ extension InternalCommunicationsApi on InternalPlatform {
     final current = await _findNotificationTemplate(draft.id);
     if (current != null &&
         fields.keys.every((key) => _templateValueEquals(key, current, draft))) {
-      if (original != null || current.status == 'draft') return;
+      return;
     }
 
     if (original == null
@@ -107,14 +114,7 @@ extension InternalCommunicationsApi on InternalPlatform {
           : 'gravitee_directus_api_updatesingleitemsplatformnotificationtemplates',
       {
         if (original != null) 'path': {'id': draft.id},
-        'body': {
-          if (original == null) ...{
-            'id': draft.id,
-            'status': 'draft',
-            'template_version': 1,
-          },
-          ...fields,
-        },
+        'body': {if (original == null) 'id': draft.id, ...fields},
       },
     );
     if (_recordItem(saved)?['id'] != draft.id) throw const GraphqlFailure();
@@ -144,6 +144,8 @@ const _templateEditableFields = [
   'locale',
   'channels_json',
   'message_class',
+  'status',
+  'template_version',
   ..._templateTextFields,
   'editor_document_json',
   'required_parameters_json',
@@ -157,6 +159,9 @@ bool _templateValueEquals(
 ) {
   if (key == 'message_class') return left.messageClass == right.messageClass;
   if (key == 'locale') return left.locale == right.locale;
+  if (key == 'template_version') {
+    return (left.version ?? 1) == (right.version ?? 1);
+  }
   final a = left._record[key];
   final b = right._record[key];
   return key.endsWith('_json')

@@ -226,6 +226,84 @@ void main() {
     expect(shell.previewBodies, isEmpty);
   });
 
+  testWidgets(
+    'publishes a draft and saves its version only after confirmation',
+    (tester) async {
+      final shell = _CommunicationsShell()..record['status'] = 'draft';
+      await tester.binding.setSurfaceSize(const Size(1000, 1300));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(_app(shell));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Signal welcome'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit template'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.widgetWithText(DropdownButtonFormField<String>, 'Template status'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Published').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Template version'),
+        '4',
+      );
+
+      final save = find.text('Save template');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Publish template?'), findsOneWidget);
+      expect(shell.writes, isEmpty);
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(shell.writes, isEmpty);
+
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Publish template'));
+      await tester.pumpAndSettle();
+      expect(shell.writes.single, {
+        'status': 'published',
+        'template_version': 4,
+      });
+    },
+  );
+
+  testWidgets(
+    'archives a live template without modifying its version or content',
+    (tester) async {
+      final shell = _CommunicationsShell();
+      await tester.binding.setSurfaceSize(const Size(1000, 1300));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(_app(shell));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Signal welcome'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit template'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.widgetWithText(DropdownButtonFormField<String>, 'Template status'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archived').last);
+      await tester.pumpAndSettle();
+
+      final save = find.text('Save template');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Archive template?'), findsOneWidget);
+      expect(shell.writes, isEmpty);
+      await tester.tap(find.text('Archive template'));
+      await tester.pumpAndSettle();
+      expect(shell.writes.single, {'status': 'archived'});
+      expect(shell.record['template_version'], 3);
+    },
+  );
+
   testWidgets('creates a draft with a content block', (tester) async {
     final shell = _CommunicationsShell();
     await tester.binding.setSurfaceSize(const Size(1000, 1300));
