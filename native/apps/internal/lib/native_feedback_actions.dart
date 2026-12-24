@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:suncoast_module_contract/suncoast_module_contract.dart';
 
+import 'android_push_enrollment.dart';
+
 final _topicId = RegExp(r'^[1-9][0-9]{0,11}$');
 final _requestId = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
@@ -175,5 +177,14 @@ class _NativeFeedbackActionsState extends State<NativeFeedbackActions>
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return widget.child;
+    }
+    return AndroidPushEnrollment(
+      services: widget.services,
+      releaseChannel: widget.releaseChannel,
+      child: widget.child,
+    );
+  }
 }
