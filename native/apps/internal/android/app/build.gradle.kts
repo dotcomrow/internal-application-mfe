@@ -23,7 +23,7 @@ android {
             .getOrElse("Suncoast Internal Preview")
         manifestPlaceholders["suncoastAppHost"] = providers.environmentVariable("SUNCOAST_APP_HOST")
             .getOrElse("internal-preview.suncoast.systems")
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -51,4 +51,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
 }

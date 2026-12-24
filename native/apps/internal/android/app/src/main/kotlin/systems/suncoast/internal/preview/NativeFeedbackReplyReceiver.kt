@@ -9,6 +9,7 @@ import systems.suncoast.notifications.FeedbackReplyReceiver
 /** Handles RemoteInput from the app's private notification action. */
 class NativeFeedbackReplyReceiver : FeedbackReplyReceiver() {
     override fun enqueueReply(context: Context, reply: FeedbackReply) {
+        if (!AndroidFeedbackPush.enrolled(context)) return
         PendingFeedbackReplies.enqueue(reply)
     }
 }
@@ -40,6 +41,8 @@ internal object PendingFeedbackReplies {
     fun acknowledge(requestId: String) {
         if (replies.firstOrNull()?.reply?.requestId?.toString() == requestId) replies.removeFirst()
     }
+
+    fun clear() = replies.clear()
 
     fun discard() {
         if (replies.isNotEmpty()) replies.removeFirst()
