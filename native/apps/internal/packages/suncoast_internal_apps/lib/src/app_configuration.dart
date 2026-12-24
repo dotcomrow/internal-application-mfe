@@ -57,6 +57,12 @@ final class AppOrganization {
   String get realm => _option(row['default_keycloak_realm'], appRealms);
   String get provider => _text(row['default_cloud_provider'], 'cloudflare');
   bool get active => row['status'] == 'active';
+  bool get preparesIosByDefault {
+    final settings = row['settings_json'];
+    final stores = settings is Map ? settings['nativeStore'] : null;
+    final ios = stores is Map ? stores['ios'] : null;
+    return ios is Map && ios['enabled'] == true;
+  }
 
   bool matches(String field, Object? value) => _matchesValue(row[field], value);
 
@@ -194,6 +200,7 @@ Map<String, dynamic> appEditorValues({
   required String strategy,
   required bool cacheRefresh,
   Set<String> edited = const {},
+  bool? createIosAssociations,
 }) {
   final key =
       existing?.key ?? _label(input['app_key'], 'App key', maxLength: 46);
@@ -264,9 +271,20 @@ Map<String, dynamic> appEditorValues({
         'App configuration must be a valid JSON object.',
       );
     }
-    if (config is! Map) {
-      throw const AppEditorFailure('App configuration must be a JSON object.');
-    }
+  }
+  if (config is! Map<String, dynamic>) {
+    throw const AppEditorFailure('App configuration must be a JSON object.');
+  }
+  if (existing == null && createIosAssociations != null) {
+    final stores = config['nativeStore'];
+    final ios = stores is Map ? stores['ios'] : null;
+    config['nativeStore'] = {
+      if (stores is Map<String, dynamic>) ...stores,
+      'ios': {
+        if (ios is Map<String, dynamic>) ...ios,
+        'enabled': createIosAssociations,
+      },
+    };
   }
 
   final values = <String, dynamic>{

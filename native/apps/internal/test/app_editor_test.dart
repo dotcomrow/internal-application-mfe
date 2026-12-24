@@ -282,11 +282,23 @@ void main() {
           find.byKey(const ValueKey('display_name')),
           'Customer Portal',
         );
-        await _tap(
-          tester,
-          find.widgetWithText(FilledButton, 'Create app').last,
+        if (!existingCms) {
+          await _tap(tester, find.text('Prepare iOS sign-in'));
+        }
+        final save = find.widgetWithText(FilledButton, 'Create app');
+        await tester.scrollUntilVisible(
+          save.hitTestable(),
+          180,
+          scrollable: find.byType(Scrollable).first,
         );
+        await _tap(tester, save);
         final body = shell.writes.single;
+        expect(body['config_json'], {
+          if (!existingCms)
+            'nativeStore': {
+              'ios': {'enabled': true},
+            },
+        });
         expect(body['display_name'], 'Customer Portal');
         expect(
           body['cms_app_id'],
@@ -310,6 +322,44 @@ void main() {
       },
     );
   }
+
+  testWidgets('stores a shared listing and a platform override in Directus', (
+    tester,
+  ) async {
+    final shell = _EditorShell();
+    await _open(tester, shell);
+    await _tap(tester, find.text('Internal'));
+    await _tap(tester, find.text('Store listing'));
+    final storeName = find.byKey(const ValueKey('name'));
+    final save = find.widgetWithText(FilledButton, 'Save listing');
+    Future<void> saveListing() async {
+      await tester.scrollUntilVisible(
+        save.hitTestable(),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _tap(tester, save);
+    }
+
+    await tester.enterText(storeName, 'Suncoast Internal');
+    await saveListing();
+
+    await _tap(tester, find.text('Store listing'));
+    await _tap(tester, find.text('Shared listing'));
+    await _tap(tester, find.text('Microsoft Store').last);
+    final name = tester.widget<TextField>(storeName);
+    expect(name.decoration?.hintText, 'Suncoast Internal');
+    await tester.enterText(storeName, 'Suncoast Internal for Windows');
+    await saveListing();
+
+    final config = shell.writes.last['config_json'] as Map;
+    expect(config['existing_setting'], true);
+    expect(config['nativeStore']['listings']['en-US'], {
+      'common': {'name': 'Suncoast Internal'},
+      'windows': {'name': 'Suncoast Internal for Windows'},
+    });
+    expect(shell.deployments, isEmpty);
+  });
 
   testWidgets('edit patches only changed fields and keeps app identity', (
     tester,
