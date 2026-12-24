@@ -1,6 +1,7 @@
 import 'package:suncoast_flutter_shell/suncoast_flutter_shell.dart';
 
 import 'compiled_modules.dart';
+import 'native_feedback_actions.dart';
 
 const internalProfile = NativeProfile(
   displayName: String.fromEnvironment(
@@ -26,4 +27,11 @@ Future<void> main() => runSuncoastApp(
   profile: internalProfile,
   modules: internalModules,
   visualReplayReviewed: true,
+  signedInContent: (services, child) => NativeFeedbackActions(
+    services: services,
+    releaseChannel: internalProfile.appSlug == 'internal'
+        ? 'production'
+        : 'preview',
+    child: child,
+  ),
 );
