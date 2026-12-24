@@ -63,14 +63,8 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "register" -> AndroidFeedbackPush.register(this, call.arguments as? Map<*, *>, result)
-                "accept" -> {
-                    AndroidFeedbackPush.accept(this, call.arguments as? String ?: "")
-                    result.success(null)
-                }
-                "stop" -> {
-                    AndroidFeedbackPush.stop(this)
-                    result.success(null)
-                }
+                "accept" -> AndroidFeedbackPush.accept(this, call.arguments as? String ?: "", result)
+                "stop" -> AndroidFeedbackPush.stop(this, result)
                 else -> result.notImplemented()
             }
         }
