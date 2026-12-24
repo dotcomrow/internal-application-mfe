@@ -366,8 +366,9 @@ final class InternalPlatform {
   Future<List<StoreRun>> storeReleases(
     AppRecord app,
     StoreMode mode,
-    OperationTracking tracking,
-  ) async {
+    OperationTracking tracking, {
+    StoreTarget store = StoreTarget.android,
+  }) async {
     if (!app.supportsStoreReleases) {
       throw const GraphqlFailure(GraphqlError.denied);
     }
@@ -377,7 +378,11 @@ final class InternalPlatform {
         tracking: tracking,
         resourceId: app.id,
         resourceName: 'Internal Preview',
-        payload: {'app_id': app.id, 'mode': mode.name},
+        payload: {
+          'app_id': app.id,
+          'mode': mode.name,
+          if (store != StoreTarget.android) 'store': store.name,
+        },
       ),
     );
   }
@@ -585,6 +590,18 @@ final class DeploymentStep {
   DateTime? get finishedAt => _date(row['finished_at']);
   num? get durationMs =>
       row['duration_ms'] is num ? row['duration_ms'] as num : null;
+}
+
+enum StoreTarget {
+  android('Google Play'),
+  ios('TestFlight'),
+  macos('Mac App Store'),
+  windows('Microsoft Store');
+
+  const StoreTarget(this.label);
+  final String label;
+
+  bool get supportsSigning => this == android || this == ios;
 }
 
 enum StoreMode { list, build, sign, upload }

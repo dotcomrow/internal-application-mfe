@@ -361,6 +361,60 @@ void main() {
     expect(shell.deployments, isEmpty);
   });
 
+  testWidgets(
+    'saves scoped capability choices without changing store listings',
+    (tester) async {
+      final shell = _EditorShell();
+      shell.apps[_id]!['config_json'] = {
+        'existing_setting': true,
+        'nativeStore': {
+          'listings': {
+            'en-US': {
+              'common': {'name': 'Internal'},
+            },
+          },
+          'capabilities': {
+            'production': {'push_notifications': false},
+          },
+        },
+      };
+      await _open(tester, shell);
+      await _tap(tester, find.text('Internal'));
+      await _tap(tester, find.text('Capabilities'));
+      final push = find.byKey(const ValueKey('push_notifications'));
+      await _tap(tester, push);
+      await _tap(tester, find.text('Enabled').last);
+      await _tap(
+        tester,
+        find.widgetWithText(FilledButton, 'Save capabilities'),
+      );
+
+      final config = shell.writes.single['config_json'] as Map;
+      expect(config['existing_setting'], true);
+      expect(
+        config['nativeStore']['listings']['en-US']['common']['name'],
+        'Internal',
+      );
+      expect(config['nativeStore']['capabilities'], {
+        'production': {'push_notifications': false},
+        'preview': {'push_notifications': true},
+      });
+      expect(shell.deployments, isEmpty);
+
+      await _tap(tester, find.text('Capabilities'));
+      await _tap(tester, find.text('Production'));
+      expect(
+        tester.widget<DropdownButton<dynamic>>(push).value.label,
+        'Disabled',
+      );
+      await _tap(tester, find.text('Preview'));
+      expect(
+        tester.widget<DropdownButton<dynamic>>(push).value.label,
+        'Enabled',
+      );
+    },
+  );
+
   testWidgets('edit patches only changed fields and keeps app identity', (
     tester,
   ) async {

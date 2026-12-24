@@ -29,6 +29,7 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
   int _historyRefreshesRemaining = _maxHistoryRefreshes;
   Timer? _historyRefresh;
   List<StoreRun> _runs = const [];
+  StoreTarget _store = StoreTarget.android;
   bool _working = false;
   bool _receivedHistory = false;
   String? _pendingReceipt;
@@ -57,7 +58,12 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
   Future<void> _request(StoreMode mode, {bool autoRefresh = false}) async {
     if (_working || (mode != StoreMode.list && !_canSubmit)) return;
     return _run(
-      () => widget.platform.storeReleases(widget.app, mode, _tracking),
+      () => widget.platform.storeReleases(
+        widget.app,
+        mode,
+        _tracking,
+        store: _store,
+      ),
       started: mode != StoreMode.list,
       autoRefresh: autoRefresh,
     );
@@ -100,7 +106,7 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
           _pendingReceipt = null;
           _error = appActionError(
             error,
-            'The Android store request could not be completed. Refresh history.',
+            'The store request could not be completed. Refresh history.',
           );
         });
       }
@@ -120,12 +126,27 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
     }
   }
 
+  void _selectStore(StoreTarget store) {
+    if (store == _store || _working || _pendingReceipt != null) return;
+    setState(() {
+      _store = store;
+      _runs = const [];
+      _receivedHistory = false;
+    });
+    unawaited(_request(StoreMode.list));
+  }
+
   Future<void> _publish() async {
     if (!await confirmSuncoastAction(
       context,
-      title: 'Submit to Internal testing?',
-      message: 'Publish a Google Play update for Suncoast Internal Preview. Enrolled internal testers can receive the update.',
-      action: 'Submit to Internal testing',
+      title: _store == StoreTarget.ios
+          ? 'Submit to internal TestFlight?'
+          : 'Submit to Internal testing?',
+      message:
+          'Publish a ${_store.label} update for Suncoast Internal Preview. Enrolled internal testers can receive the update.',
+      action: _store == StoreTarget.ios
+          ? 'Submit to TestFlight'
+          : 'Submit to Internal testing',
     )) {
       return;
     }
@@ -168,11 +189,17 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
                 onPressed: () => _open(run.url),
                 child: const Text('View build on GitHub'),
               ),
-              if (run.canDownload)
+              if (run.canDownload &&
+                  (_store == StoreTarget.android ||
+                      run.mode == StoreMode.build))
                 TextButton(
                   onPressed: () =>
                       _open(run.url.replace(fragment: 'artifacts')),
-                  child: const Text('Download bundle'),
+                  child: Text(
+                    _store == StoreTarget.android
+                        ? 'Download bundle'
+                        : 'Download artifact',
+                  ),
                 ),
             ],
           ),
@@ -185,7 +212,25 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
   Widget build(BuildContext context) {
     final receipt = _pendingReceipt;
     return Scaffold(
-      appBar: AppBar(title: const Text('Android releases')),
+      appBar: AppBar(
+        title: Text(
+          _store == StoreTarget.android
+              ? 'Android releases'
+              : '${_store.label} releases',
+        ),
+        actions: [
+          PopupMenuButton<StoreTarget>(
+            tooltip: 'Select store',
+            enabled: !_working && receipt == null,
+            initialValue: _store,
+            onSelected: _selectStore,
+            itemBuilder: (_) => [
+              for (final store in StoreTarget.values)
+                PopupMenuItem(value: store, child: Text(store.label)),
+            ],
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -196,7 +241,9 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
               padding: EdgeInsets.all(SuncoastLayout.of(context).pagePadding),
               children: [
                 Text(
-                  'Google Play Internal testing',
+                  _store == StoreTarget.android
+                      ? 'Google Play Internal testing'
+                      : _store.label,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const Text('Suncoast Internal Preview'),
@@ -209,18 +256,32 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
                       onPressed: _canSubmit
                           ? () => _request(StoreMode.build)
                           : null,
-                      child: const Text('Build unsigned bundle'),
+                      child: Text(
+                        _store == StoreTarget.android
+                            ? 'Build unsigned bundle'
+                            : 'Build package',
+                      ),
                     ),
-                    OutlinedButton(
-                      onPressed: _canSubmit
-                          ? () => _request(StoreMode.sign)
-                          : null,
-                      child: const Text('Build signed bundle'),
-                    ),
-                    FilledButton(
-                      onPressed: _canSubmit ? _publish : null,
-                      child: const Text('Submit to Internal testing'),
-                    ),
+                    if (_store.supportsSigning)
+                      OutlinedButton(
+                        onPressed: _canSubmit
+                            ? () => _request(StoreMode.sign)
+                            : null,
+                        child: Text(
+                          _store == StoreTarget.android
+                              ? 'Build signed bundle'
+                              : 'Verify signed build',
+                        ),
+                      ),
+                    if (_store.supportsSigning)
+                      FilledButton(
+                        onPressed: _canSubmit ? _publish : null,
+                        child: Text(
+                          _store == StoreTarget.android
+                              ? 'Submit to Internal testing'
+                              : 'Submit to TestFlight',
+                        ),
+                      ),
                   ],
                 ),
                 const Divider(height: 32),
@@ -267,7 +328,13 @@ class _AndroidStoreReleasesState extends State<AndroidStoreReleases> {
                     child: ListTile(title: Text(message)),
                   ),
                 if (_receivedHistory && _runs.isEmpty)
-                  const ListTile(title: Text('No Android builds yet.')),
+                  ListTile(
+                    title: Text(
+                      _store == StoreTarget.android
+                          ? 'No Android builds yet.'
+                          : 'No builds yet.',
+                    ),
+                  ),
                 if (_runs.isNotEmpty) _runCard(_runs.first),
                 if (_runs.length > 1)
                   ExpansionTile(

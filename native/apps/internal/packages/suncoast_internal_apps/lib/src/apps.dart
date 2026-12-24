@@ -11,6 +11,7 @@ import 'deployment_secrets.dart';
 import 'organization_editor.dart';
 import 'platform.dart';
 import 'presentation.dart';
+import 'store_capabilities.dart';
 import 'store_listing.dart';
 import 'store_releases.dart';
 
@@ -159,6 +160,19 @@ class _AppDetailsState extends State<_AppDetails> {
     widget.onSaved();
   }
 
+  Future<void> _editCapabilities() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            StoreCapabilitiesEditor(app: app, platform: widget.platform),
+      ),
+    );
+    if (!mounted || saved != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Capabilities saved in Directus.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final platform = widget.platform;
@@ -183,7 +197,16 @@ class _AppDetailsState extends State<_AppDetails> {
     ];
 
     return Scaffold(
-      appBar: AppBar(title: Text(app.name)),
+      appBar: AppBar(
+        title: Text(app.name),
+        actions: [
+          if (app.id.isNotEmpty)
+            TextButton(
+              onPressed: app.busy ? null : _editCapabilities,
+              child: const Text('Capabilities'),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: _Inventory<DeploymentRecord>(
           heading: [
