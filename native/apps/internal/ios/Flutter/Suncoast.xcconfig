@@ -1,0 +1,5 @@
+SUNCOAST_IOS_BUNDLE_ID = systems.suncoast.internal.preview
+SUNCOAST_APP_NAME = Suncoast Internal Preview
+SUNCOAST_APP_HOST = internal-preview.suncoast.systems
+SUNCOAST_IOS_SIGN_STYLE = Automatic
+SUNCOAST_IOS_SIGN_IDENTITY = Apple Development
