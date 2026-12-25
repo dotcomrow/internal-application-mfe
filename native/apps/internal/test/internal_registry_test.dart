@@ -261,69 +261,20 @@ void main() {
     });
   });
 
-  testWidgets('Auth verifies URLs and sends the saved version on edit', (
+  testWidgets('Internal Preview Auth uses only operational registry reads', (
     tester,
   ) async {
     final shell = _RegistryShell()..writeAllowed = true;
     await _open(tester, shell, 'auth');
+    expect(find.text('Preview registry'), findsNothing);
     await tester.tap(find.text('Example app'));
     await tester.pumpAndSettle();
+    expect(shell.operations, [
+      'platform.registry.inventory.read',
+      'platform.registry.detail.read',
+    ]);
     expect(find.text('Edit registration'), findsNothing);
-    await tester.tap(find.byTooltip('Back'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Preview registry'));
-    await tester.pumpAndSettle();
-    expect(shell.operations.last, 'platform.registry.preview.inventory.read');
-    await tester.tap(find.text('Example app'));
-    await tester.pumpAndSettle();
-    expect(shell.operations.last, 'platform.registry.preview.detail.read');
-    await tester.tap(find.text('Edit registration'));
-    await tester.pumpAndSettle();
-    final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'Edited app');
-    await tester.enterText(fields.at(1), 'http://example.test');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(find.text('Enter an HTTPS URL.'), findsOneWidget);
     expect(shell.writes, isEmpty);
-    await tester.enterText(fields.at(1), 'https://edited.example.test');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(shell.writes.single, {
-      'slug': 'example',
-      'expected_updated_at': '2026-12-20T09:11:00.001Z',
-      'display_name': 'Edited app',
-      'base_url': 'https://edited.example.test',
-      'base_urls': [
-        'https://edited.example.test',
-        'https://preview.example.test',
-      ],
-      'enabled': true,
-    });
-  });
-
-  testWidgets('Release promotion requires the exact destination confirmation', (
-    tester,
-  ) async {
-    final shell = _RegistryShell()..writeAllowed = true;
-    await _open(tester, shell, 'mfes');
-    await tester.tap(find.text('Preview registry'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('signal.research'));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Promote preview-only-release'), findsNothing);
-    await tester.tap(find.byTooltip('Promote older-release'));
-    await tester.pumpAndSettle();
-    expect(find.text('Promote to Preview?'), findsOneWidget);
-    expect(shell.writes, isEmpty);
-    await tester.tap(find.text('Promote'));
-    await tester.pumpAndSettle();
-    expect(shell.writes.single, {
-      'module_key': 'signal.research',
-      'module_version': 'older-release',
-      'source_channel': 'prod',
-      'target_channel': 'preview',
-    });
   });
 
   testWidgets('Registry access denial is distinct from an empty inventory', (
@@ -385,36 +336,27 @@ void main() {
     expect(find.text('Promote to Production'), findsNothing);
   });
 
-  testWidgets(
-    'Preview registry can recover without falling back to production',
-    (tester) async {
-      final shell = _RegistryShell()
-        ..previewUnavailable = true
-        ..writeAllowed = true;
-      await _open(tester, shell, 'mfes');
-      await tester.tap(find.text('Preview registry'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 10));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('The Preview registry is unavailable. Refresh to try again.'),
-        findsOneWidget,
-      );
-      expect(find.text('signal.research'), findsNothing);
-      expect(shell.operations, [
-        'platform.registry.inventory.read',
-        'platform.registry.preview.inventory.read',
-      ]);
-      expect(shell.writes, isEmpty);
-
-      shell.previewUnavailable = false;
-      await tester.tap(find.byTooltip('Refresh'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('signal.research'));
-      await tester.pumpAndSettle();
-      expect(shell.operations.last, 'platform.registry.preview.detail.read');
-      expect(find.byTooltip('Promote older-release'), findsOneWidget);
-      expect(find.text('Promote to Production'), findsNothing);
-    },
-  );
+  testWidgets('Internal Preview MFE inventory uses both operational channels', (
+    tester,
+  ) async {
+    final shell = _RegistryShell();
+    await _open(tester, shell, 'mfes');
+    expect(find.text('Preview registry'), findsNothing);
+    await tester.tap(find.text('Production'));
+    await tester.pumpAndSettle();
+    expect(shell.requests.last['filter'], 'prod');
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(shell.requests.last['filter'], 'preview');
+    await tester.tap(find.text('signal.research'));
+    await tester.pumpAndSettle();
+    expect(shell.operations, [
+      'platform.registry.inventory.read',
+      'platform.registry.inventory.read',
+      'platform.registry.inventory.read',
+      'platform.registry.detail.read',
+    ]);
+    expect(find.text('Promote to Production'), findsNothing);
+    expect(shell.writes, isEmpty);
+  });
 }
