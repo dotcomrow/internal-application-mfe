@@ -12,7 +12,6 @@ const _internalSlug = String.fromEnvironment(
   'SUNCOAST_APP_SLUG',
   defaultValue: 'internal-preview',
 );
-const _internalPreview = _internalSlug == 'internal-preview';
 
 Widget _internalApps(ModuleServices services) =>
     InternalApps(services: services);
@@ -32,13 +31,11 @@ Widget _internalSystems(ModuleServices services) =>
 Widget _internalAuth(ModuleServices services) => InternalRegistry(
   services: services,
   collection: RegistryCollection.authApps,
-  showPreviewRegistry: _internalPreview,
 );
 
 Widget _internalMfes(ModuleServices services) => InternalRegistry(
   services: services,
   collection: RegistryCollection.modules,
-  showPreviewRegistry: _internalPreview,
   allowProductionPromotion: _internalSlug == 'internal',
 );
 
