@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart' show Scrollable;
+
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -95,10 +97,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('v42'), findsOneWidget);
       expect(find.text('Deployment history'), findsOneWidget);
+      expect(find.text('Native releases'), findsOneWidget);
+      if (find.text('Succeeded').evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          find.text('Succeeded'),
+          100,
+          scrollable: find.byType(Scrollable).last,
+        );
+      }
       expect(find.text('Succeeded'), findsOneWidget);
       expect(find.text('Update'), findsOneWidget);
       expect(find.text('Delete'), findsNothing);
-      expect(find.text('Android releases'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Sign out'));

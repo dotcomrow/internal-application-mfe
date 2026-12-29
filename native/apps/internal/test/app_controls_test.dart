@@ -9,6 +9,7 @@ const _appId = 'b55d42ba-cc9d-4e50-b1d3-d52285c0665d';
 
 class _ControlShell implements ShellServices {
   final requestedModes = <String>[];
+  final requestedChannels = <String>[];
   final deploymentRequests = <String>[];
   final canceled = <String>[];
   final receipts = <String, Map<String, dynamic>>{};
@@ -52,12 +53,48 @@ class _ControlShell implements ShellServices {
       );
       final payload = input['payload'] as Map;
       expect(payload['app_id'], _appId);
-      if (input['operation'] == 'platform.app.android-release') {
-        expect(payload.keys.toSet(), {'app_id', 'mode'});
+      if (input['operation'] == 'platform.app.native-release') {
+        expect(payload['channel'], anyOf('preview', 'production'));
         final mode = payload['mode'] as String;
+        final batch = mode.endsWith('batch');
         requestedModes.add(mode);
-        if (mode != 'list') activeStoreMode = mode;
+        requestedChannels.add(payload['channel'] as String);
+        if (mode != 'list' && !batch) activeStoreMode = mode;
         receipts[id] = {
+          'options': [
+            {
+              'store': 'android',
+              'track': 'internal',
+              'modes': [
+                'build',
+                'sign',
+                'upload',
+                if (payload['channel'] == 'production') 'publish-production',
+              ],
+            },
+            {
+              'store': 'ios',
+              'modes': ['build', 'upload'],
+            },
+            {
+              'store': 'windows',
+              'modes': ['build'],
+              'artifact': 'Windows ZIP',
+            },
+          ],
+          'store': batch ? null : 'android',
+          if (batch)
+            'batch': [
+              {
+                'store': 'ios',
+                'run': {'id': 19, 'mode': 'upload', 'status': 'queued'},
+              },
+              {'store': 'android', 'error': 'A release is already active.'},
+              {
+                'store': 'windows',
+                'run': {'id': 21, 'mode': 'build', 'status': 'queued'},
+              },
+            ],
           'runs': [
             if (activeStoreMode != null)
               {
@@ -257,7 +294,7 @@ void main() {
       (tester) async {
         final shell = _ControlShell();
         await _openDetails(tester, shell, width);
-        await tester.tap(find.text('Android releases'));
+        await tester.tap(find.text('Native releases'));
         await tester.pumpAndSettle();
         expect(shell.requestedModes, ['list']);
         expect(find.text('Download bundle'), findsOneWidget);
@@ -289,7 +326,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(shell.requestedModes, [...commandsBeforeUpload, 'upload']);
-        expect(find.text('Internal testing upload'), findsOneWidget);
+        expect(find.text('Google Play upload'), findsOneWidget);
         expect(find.text('Queued'), findsOneWidget);
         expect(
           tester
@@ -305,12 +342,55 @@ void main() {
     );
   }
 
+  testWidgets(
+    'production batch shows real destinations and partial dispatch results',
+    (tester) async {
+      final shell = _ControlShell();
+      await _openDetails(tester, shell, 1100);
+      await tester.tap(find.text('Native releases'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Preview').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Production').last);
+      await tester.pumpAndSettle();
+      final action = find.widgetWithText(
+        FilledButton,
+        'Build and publish Production',
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(shell.requestedModes, ['list', 'list']);
+      expect(
+        find.textContaining('Google Play · Production track'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Windows ZIP'), findsOneWidget);
+      await tester.tap(action.last);
+      await tester.pumpAndSettle();
+      expect(shell.requestedModes, [
+        'list',
+        'list',
+        'production-batch',
+        'list',
+      ]);
+      expect(shell.requestedChannels, [
+        'preview',
+        'production',
+        'production',
+        'production',
+      ]);
+      expect(find.text('A release is already active.'), findsOneWidget);
+      expect(find.text('Windows · Build package'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('queued store builds refresh through bundle availability', (
     tester,
   ) async {
     final shell = _ControlShell();
     await _openDetails(tester, shell, 1100);
-    await tester.tap(find.text('Android releases'));
+    await tester.tap(find.text('Native releases'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Build unsigned bundle'));
     await tester.pumpAndSettle();
@@ -323,8 +403,14 @@ void main() {
     shell.storeRunStatus = 'completed';
     await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
-    expect(find.text('Unsigned bundle'), findsOneWidget);
-    expect(find.text('Download bundle'), findsOneWidget);
+    expect(find.widgetWithText(Card, 'Unsigned bundle'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(Card, 'Unsigned bundle'),
+        matching: find.text('Download bundle'),
+      ),
+      findsOneWidget,
+    );
     await tester.pump(const Duration(minutes: 1));
     expect(shell.requestedModes, ['list', 'build', 'list', 'list']);
   });

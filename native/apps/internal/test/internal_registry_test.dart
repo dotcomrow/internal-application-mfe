@@ -15,6 +15,8 @@ class _RegistryShell implements ShellServices {
   bool writeAllowed = false;
   bool productionPromotionAllowed = false;
   bool previewUnavailable = false;
+  bool publishStarted = false;
+  bool registryPromoted = false;
   final writes = <Map<String, dynamic>>[];
 
   @override
@@ -61,7 +63,36 @@ class _RegistryShell implements ShellServices {
         isTrue,
       );
       writes.add(payload);
+      if (operation == 'platform.registry.mfe.promote-production') {
+        registryPromoted = true;
+      }
       _receipts[requestId] = {'ok': true};
+      return {
+        'publish_async_request': {'request_id': requestId},
+      };
+    }
+    if (operation == 'platform.registry.mfe.release') {
+      final mode = payload['mode'];
+      if (mode == 'publish') publishStarted = true;
+      _receipts[requestId] = {
+        'managed': true,
+        if (publishStarted)
+          'run': {'id': 91, 'status': 'completed', 'conclusion': 'success'},
+        if (publishStarted)
+          'release': {
+            'version': 'sha-aabbccddeeff',
+            'preview_published': true,
+            'production_published': registryPromoted,
+          },
+        if (mode == 'rollout') ...{
+          'module_version': 'sha-aabbccddeeff',
+          'changed': 4,
+          'channels': [
+            {'channel': 'preview', 'bindings': 3},
+            {'channel': 'prod', 'bindings': 1},
+          ],
+        },
+      };
       return {
         'publish_async_request': {'request_id': requestId},
       };
@@ -241,6 +272,48 @@ void main() {
     expect(find.text('https://preview.example.test'), findsOneWidget);
     expect(find.text('Edit registration'), findsNothing);
   });
+
+  testWidgets(
+    'managed MFE release promotes the exact version before updating CMS',
+    (tester) async {
+      final shell = _RegistryShell()..productionPromotionAllowed = true;
+      await _open(tester, shell, 'mfes', production: true);
+      await tester.tap(find.text('signal.research'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Build and roll out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Build and publish'));
+      await tester.pumpAndSettle();
+      expect(shell.publishStarted, isFalse);
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Build and publish').last,
+      );
+      await tester.pumpAndSettle();
+      expect(shell.publishStarted, isTrue);
+      await tester.tap(find.text('Refresh release'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Include Production'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Roll out'));
+      await tester.pumpAndSettle();
+      expect(shell.registryPromoted, isFalse);
+      await tester.tap(find.widgetWithText(FilledButton, 'Roll out'));
+      await tester.pumpAndSettle();
+      expect(shell.operations.sublist(shell.operations.length - 3), [
+        'platform.registry.mfe.promote-production',
+        'platform.registry.mfe.release',
+        'platform.registry.mfe.release',
+      ]);
+      expect(shell.requests[shell.requests.length - 2], {
+        'module_key': 'signal.research',
+        'mode': 'rollout',
+        'run_id': 91,
+        'destination': 'both',
+      });
+      expect(shell.writes.single['module_version'], 'sha-aabbccddeeff');
+      expect(find.textContaining('4 references updated'), findsOneWidget);
+    },
+  );
 
   testWidgets('MFEs opens release history and paginates independently', (
     tester,

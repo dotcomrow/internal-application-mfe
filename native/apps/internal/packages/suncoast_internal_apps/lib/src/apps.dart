@@ -259,15 +259,15 @@ class _AppDetailsState extends State<_AppDetails> {
                         );
                       },
               ),
-            if (app.supportsStoreReleases)
+            if (app.id.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.storefront_outlined),
-                title: const Text('Android releases'),
+                title: const Text('Native releases'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.of(context).push<void>(
                   MaterialPageRoute(
                     builder: (_) =>
-                        AndroidStoreReleases(app: app, platform: platform),
+                        NativeStoreReleases(app: app, platform: platform),
                   ),
                 ),
               ),

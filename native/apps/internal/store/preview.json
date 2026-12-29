@@ -34,5 +34,15 @@
     "app_host": "internal-preview.suncoast.systems",
     "gateway_host": "login-internal.suncoast.systems",
     "gateway_app_slug": "internal-preview"
+  },
+  "windows": {
+    "display_name": "Suncoast Internal Preview",
+    "app_host": "internal-preview.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal-preview",
+    "project": "native/apps/internal",
+    "client": "flutter",
+    "architecture": "x64",
+    "version": "1.0.0"
   }
 }

@@ -363,25 +363,24 @@ final class InternalPlatform {
     if (_unwrapResult(result)?['ok'] != true) throw const GraphqlFailure();
   }
 
-  Future<List<StoreRun>> storeReleases(
+  Future<StoreReleaseState> storeReleases(
     AppRecord app,
     StoreMode mode,
     OperationTracking tracking, {
-    StoreTarget store = StoreTarget.android,
+    required StoreChannel channel,
+    StoreTarget? store,
   }) async {
-    if (!app.supportsStoreReleases) {
-      throw const GraphqlFailure(GraphqlError.denied);
-    }
-    return StoreRun.parseList(
+    return StoreReleaseState.parse(
       await PlatformOperations(services).submit(
-        command: InternalCommands.androidRelease,
+        command: InternalCommands.nativeRelease,
         tracking: tracking,
         resourceId: app.id,
-        resourceName: 'Internal Preview',
+        resourceName: app.name,
         payload: {
           'app_id': app.id,
-          'mode': mode.name,
-          if (store != StoreTarget.android) 'store': store.name,
+          'mode': mode.value,
+          'channel': channel.name,
+          if (store != null) 'store': store.name,
         },
       ),
     );
@@ -502,11 +501,6 @@ final class AppRecord {
   final DateTime? lastDeployedAt;
   final String previewHostname;
 
-  bool get supportsStoreReleases =>
-      id.isNotEmpty &&
-      realm == 'internal' &&
-      key == 'internal' &&
-      previewHostname == 'internal-preview.suncoast.systems';
   bool get busy => const {'queued', 'deploying', 'destroying'}.contains(status);
   bool get needsInitialDeployment =>
       status == 'not_deployed' || status == 'destroyed';
@@ -593,18 +587,102 @@ final class DeploymentStep {
 }
 
 enum StoreTarget {
-  android('Google Play'),
-  ios('TestFlight'),
-  macos('Mac App Store'),
-  windows('Microsoft Store');
+  android('Android'),
+  ios('iOS'),
+  macos('macOS'),
+  windows('Windows');
 
   const StoreTarget(this.label);
   final String label;
 
-  bool get supportsSigning => this == android || this == ios;
+  static StoreTarget? parse(Object? value) =>
+      values.where((target) => target.name == value).firstOrNull;
 }
 
-enum StoreMode { list, build, sign, upload }
+enum StoreChannel {
+  preview('Preview'),
+  production('Production');
+
+  const StoreChannel(this.label);
+  final String label;
+}
+
+enum StoreMode {
+  list('list'),
+  build('build'),
+  sign('sign'),
+  upload('upload'),
+  testflight('testflight'),
+  publishProduction('publish-production'),
+  batch('batch'),
+  productionBatch('production-batch');
+
+  const StoreMode(this.value);
+  final String value;
+
+  static StoreMode? parse(Object? value) =>
+      values.where((mode) => mode.value == value).firstOrNull;
+}
+
+final class StoreOption {
+  const StoreOption(this.target, this.modes, this.track, this.artifact);
+
+  final StoreTarget target;
+  final Set<StoreMode> modes;
+  final String track;
+  final String artifact;
+}
+
+final class StoreBatchResult {
+  const StoreBatchResult(this.target, this.run, this.error);
+
+  final StoreTarget target;
+  final StoreRun? run;
+  final String? error;
+}
+
+final class StoreReleaseState {
+  const StoreReleaseState(this.store, this.options, this.runs, this.batch);
+
+  final StoreTarget? store;
+  final List<StoreOption> options;
+  final List<StoreRun> runs;
+  final List<StoreBatchResult> batch;
+
+  static StoreReleaseState parse(Map<String, dynamic> response) {
+    final options = response['options'];
+    final runs = response['runs'];
+    final batch = response['batch'];
+    if (options is! List || runs is! List) throw const GraphqlFailure();
+    return StoreReleaseState(
+      StoreTarget.parse(response['store']),
+      [
+        for (final row in options.whereType<Map<String, dynamic>>())
+          if (StoreTarget.parse(row['store']) case final target?)
+            StoreOption(
+              target,
+              {
+                if (row['modes'] case final List modes)
+                  for (final mode in modes) ?StoreMode.parse(mode),
+              },
+              _text(row['track']),
+              _text(row['artifact']),
+            ),
+      ],
+      [for (final row in runs) ?StoreRun.parse(row)],
+      [
+        if (batch is List)
+          for (final row in batch.whereType<Map<String, dynamic>>())
+            if (StoreTarget.parse(row['store']) case final target?)
+              StoreBatchResult(
+                target,
+                StoreRun.parse(row['run']),
+                row['error'] is String ? row['error'] as String : null,
+              ),
+      ],
+    );
+  }
+}
 
 final class StoreRun {
   const StoreRun(
@@ -623,32 +701,31 @@ final class StoreRun {
 
   bool get active => status != 'completed';
   bool get canDownload =>
-      !active && conclusion == 'success' && mode != StoreMode.upload;
+      !active &&
+      conclusion == 'success' &&
+      (mode == StoreMode.sign || mode == StoreMode.build);
 
   Uri get url => Uri.https(
     'github.com',
     '/dotcomrow/cloudflare-shell-template-app/actions/runs/$id',
   );
 
-  static List<StoreRun> parseList(Map<String, dynamic> response) {
-    final values = response['runs'];
-    if (values is! List) throw const GraphqlFailure();
-    return [
-      for (final row in values.whereType<Map<String, dynamic>>())
-        if (row['id'] case final int id when id > 0 && id <= 9007199254740991)
-          if (StoreMode.values
-                  .where((mode) => mode.name == row['mode'])
-                  .firstOrNull
-              case final mode?
-              when mode != StoreMode.list && row['status'] is String)
-            StoreRun(
-              id,
-              mode,
-              row['status'] as String,
-              row['conclusion'] is String ? row['conclusion'] as String : null,
-              _date(row['created_at']),
-            ),
-    ];
+  static StoreRun? parse(Object? row) {
+    if (row is! Map<String, dynamic> ||
+        row['id'] is! int ||
+        row['status'] is! String) {
+      return null;
+    }
+    final id = row['id'] as int;
+    final mode = StoreMode.parse(row['mode']);
+    if (id <= 0 || id > 9007199254740991 || mode == null) return null;
+    return StoreRun(
+      id,
+      mode,
+      row['status'] as String,
+      row['conclusion'] is String ? row['conclusion'] as String : null,
+      _date(row['created_at']),
+    );
   }
 }
 
