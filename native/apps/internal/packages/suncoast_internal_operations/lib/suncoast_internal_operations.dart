@@ -10,9 +10,9 @@ abstract final class InternalCommands {
     resourceKind: 'platform.app',
   );
 
-  static const androidRelease = PlatformCommand(
-    'platform.app.android-release',
-    'internal.platform.app-android-release',
+  static const nativeRelease = PlatformCommand(
+    'platform.app.native-release',
+    'internal.platform.app-native-release',
     attempts: 1,
     queueTimeout: Duration(minutes: 5),
     moduleKey: 'internal.apps',
@@ -78,6 +78,15 @@ abstract final class InternalCommands {
     'internal.platform.registry.mfe.promote',
     attempts: 1,
     queueTimeout: Duration(minutes: 2),
+    moduleKey: 'internal.mfes',
+    resourceKind: 'platform.registry.mfe',
+  );
+
+  static const registryMfeRelease = PlatformCommand(
+    'platform.registry.mfe.release',
+    'internal.platform.registry.mfe.release',
+    attempts: 1,
+    queueTimeout: Duration(minutes: 5),
     moduleKey: 'internal.mfes',
     resourceKind: 'platform.registry.mfe',
   );

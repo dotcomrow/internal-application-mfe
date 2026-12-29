@@ -180,9 +180,30 @@ class _RegistryDetailState extends State<_RegistryDetail> {
                     )
                   else if (state.hasError || data == null)
                     const Text('Unable to load registry details.')
-                  else if (_isModule)
-                    ..._releases(context, data)
-                  else
+                  else if (_isModule) ...[
+                    if (!widget.previewRegistry)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FilledButton(
+                          onPressed: () async {
+                            await Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => _MfeRelease(
+                                  services: widget.services,
+                                  module: widget.registryKey,
+                                  allowProduction:
+                                      widget.allowProductionPromotion &&
+                                      _can(data, 'mfe.promote-production'),
+                                ),
+                              ),
+                            );
+                            if (mounted) _showPage(_offset);
+                          },
+                          child: const Text('Build and roll out'),
+                        ),
+                      ),
+                    ..._releases(context, data),
+                  ] else
                     ..._registration(context, data),
                 ],
               );

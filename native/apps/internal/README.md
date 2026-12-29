@@ -45,12 +45,17 @@ when using the same feature package on web and installed devices.
 Deployment controls start or cancel a managed app deployment through the
 existing platform operations. They watch the Kafka receipt over the shared
 GraphQL WebSocket and refresh deployment status while the controls are open.
-Android releases are scoped to the app record for Internal Preview, matching
-the web controls. The same store workflow provides unsigned builds, signed
-builds, Internal testing uploads, history, and bundle links. Active builds
-refresh every 30 seconds for up to 30 minutes while the release screen stays
-open. The user can refresh history manually at any time. Use a signed
-test build to verify the live controls and permissions before broader rollout.
+Native releases shows the reviewed Preview and Production targets for each app.
+Build test releases starts a TestFlight upload, a signed Android bundle, and a
+Windows build for the selected environment when those targets are configured.
+Build and publish Production builds and uploads the selected app's Production
+targets. Apple uploads go to App Store Connect for review and release. Android
+uses the public Google Play track for opted-in apps and shows the resolved
+track in the confirmation. Windows ZIPs are downloadable from build history.
+
+MFEs can publish a managed GitHub workflow to Preview in the production
+registry. Roll out updates the exact version in Directus. Include Production
+first promotes that registry version and then updates both channels.
 
 ## Internal browser cutover
 
@@ -59,7 +64,7 @@ route during the migration and exercise the Flutter client at `/flutter/`.
 
 | Area | Available in Flutter | Remaining cutover work |
 | --- | --- | --- |
-| Apps | App inventory, draft creation and editing, deploy/update/cancel, deployment history and step diagnostics, and Internal Preview Android build and release controls. | Port retirement, authentication registration and reconciliation, and remaining store workflows. Compare run links, structured operation output, and release scopes. |
+| Apps | App inventory, draft creation and editing, deploy/update/cancel, deployment history and step diagnostics, and native Preview and Production build and release controls. | Port retirement and authentication registration and reconciliation. Compare run links, structured operation output, and release scopes. |
 | Organization | Organization creation and editing with defaults used by the Apps draft form, plus Deployment secrets. | Compare platform defaults and their effect on newly created apps against the legacy forms. |
 | Runtime | Canary summary, latest run details and steps, manual runs, and operation receipt recovery. | Compare summary counts, ordering, disabled checks, and error states against live legacy results. |
 | Overview | Apps, Runtime, and Systems totals and recent deployments. | Port internal and external account totals, MFE counts by channel, registry activity, and quick links. |

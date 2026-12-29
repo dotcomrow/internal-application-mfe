@@ -8,7 +8,8 @@
     "bundle": "app/build/outputs/bundle/release/app-release.aab",
     "track": "internal",
     "key_alias": "upload",
-    "client": "flutter"
+    "client": "flutter",
+    "production_publish_track": "production"
   },
   "web": {
     "client": "flutter"
@@ -33,5 +34,15 @@
       "info_plist": "Runner/Info.plist",
       "uses_non_exempt_encryption": false
     }
+  },
+  "windows": {
+    "display_name": "Suncoast Internal",
+    "app_host": "internal.suncoast.systems",
+    "gateway_host": "login-internal.suncoast.systems",
+    "gateway_app_slug": "internal",
+    "project": "native/apps/internal",
+    "client": "flutter",
+    "architecture": "x64",
+    "version": "1.0.0"
   }
 }

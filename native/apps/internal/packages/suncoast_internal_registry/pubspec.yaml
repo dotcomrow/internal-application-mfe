@@ -12,3 +12,4 @@ dependencies:
     path: ../../../../flutter/packages/suncoast_module_contract
   suncoast_internal_operations:
     path: ../suncoast_internal_operations
+  url_launcher: ^6.3.2
