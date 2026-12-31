@@ -9069,10 +9069,6 @@ async function requestMfeRegistryJson<T>(path: string, init: RequestInit = {}): 
   return requestContractJson<T>("module-registry", path, init);
 }
 
-async function requestAuthGatewayJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return requestContractJson<T>("auth-gateway", path, init);
-}
-
 function getCloudBillingActionNameCandidates(): string[] {
   const configuredName = normalizeGraphQLActionName(cloudBillingConfig.hasuraActionName, "");
   const configuredCandidates = dedupePreserveOrder(
@@ -12993,7 +12989,7 @@ async function deleteOwnedPlatformAppAuthGatewayRegistrations(app: PlatformApp):
     throw new Error("Refusing to remove authentication routes because the production and preview auth slugs are identical.");
   }
 
-  const deleteOwned = () => requestAuthGatewayJson<RegistryAuthGatewayOwnedAppsDeleteResponse>(
+  const deleteOwned = () => requestMfeRegistryJson<RegistryAuthGatewayOwnedAppsDeleteResponse>(
     authGatewayConfig.deleteOwnedPath,
     {
       method: "POST",
@@ -14053,7 +14049,7 @@ async function loadAuthGatewayApps(keepSelection = false): Promise<void> {
     const params = new URLSearchParams();
     params.set("enabled", authGatewayAppsFilter);
     params.set("limit", String(AUTH_APP_LIST_LIMIT));
-    const response = await requestAuthGatewayJson<RegistryAuthGatewayAppListResponse>(
+    const response = await requestMfeRegistryJson<RegistryAuthGatewayAppListResponse>(
       appendQueryToPath(authGatewayConfig.appsPath, params),
       { method: "GET" },
     );
@@ -14097,7 +14093,7 @@ async function loadAuthGatewayApp(slug: string): Promise<void> {
   }
 
   try {
-    const response = await requestAuthGatewayJson<unknown>(
+    const response = await requestMfeRegistryJson<unknown>(
       resolveAuthGatewayTemplate(authGatewayConfig.appPath, { slug }),
       {
         method: "GET",
@@ -14123,7 +14119,7 @@ async function upsertAuthGatewayApp(payload: RegistryAuthGatewayAppUpsertPayload
     throw new Error("Auth gateway backend is not configured.");
   }
 
-  const response = await requestAuthGatewayJson<RegistryAuthGatewayAppUpsertResponse>(
+  const response = await requestMfeRegistryJson<RegistryAuthGatewayAppUpsertResponse>(
     authGatewayConfig.upsertPath,
     {
       method: "POST",

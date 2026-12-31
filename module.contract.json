@@ -36,11 +36,10 @@
     {
       "name": "http",
       "level": "required",
-      "reason": "Calls named module-registry, auth-gateway, VM-statistics, deployment, and notification targets.",
+      "reason": "Calls named module-registry, VM-statistics, deployment, and notification targets.",
       "configuration": {
         "targets": [
           "module-registry",
-          "auth-gateway",
           "vm-statistics",
           "platform-deploy",
           "platform-notifications"
