@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.suncoast.systems/keycloak-app-accounts.request.schema.json",
+  "title": "Keycloak app account inventory request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "collection",
+    "filter",
+    "limit",
+    "offset"
+  ],
+  "properties": {
+    "collection": {
+      "const": "keycloak-app-accounts"
+    },
+    "filter": {
+      "enum": [
+        "internal",
+        "external"
+      ]
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 25
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50000
+    }
+  }
+}

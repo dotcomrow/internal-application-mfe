@@ -53,6 +53,23 @@ class _RegistryShell implements ShellServices {
       };
     }
     final modules = payload['collection'] == 'modules';
+    if (payload['collection'] == 'keycloak-app-accounts') {
+      final realm = payload['filter'];
+      _receipts[requestId] = {
+        'items': [
+          {
+            'client_id': '$realm-fixture-${payload['offset']}',
+            'display_name': '',
+            'enabled': realm == 'internal',
+            'service_account_enabled': true,
+          },
+        ],
+        'has_more': payload['offset'] == 0,
+      };
+      return {
+        'publish_async_request': {'request_id': requestId},
+      };
+    }
     if (operation == 'platform.registry.auth-app.update' ||
         operation == 'platform.registry.mfe.promote' ||
         operation == 'platform.registry.mfe.promote-production') {
@@ -260,6 +277,37 @@ void main() {
     expect(shell.requests.last['collection'], 'auth-apps');
     expect(shell.requests.last['filter'], 'disabled');
     expect(find.text('No Auth apps found.'), findsOneWidget);
+  });
+
+  testWidgets('Auth lists live Keycloak clients by realm and page', (
+    tester,
+  ) async {
+    final shell = _RegistryShell();
+    await _open(tester, shell, 'auth');
+    await tester.tap(find.text('Keycloak app accounts'));
+    await tester.pumpAndSettle();
+    expect(find.text('internal-fixture-0'), findsOneWidget);
+    expect(find.text('Service account enabled'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(shell.requests.last['offset'], 20);
+    expect(find.text('internal-fixture-20'), findsOneWidget);
+    await tester.tap(find.text('External'));
+    await tester.pumpAndSettle();
+    expect(shell.requests.last, {
+      'collection': 'keycloak-app-accounts',
+      'filter': 'external',
+      'query': '',
+      'limit': 20,
+      'offset': 0,
+    });
+    expect(find.text('external-fixture-0'), findsOneWidget);
+    expect(find.text('Disabled'), findsOneWidget);
+    expect(find.text('internal-fixture-20'), findsNothing);
+    expect(shell.writes, isEmpty);
+    await tester.tap(find.text('Auth apps'));
+    await tester.pumpAndSettle();
+    expect(find.text('Example app'), findsOneWidget);
   });
 
   testWidgets('Auth opens the saved registration and its URLs', (tester) async {

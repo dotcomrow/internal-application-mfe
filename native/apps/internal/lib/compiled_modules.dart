@@ -28,10 +28,8 @@ Widget _internalOverview(ModuleServices services) =>
 Widget _internalSystems(ModuleServices services) =>
     InternalSystems(services: services);
 
-Widget _internalAuth(ModuleServices services) => InternalRegistry(
-  services: services,
-  collection: RegistryCollection.authApps,
-);
+Widget _internalAuth(ModuleServices services) =>
+    InternalAuth(services: services);
 
 Widget _internalMfes(ModuleServices services) => InternalRegistry(
   services: services,

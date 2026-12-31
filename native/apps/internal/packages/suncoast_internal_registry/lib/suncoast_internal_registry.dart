@@ -16,6 +16,10 @@ enum RegistryCollection {
     'enabled': 'Enabled',
     'disabled': 'Disabled',
   }),
+  keycloakAccounts('keycloak-app-accounts', 'Keycloak app accounts', {
+    'internal': 'Internal',
+    'external': 'External',
+  }),
   modules('modules', 'MFEs', {
     'all': 'All channels',
     'preview': 'Preview',
@@ -27,6 +31,50 @@ enum RegistryCollection {
   final String key;
   final String label;
   final Map<String, String> filters;
+}
+
+class InternalAuth extends StatefulWidget {
+  const InternalAuth({super.key, required this.services});
+
+  final ModuleServices services;
+
+  @override
+  State<InternalAuth> createState() => _InternalAuthState();
+}
+
+class _InternalAuthState extends State<InternalAuth> {
+  RegistryCollection _collection = RegistryCollection.authApps;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            for (final collection in [
+              RegistryCollection.authApps,
+              RegistryCollection.keycloakAccounts,
+            ])
+              ChoiceChip(
+                label: Text(collection.label),
+                selected: _collection == collection,
+                onSelected: (selected) {
+                  if (selected) setState(() => _collection = collection);
+                },
+              ),
+          ],
+        ),
+      ),
+      Expanded(
+        child: InternalRegistry(
+          services: widget.services,
+          collection: _collection,
+        ),
+      ),
+    ],
+  );
 }
 
 class InternalRegistry extends StatefulWidget {
@@ -53,11 +101,14 @@ class _InternalRegistryState extends State<InternalRegistry> {
   OperationTracking? _tracking;
   late Future<Map<String, dynamic>> _page = _load();
   bool _previewRegistry = false;
-  String _filter = 'all';
+  late String _filter = widget.collection.filters.keys.first;
   String _query = '';
   int _offset = 0;
 
   bool get _isModules => widget.collection == RegistryCollection.modules;
+
+  bool get _isAccounts =>
+      widget.collection == RegistryCollection.keycloakAccounts;
 
   Future<Map<String, dynamic>> _load() {
     _tracking?.close();
@@ -96,7 +147,7 @@ class _InternalRegistryState extends State<InternalRegistry> {
   void didUpdateWidget(InternalRegistry oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.collection != widget.collection) {
-      _filter = 'all';
+      _filter = widget.collection.filters.keys.first;
       _query = '';
       _search.clear();
       _offset = 0;
@@ -186,18 +237,37 @@ class _InternalRegistryState extends State<InternalRegistry> {
                 Text(
                   error is GraphqlFailure && error.kind == GraphqlError.denied
                       ? 'You do not have access to the registry.'
+                      : _isAccounts
+                      ? 'Unable to load Keycloak app accounts. Try refreshing.'
                       : _previewRegistry
                       ? 'The Preview registry is unavailable. Refresh to try again.'
                       : 'Unable to load the registry. Try refreshing.',
                 )
-              else if (rawItems is! List || total is! int)
+              else if (rawItems is! List || (!_isAccounts && total is! int))
                 const Text('Unable to read the registry response.')
               else if (items.isEmpty)
-                Text(_isModules ? 'No MFEs found.' : 'No Auth apps found.')
+                Text(switch (widget.collection) {
+                  RegistryCollection.keycloakAccounts =>
+                    'No Keycloak app accounts found.',
+                  RegistryCollection.modules => 'No MFEs found.',
+                  RegistryCollection.authApps => 'No Auth apps found.',
+                })
               else ...[
-                Text('${_offset + 1}–${_offset + items.length} of $total'),
+                Text(
+                  _isAccounts
+                      ? 'Accounts ${_offset + 1}–${_offset + items.length}'
+                      : '${_offset + 1}–${_offset + items.length} of $total',
+                ),
                 for (final item in items)
-                  Card(child: _isModules ? _module(item) : _authApp(item)),
+                  Card(
+                    child: switch (widget.collection) {
+                      RegistryCollection.keycloakAccounts => _keycloakAccount(
+                        item,
+                      ),
+                      RegistryCollection.modules => _module(item),
+                      RegistryCollection.authApps => _authApp(item),
+                    },
+                  ),
               ],
               if (!loading && (_offset > 0 || data?['has_more'] == true))
                 Wrap(
@@ -253,6 +323,27 @@ class _InternalRegistryState extends State<InternalRegistry> {
       ],
     ),
   );
+
+  Widget _keycloakAccount(Map<String, dynamic> item) {
+    final clientId = _text(item['client_id'], '');
+    final displayName = _text(item['display_name'], clientId);
+    final credentials = item['service_account_enabled'] == true
+        ? 'Service account enabled'
+        : item['public_client'] == true
+        ? 'Public client'
+        : 'Confidential client';
+    return ListTile(
+      title: Text(displayName),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (displayName != clientId) Text(clientId),
+          Text(credentials),
+          Text(item['enabled'] == true ? 'Enabled' : 'Disabled'),
+        ],
+      ),
+    );
+  }
 
   Widget _authApp(Map<String, dynamic> item) => ListTile(
     onTap: () => _openDetail(item['slug']),

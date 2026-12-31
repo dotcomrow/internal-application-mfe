@@ -127,11 +127,12 @@ for (const [type, operationName] of [
     }
   }
 }
-for (const [type, operationName, safety, requiresConfirmation, requestSchemaKey, resultSchemaKey] of [
+for (const [type, operationName, safety, requiresConfirmation, requestSchemaKey, resultSchemaKey, retention = 604800] of [
   ["internal.platform.app-android-release", "platform.app.android-release", "idempotent-write", false, "android_store_request", "android_store_result"],
   ["internal.platform.app-deployment.queue", "platform.app.deploy", "idempotent-write", false, "platform_app_request", "platform_app_result"],
   ["internal.platform.app-destroy.queue", "platform.app.destroy", "destructive", true, "platform_app_request", "platform_app_result"],
   ["internal.platform.notification.queue", "platform.notification.queue", "idempotent-write", false, "platform_notification_request", "platform_notification_result"],
+  ["internal.platform.registry.inventory.read", "platform.registry.inventory.read", "read", false, "keycloak_app_accounts_request", "keycloak_app_accounts_result", 900],
   ["internal.platform.runtime-canary.run", "platform.runtime-canary.run", "idempotent-write", false, "runtime_canary_request", "runtime_canary_result"],
 ]) {
   const operation = durableOperationRoutes.get(type);
@@ -142,7 +143,7 @@ for (const [type, operationName, safety, requiresConfirmation, requestSchemaKey,
     || operation.idempotencyRequired !== true
     || operation.offlineEligible !== false
     || operation.requiresConfirmation !== requiresConfirmation
-    || operation.resultRetentionSeconds !== 604800
+    || operation.resultRetentionSeconds !== retention
     || operation.resourceKinds?.length !== 1) {
     throw new Error(`Durable platform operation ${type} must use the resource-bound platform operation worker route.`);
   }
@@ -159,6 +160,8 @@ for (const [schemaFile, schemaKey] of [
   ["platform-notification-operation.result.schema.json", "platform_notification_result"],
   ["runtime-canary-operation.request.schema.json", "runtime_canary_request"],
   ["runtime-canary-operation.result.schema.json", "runtime_canary_result"],
+  ["keycloak-app-accounts.request.schema.json", "keycloak_app_accounts_request"],
+  ["keycloak-app-accounts.result.schema.json", "keycloak_app_accounts_result"],
   ["platform-operation.progress.schema.json", "platform_progress"],
 ]) {
   const packagedSchema = JSON.parse(await readFile(`schemas/${schemaFile}`, "utf8"));

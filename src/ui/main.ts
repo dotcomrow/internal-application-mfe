@@ -1198,7 +1198,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "runtime-status", label: "Runtime", summary: "Canary status", icon: "📡" },
   { id: "billing", label: "Billing", summary: "Cloud spend", icon: "$" },
   { id: "billing-pages", label: "Billing pages", summary: "Application signup offers and Stripe sandbox setup", icon: "$" },
-  { id: "auth-gateways", label: "Auth", summary: "Accounts CRUD", icon: "🔑" },
+  { id: "auth-gateways", label: "Auth", summary: "Keycloak accounts and app registrations", icon: "🔑" },
   { id: "mfe-management", label: "MFEs", summary: "Publish & promote versions", icon: "🧩" },
   { id: "organization", label: "Organization", summary: "Top-level config", icon: "▦" },
   { id: "deployments", label: "Apps", summary: "Deployments", icon: "🚀" },
@@ -7433,7 +7433,20 @@ function isAuthGatewayConfigured(): boolean {
   );
 }
 
-let editingAuthAccountId: string | null = null;
+const KEYCLOAK_ACCOUNT_PAGE_SIZE = 25;
+let keycloakAccountPage = {
+  offset: 0,
+  items: [] as Record<string, unknown>[],
+  hasMore: false,
+  loading: false,
+  error: "",
+};
+let keycloakAccountRequest = 0;
+
+function clearKeycloakAccountPage(): void {
+  keycloakAccountRequest += 1;
+  keycloakAccountPage = { offset: 0, items: [], hasMore: false, loading: false, error: "" };
+}
 let mfeSearchDebounceHandle: number | null = null;
 
 let appRoot = document.getElementById("app") as HTMLElement | null;
@@ -7519,6 +7532,11 @@ function setContractAuthSnapshot(snapshot: AuthSnapshot, source: "initial" | "su
   contractNotificationsActiveReported = false;
 
   if (changed && previous) {
+    if (contractPreferenceIdentityKey(previous) !== contractPreferenceIdentityKey(snapshot)
+      || previous.sessionId !== snapshot.sessionId) {
+      clearKeycloakAccountPage();
+      if (state.activeView === "auth-gateways") render();
+    }
     androidStoreReleasePanel = undefined;
     void invalidateContractAdministrativeCaches("auth_snapshot_changed");
     if (activeContractRuntime) {
@@ -8706,7 +8724,6 @@ function setView(view: ViewId, options: { syncNavigation?: boolean } = {}): void
     stopPlatformManagementStatusPoll();
   }
   state.activeView = view;
-  editingAuthAccountId = null;
   saveState();
   render();
   maybeLoadDataForActiveView(view);
@@ -8770,6 +8787,9 @@ function maybeLoadDataForActiveView(view: ViewId): void {
   }
 
   if (view === "auth-gateways") {
+    if (!keycloakAccountPage.loading) {
+      void loadKeycloakAccounts(0);
+    }
     if (isAuthGatewayConfigured()) {
       if (!authGatewayAppsLoading) {
         void loadAuthGatewayApps();
@@ -8785,31 +8805,56 @@ function maybeLoadDataForActiveView(view: ViewId): void {
 }
 
 function setActiveGateway(scope: GatewayKind): void {
+  if (state.activeGateway === scope) return;
   state.activeGateway = scope;
-  editingAuthAccountId = null;
   saveState();
+  void loadKeycloakAccounts(0);
+}
+
+async function loadKeycloakAccounts(offset: number): Promise<void> {
+  const request = ++keycloakAccountRequest;
+  const realm = state.activeGateway;
+  const runtime = activeContractRuntime;
+  keycloakAccountPage = { offset, items: [], hasMore: false, loading: true, error: "" };
   render();
-}
 
-function getActiveAuthAccounts(): AuthGatewayAccount[] {
-  return [...state.authGatewayAccounts[state.activeGateway]].sort((lhs, rhs) => {
-    if (lhs.updatedAt === rhs.updatedAt) {
-      return lhs.username.localeCompare(rhs.username);
+  try {
+    const requestId = createUuid();
+    const receipt = await submitPlatformContractOperation({
+      type: "internal.platform.registry.inventory.read",
+      version: "1.0.0",
+      payload: {
+        collection: "keycloak-app-accounts",
+        filter: realm,
+        limit: KEYCLOAK_ACCOUNT_PAGE_SIZE,
+        offset,
+      },
+      idempotencyKey: requestId,
+      correlationId: requestId,
+      resource: { kind: "platform.registry", id: "keycloak-app-accounts" },
+      metadata: { initiated_from: "auth-gateways", durable_transport: "kafka" },
+    }, { timeoutMs: 65_000 });
+    if (request !== keycloakAccountRequest || runtime !== activeContractRuntime) return;
+    const page = asRecord(receipt.result);
+    if (!page || !Array.isArray(page.items) || typeof page.has_more !== "boolean") {
+      throw new Error("Invalid Keycloak account inventory response.");
     }
-    return compareDateStringsByPreference(lhs.updatedAt, rhs.updatedAt);
-  });
-}
-
-function getActiveFormAccount(): AuthGatewayAccount | null {
-  if (!editingAuthAccountId) {
-    return null;
+    const items = page.items.map(asRecord);
+    if (items.some((item) => !item || typeof item.client_id !== "string")) {
+      throw new Error("Invalid Keycloak app account.");
+    }
+    keycloakAccountPage.items = items.filter((item) => item !== null);
+    keycloakAccountPage.hasMore = page.has_more;
+  } catch {
+    if (request === keycloakAccountRequest && runtime === activeContractRuntime) {
+      keycloakAccountPage.error = "Unable to load Keycloak app accounts. Try refreshing.";
+    }
+  } finally {
+    if (request === keycloakAccountRequest && runtime === activeContractRuntime) {
+      keycloakAccountPage.loading = false;
+      if (state.activeView === "auth-gateways") render();
+    }
   }
-
-  return (
-    state.authGatewayAccounts.internal.find((entry) => entry.id === editingAuthAccountId) ??
-    state.authGatewayAccounts.external.find((entry) => entry.id === editingAuthAccountId) ??
-    null
-  );
 }
 
 function getEditingAuthGatewayApp(): RegistryAuthGatewayApp | null {
@@ -14181,81 +14226,6 @@ function setValue(form: HTMLFormElement, name: string, value: string): void {
   control.value = value;
 }
 
-function upsertAuthAccount(form: HTMLFormElement): void {
-  try {
-    const username = getValue(form, "username");
-    const email = getValue(form, "email");
-    const displayName = getValue(form, "displayName");
-    const role = getValue(form, "role");
-    const status = getValue(form, "status") as AccountStatus;
-    const notes = getValue(form, "notes");
-    const now = nowStamp();
-
-    const normalizedStatus: AccountStatus = isAccountStatus(status) ? status : "pending";
-    const lastActive = getValue(form, "lastActive") || "Never";
-
-    const existing = getActiveFormAccount();
-
-    if (editingAuthAccountId && existing) {
-      const list = state.authGatewayAccounts[state.activeGateway];
-      const index = list.findIndex((entry) => entry.id === editingAuthAccountId);
-      if (index >= 0) {
-        list[index] = {
-          ...existing,
-          username,
-          email,
-          displayName,
-          role,
-          status: normalizedStatus,
-          notes,
-          lastActive,
-          updatedAt: now,
-        };
-      }
-      setToast("Auth account updated.", "success");
-    } else {
-      state.authGatewayAccounts[state.activeGateway] = [
-        {
-          id: createId("acct"),
-          username,
-          email,
-          displayName,
-          role,
-          status: normalizedStatus,
-          lastActive,
-          notes,
-          updatedAt: now,
-        },
-        ...state.authGatewayAccounts[state.activeGateway],
-      ];
-      setToast("Auth account created.", "success");
-    }
-
-    editingAuthAccountId = null;
-    saveState();
-    render();
-  } catch (error) {
-    setToast(error instanceof Error ? error.message : "Could not save account.", "error");
-  }
-}
-
-function deleteAuthAccount(id: string): void {
-  const list = state.authGatewayAccounts[state.activeGateway];
-  const next = list.filter((entry) => entry.id !== id);
-  if (next.length === list.length) {
-    setToast("Account not found.", "error");
-    return;
-  }
-
-  state.authGatewayAccounts[state.activeGateway] = next;
-  if (editingAuthAccountId === id) {
-    editingAuthAccountId = null;
-  }
-  saveState();
-  setToast("Auth account deleted.", "success");
-  render();
-}
-
 function exportState(): string {
   return JSON.stringify(
     {
@@ -14286,7 +14256,6 @@ function copyState(): void {
 
 function resetState(): void {
   Object.assign(state, buildDefaultState());
-  editingAuthAccountId = null;
   saveState();
   setToast("State reset to starter seed.", "success");
   render();
@@ -21356,9 +21325,6 @@ function createPreferencesPage(): HTMLElement {
 }
 
 function createOverviewPage(): HTMLElement {
-  const internalAccounts = state.authGatewayAccounts.internal;
-  const externalAccounts = state.authGatewayAccounts.external;
-  const totalAccounts = internalAccounts.length + externalAccounts.length;
   const publishedToProd = state.mfeCatalog.filter((entry) => Boolean(entry.latest_version_prod)).length;
   const publishedToPreview = state.mfeCatalog.filter((entry) => Boolean(entry.latest_version_preview)).length;
 
@@ -21372,7 +21338,7 @@ function createOverviewPage(): HTMLElement {
         });
         const desc = createElement("p", (p) => {
           p.className = "section-muted";
-          p.textContent = "Quick glance at internal accounts and deployed MFEs.";
+          p.textContent = "Deployed MFEs and platform controls.";
         });
         titleWrap.append(heading, desc);
       }),
@@ -21380,21 +21346,6 @@ function createOverviewPage(): HTMLElement {
         grid.className = "metrics-grid";
 
         grid.append(
-          createElement("article", (card) => {
-            card.className = "metric-card";
-            card.append(
-              createElement("h3", (h3) => {
-                h3.textContent = "Total auth accounts";
-              }),
-              createElement("p", (p) => {
-                p.textContent = String(totalAccounts);
-              }),
-            );
-            card.append(createElement("p", (p) => {
-              p.className = "section-muted";
-              p.textContent = `Internal ${internalAccounts.length} · External ${externalAccounts.length}`;
-            }));
-          }),
           createElement("article", (card) => {
             card.className = "metric-card";
             card.append(
@@ -21445,10 +21396,6 @@ function createOverviewPage(): HTMLElement {
           }),
         );
       }),
-      createElement("p", (p) => {
-        p.className = "section-muted";
-        p.textContent = `Cloudflare app migration target: ${internalAccounts.length + externalAccounts.length} accounts + ${state.mfeCatalog.length} MFE entries.`;
-      }),
     );
 
     const listPanel = createElement("section", (listWrap) => {
@@ -21459,43 +21406,17 @@ function createOverviewPage(): HTMLElement {
         }),
         createElement("div", (activity) => {
           activity.className = "activity-list";
-          const snapshot = [...state.mfeCatalog, ...state.authGatewayAccounts.internal, ...state.authGatewayAccounts.external]
-            .sort((left, right) => {
-              const leftDate = "updated_at" in left
-                ? left.updated_at
-                : "updatedAt" in left
-                  ? left.updatedAt
-                  : nowStamp();
-              const rightDate = "updated_at" in right
-                ? right.updated_at
-                : "updatedAt" in right
-                  ? right.updatedAt
-                  : nowStamp();
-              return compareDateStringsByPreference(leftDate, rightDate);
-            })
+          const snapshot = [...state.mfeCatalog]
+            .sort((left, right) => compareDateStringsByPreference(left.updated_at, right.updated_at))
             .slice(0, 8)
-            .map((entry) => {
-              const maybeDate = "updated_at" in entry
-                ? entry.updated_at
-                : "updatedAt" in entry
-                  ? entry.updatedAt
-                  : nowStamp();
-              return createElement("article", (item) => {
-                item.className = "activity-item";
-                item.append(
-                  createElement("span", (name) => {
-                    if ("module_key" in entry) {
-                      name.textContent = entry.module_key;
-                    } else {
-                      name.textContent = entry.username;
-                    }
-                  }),
-                  createElement("time", (time) => {
-                    time.textContent = formatStamp(maybeDate);
-                  }),
-                );
-              });
-            });
+            .map((entry) => createElement("article", (item) => {
+              item.className = "activity-item";
+              item.append(createElement("span", (name) => {
+                name.textContent = entry.module_key;
+              }), createElement("time", (time) => {
+                time.textContent = formatStamp(entry.updated_at);
+              }));
+            }));
           for (const node of snapshot) {
             activity.append(node);
           }
@@ -23669,12 +23590,8 @@ function createSystemStatusPage(): HTMLElement {
 
 
 function createAuthGatewayPage(): HTMLElement {
-  const accounts = getActiveAuthAccounts();
-  const activeRecord = getActiveFormAccount();
   const activeAuthGatewayApp = getEditingAuthGatewayApp();
   const authGatewayAppsSorted = [...authGatewayApps].sort((lhs, rhs) => lhs.slug.localeCompare(rhs.slug));
-
-  const scopeLabel = state.activeGateway === "internal" ? "Internal" : "External";
 
   const section = createElement("section", (root) => {
     root.className = "section-card";
@@ -23683,12 +23600,11 @@ function createAuthGatewayPage(): HTMLElement {
         sectionHead.className = "section-title-wrap";
         sectionHead.append(
           createElement("h2", (h2) => {
-            h2.textContent = "Auth Gateway Accounts";
-            h2.append(createCountBadge(accounts.length));
+            h2.textContent = "Keycloak app accounts";
           }),
           createElement("p", (p) => {
             p.className = "section-muted";
-            p.textContent = `Manage accounts for ${scopeLabel} and External auth gateways separately.`;
+            p.textContent = "Application clients and service accounts in the selected realm.";
           }),
         );
       }),
@@ -23717,133 +23633,47 @@ function createAuthGatewayPage(): HTMLElement {
       }),
     );
 
-    const accountListTitleRow = createElement("div", (row) => {
-      row.className = "section-title-wrap";
-      row.append(
-        createElement("h3", (h3) => {
-          h3.textContent = "Accounts";
-        }),
-        createElement("button", (button) => {
-          button.type = "button";
-          button.className = "secondary";
-          button.textContent = "New account";
-          button.addEventListener("click", () => {
-            editingAuthAccountId = null;
-            render();
-          });
-        }),
-      );
-    });
-
-    const accountsList = createElement("div", (grid) => {
-      grid.className = "records-grid";
-      for (const account of accounts) {
-        grid.append(createAuthCard(account));
-      }
-      if (accounts.length === 0) {
-        grid.append(
-          createElement("p", (p) => {
-            p.className = "section-muted";
-            p.textContent = "No accounts yet. Use New account to seed the list.";
-          }),
-        );
-      }
-    });
-
-    const accountForm = createElement("form", (formElement) => {
-      formElement.className = "form-card";
-      formElement.append(
-        dom("div", { class: "grid-two" },
-          dom("label", {},
-            "Username",
-            dom("input", { name: "username", required: "", placeholder: "operator-1" }),
-          ),
-          dom("label", {},
-            "Display Name",
-            dom("input", { name: "displayName", required: "", placeholder: "Operator One" }),
-          ),
-          dom("label", {},
-            "Email",
-            dom("input", { name: "email", required: "", type: "email", placeholder: "operator@internal" }),
-          ),
-          dom("label", {},
-            "Role",
-            dom("input", { name: "role", required: "", placeholder: "Administrator" }),
-          ),
-          dom("label", {},
-            "Status",
-            dom("select", { name: "status" }),
-          ),
-          dom("label", {},
-            "Last active",
-            dom("input", { name: "lastActive", placeholder: "2026-06-03T00:00:00Z" }),
-          ),
-        ),
-        dom("label", {},
-          "Notes",
-          dom("textarea", { name: "notes", rows: "3", placeholder: "Team, scope, owner notes" }),
-        ),
-        dom("div", { class: "inline-actions form-actions" },
-          dom("button", { type: "submit" }, "Save account"),
-          dom("button", { class: "secondary", type: "button", "data-reset-form": "" }, "Cancel"),
-        ),
-      );
-
-      const statusSelect = formElement.querySelector<HTMLSelectElement>("select[name='status']");
-      if (statusSelect) {
-        for (const option of ACCOUNT_STATUSES) {
-          statusSelect.append(
-            createElement("option", (node) => {
-              node.value = option;
-              node.textContent = option;
-            }),
-          );
+    const accountsList = createElement("div", (panel) => {
+      const { items, offset, hasMore, loading, error } = keycloakAccountPage;
+      const actions = createElement("div", (controls) => {
+        controls.className = "inline-actions";
+        for (const [label, target, disabled] of [
+          ["Refresh", offset, loading],
+          ["Previous", offset - KEYCLOAK_ACCOUNT_PAGE_SIZE, loading || offset === 0],
+          ["Next", offset + KEYCLOAK_ACCOUNT_PAGE_SIZE, loading || !hasMore],
+        ] as const) {
+          controls.append(createElement("button", (button) => {
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = label;
+            button.disabled = disabled;
+            button.addEventListener("click", () => void loadKeycloakAccounts(target));
+          }));
         }
-      }
-
-      const data = activeRecord || {
-        id: "",
-        username: "",
-        displayName: "",
-        email: "",
-        role: "",
-        status: "pending",
-        lastActive: "",
-        notes: "",
-        updatedAt: nowStamp(),
-      };
-      setValue(formElement, "username", data.username);
-      setValue(formElement, "displayName", data.displayName);
-      setValue(formElement, "email", data.email);
-      setValue(formElement, "role", data.role);
-      setValue(formElement, "status", data.status);
-      setValue(formElement, "lastActive", data.lastActive);
-      setValue(formElement, "notes", data.notes);
-
-      const title = createElement("h3", (h3) => {
-        h3.textContent = activeRecord ? "Update account" : "Create account";
       });
-      formElement.prepend(title);
-
-      formElement.addEventListener("submit", (event) => {
-        event.preventDefault();
-        upsertAuthAccount(formElement);
-      });
-
-      const resetButton = formElement.querySelector<HTMLButtonElement>("[data-reset-form]");
-      if (resetButton) {
-        resetButton.addEventListener("click", () => {
-          editingAuthAccountId = null;
-          render();
-        });
-      }
-
-      if (activeRecord) {
-        const submitButton = formElement.querySelector<HTMLButtonElement>("button[type='submit']");
-        if (submitButton) {
-          submitButton.textContent = "Update account";
+      panel.append(actions);
+      const status = loading ? "Loading Keycloak accounts…" : error
+        || (items.length ? `Accounts ${offset + 1}–${offset + items.length}` : "No Keycloak app accounts found.");
+      panel.append(createElement("p", (message) => {
+        message.className = "section-muted";
+        message.setAttribute("role", "status");
+        message.textContent = status;
+      }));
+      panel.append(createElement("div", (grid) => {
+        grid.className = "records-grid";
+        for (const account of items) {
+          grid.append(createElement("article", (card) => {
+            card.className = "record-card";
+            card.append(createElement("h3", (heading) => {
+              heading.textContent = asString(account.display_name) || asString(account.client_id);
+            }), createElement("p", (details) => {
+              const kind = account.service_account_enabled === true ? "Service account enabled"
+                : account.public_client === true ? "Public client" : "Confidential client";
+              details.textContent = `${account.client_id} · ${kind} · ${account.enabled ? "Enabled" : "Disabled"}`;
+            }));
+          }));
         }
-      }
+      }));
     });
 
     const appSection = createElement("article", (appContainer) => {
@@ -24077,9 +23907,7 @@ function createAuthGatewayPage(): HTMLElement {
     });
 
     root.append(
-      accountListTitleRow,
       accountsList,
-      accountForm,
       createElement("article", (appWrap) => {
         appWrap.className = "record-card";
         appWrap.append(
@@ -24106,68 +23934,6 @@ function createAuthGatewayPage(): HTMLElement {
 
   return section;
 
-  function createAuthCard(account: AuthGatewayAccount): HTMLElement {
-    return createElement("article", (card) => {
-      card.className = "record-card";
-      card.append(
-        createElement("header", (header) => {
-          header.className = "record-card__top";
-          header.append(
-            createElement("h4", (h4) => {
-              h4.textContent = account.displayName || account.username;
-            }),
-            createElement("span", (chip) => {
-              chip.className = `chip chip--${account.status}`;
-              chip.textContent = account.status;
-            }),
-          );
-        }),
-      );
-      card.append(
-        createElement("div", (meta) => {
-          meta.className = "record-meta";
-          meta.append(
-            createElement("p", (p) => {
-              p.textContent = `${account.username} · ${account.email}`;
-            }),
-            createElement("p", (p) => {
-              p.textContent = `${account.role} · Last active ${account.lastActive}`;
-            }),
-            createElement("p", (p) => {
-              p.textContent = `Updated ${formatStamp(account.updatedAt)}`;
-            }),
-          );
-        }),
-        createElement("p", (note) => {
-          note.className = "section-muted";
-          note.textContent = account.notes || "No notes";
-        }),
-        createElement("div", (actions) => {
-          actions.className = "inline-actions";
-          actions.append(
-            createElement("button", (button) => {
-              button.type = "button";
-              button.textContent = "Edit";
-              button.addEventListener("click", () => {
-                editingAuthAccountId = account.id;
-                render();
-              });
-            }),
-            createElement("button", (button) => {
-              button.type = "button";
-              button.className = "danger";
-              button.textContent = "Delete";
-              button.addEventListener("click", () => {
-                if (window.confirm(`Delete account ${account.username}?`)) {
-                  deleteAuthAccount(account.id);
-                }
-              });
-            }),
-          );
-        }),
-      );
-    });
-  }
 }
 
 
@@ -26124,6 +25890,7 @@ export function mountInternalOperationsMfe(
   applyPreviewStyles();
   appRoot = host;
   activeContractRuntime = contractRuntime;
+  clearKeycloakAccountPage();
   activeMountRawProps = rawProps;
   installContractAuthBridge(contractRuntime);
   if (!appRoot.id) {

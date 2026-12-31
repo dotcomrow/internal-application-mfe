@@ -752,6 +752,96 @@
           "result": { "type": "object", "additionalProperties": true }
         }
       },
+      "keycloak_app_accounts_request": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/keycloak-app-accounts.request.schema.json",
+        "title": "Keycloak app account inventory request",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "collection",
+          "filter",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "collection": {
+            "const": "keycloak-app-accounts"
+          },
+          "filter": {
+            "enum": [
+              "internal",
+              "external"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50000
+          }
+        }
+      },
+      "keycloak_app_accounts_result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.suncoast.systems/keycloak-app-accounts.result.schema.json",
+        "title": "Keycloak app account inventory result",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "client_id",
+                "display_name",
+                "protocol",
+                "enabled",
+                "public_client",
+                "service_account_enabled"
+              ],
+              "properties": {
+                "client_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "display_name": {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "public_client": {
+                  "type": "boolean"
+                },
+                "service_account_enabled": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
       "platform_progress": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://schemas.suncoast.systems/platform-operation.progress.schema.json",
