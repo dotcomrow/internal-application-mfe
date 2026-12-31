@@ -48,7 +48,7 @@ The shell resolves that export from `InternalOperationsMfeBundle` using `module.
 All manifest capabilities are required. Mounting fails before rendering when any required capability is missing. Runtime service failures are returned to the caller and are never replayed through another transport.
 
 - `runtime.services.auth` is the only identity source. Snapshots are token-free, and authorization-sensitive backend operations remain server-authorized.
-- `runtime.services.http` owns module-registry, auth-gateway, and VM-statistics requests through named targets. Module publish/promote remains synchronous because the registry requires an end-user Google/Keycloak identity; user bearer tokens are never copied into Kafka messages.
+- `runtime.services.http` owns module-registry and VM-statistics requests through named targets. Auth Gateway App Registry operations also use the module-registry target. Module publish/promote remains synchronous because the registry requires an end-user Google/Keycloak identity; user bearer tokens are never copied into Kafka messages.
 - `runtime.services.graphql` owns platform-management, VM-statistics, runtime-status, billing, and notification reads through `platform-graphql`.
 - `runtime.services.preferences` stores account-scoped preferences under `applications.internal`; the legacy shell-storage record is migrated on first use.
 - `runtime.services.storage` persists device-local view and application configuration; there are no `localStorage` reads or dual-writes.
@@ -146,7 +146,7 @@ The service returns a normalized response with `totals`, `providerTotals`, `serv
      - `hideWhenUnauthorized` (optional; hide instead of showing denied message for non-role access failures)
      - `unauthorizedMessage` (optional denied message when not hidden)
      - when `requiredRole` is set, the module also forwards that role into async request metadata so backend policy can reject unauthorized API requests
-   - configure shell target bindings for `module-registry`, `auth-gateway`, `vm-statistics`, and `platform-graphql`; do not place endpoints or credentials in module props
+   - configure shell target bindings for `module-registry`, `vm-statistics`, and `platform-graphql`; do not place endpoints or credentials in module props
    - optional VM-statistics action names, sections, and request timeouts; authentication and token exchange remain shell-owned
   - optional `cloudBilling` config for the billing view:
     - `cloudBilling.graphqlEndpoint` (defaults to the shell Hasura `/graphql` endpoint)
